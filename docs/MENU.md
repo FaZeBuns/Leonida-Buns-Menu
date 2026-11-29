@@ -79,13 +79,12 @@ tools are still a work in progress: the source contains scan/write experiments,
 and the drawn HUD cash text is not yet reliably rebuilt after a wallet write.
 Treat them as developer tools, not a finished money hack.
 
-Weapons, ammo, vehicle **creation**, model changing and clothing pages are
-**not** in this snapshot yet. The vehicle page identifies the nearest model
-after **Refresh nearest**, summons a matching model from anywhere in the
-loaded world (10 km),
-repairs/washes it and puts the player in its driver seat; the runtime has no
-script VM, so it cannot create a new entity.
-The mod surface, hook helpers and menu pages are being prepared for that path.
+Weapons, ammo, model changing and clothing pages are **not** in this snapshot
+yet. The vehicle page identifies the nearest model after **Refresh nearest**,
+summons a matching model from anywhere in the loaded world (10 km), creates a
+new vehicle from a streamed model, repairs/washes one and puts the player in a
+driver seat. Creation uses the title's own `CREATE_VEHICLE`; a model that has
+not been streamed cannot be created.
 
 ### Vehicles
 
@@ -94,14 +93,16 @@ The mod surface, hook helpers and menu pages are being prepared for that path.
   never calls into the world. The shared actions are Bring nearest, Repair &
   wash, Enter nearest and Refresh nearest.
 - **Cars**, **Utility & work**, **Two wheels & tracks**, **Air & sea**, and
-  **Emergency & service** group the classes. Each class page has a model choice
-  and a Summon action.
+  **Emergency & service** group the classes. Each class page has a model choice,
+  a Summon action and a Spawn action.
 - The **Selected** readout shows the model name, the 32-bit name hash used by
   the lookup, and the 64-bit model key when the local model table has it.
 - **Summon** searches the loaded world (10 km) for the chosen model and warps
-  the first match to
-  you. If no match is in range, the result line says so; this build cannot
-  create one. **F4** still brings the nearest vehicle regardless of model.
+  the first match to you. If no match is in range, the result line says so.
+- **Spawn selected** creates a new vehicle six metres in front of the player
+  using the chosen model. The model must already be streamed; if it is not, the
+  action falls back to a model the world has loaded and still creates a new car.
+  **F4** still brings the nearest vehicle regardless of model.
 
 ## Custom banner
 

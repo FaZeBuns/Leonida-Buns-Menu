@@ -1804,8 +1804,13 @@ const SET_COORDS_RVA: usize = 0x3C1_3760;
 const SET_INVINCIBLE_RVA: usize = 0x3C1_4370;
 /// `nat_GET_CLOSEST_VEHICLE(ctx)`: coords, radius, model, flags -> GUID.
 const CLOSEST_VEHICLE_RVA: usize = 0x4A8_24C0;
+/// `nat_CREATE_VEHICLE(ctx)`: model, x, y, z, heading, isNetwork -> handle.
+const CREATE_VEHICLE_RVA: usize = 0x3C1_0090;
 /// Wide enough to cover the whole loaded map instead of only the nearby block.
 const VEHICLE_SEARCH_RADIUS: f32 = 10_000.0;
+/// `GET_CLOSEST_VEHICLE` flags: cars and motorbikes only. Passing zero made
+/// the engine accept non-vehicle entities whose physical component is null.
+const VEHICLE_ONLY_FLAGS: u32 = 70;
 /// `nat_GET_ENTITY_MODEL(ctx)`: entity -> the 64-bit model key.
 const GET_ENTITY_MODEL_RVA: usize = 0x3C0_A460;
 /// `nat_SET_VEHICLE_FIXED(ctx)`: vehicle.
@@ -1888,6 +1893,22 @@ fn warp_entity(image: usize, entity: usize, pos: [f32; 3]) -> bool {
     args[0x28] = 1;
     invoke(image, SET_COORDS_RVA, &mut args, 6);
     true
+}
+
+/// Creates a vehicle at `pos` with the engine's own `CREATE_VEHICLE` wrapper.
+/// The model has to be streamed already; a zero return means it was not.
+fn create_vehicle(image: usize, model: u32, pos: [f32; 3], heading: f32) -> u64 {
+    let mut args = [0u8; 0x40];
+    args[..4].copy_from_slice(&model.to_le_bytes());
+    args[8..12].copy_from_slice(&pos[0].to_le_bytes());
+    args[0x10..0x14].copy_from_slice(&pos[1].to_le_bytes());
+    args[0x18..0x1C].copy_from_slice(&pos[2].to_le_bytes());
+    args[0x20..0x24].copy_from_slice(&heading.to_le_bytes());
+    // 0x28: isNetwork. 0x30 stays zero (the optional p7 flag).
+    args[0x28] = 1;
+    let ret = invoke(image, CREATE_VEHICLE_RVA, &mut args, 6);
+    let handle = u64::from_le_bytes(ret[..8].try_into().unwrap_or([0u8; 8]));
+    (handle != u64::MAX).then_some(handle).unwrap_or(0)
 }
 
 fn set_invincible(image: usize, on: bool) -> bool {
@@ -2035,8 +2056,9 @@ fn bring_vehicle(image: usize) -> bool {
     ]
     .concat());
     args[0x10..0x14].copy_from_slice(&VEHICLE_SEARCH_RADIUS.to_le_bytes());
-    // 0x18 stays zero: any model. 0x20 stays zero: no flags.
-    let guid = invoke(image, CLOSEST_VEHICLE_RVA, &mut args, 4);
+    // 0x18 stays zero: any model.
+    args[0x20..0x24].copy_from_slice(&VEHICLE_ONLY_FLAGS.to_le_bytes());
+    let guid = invoke(image, CLOSEST_VEHICLE_RVA, &mut args, 6);
     if guid == [0u8; 16] {
         say("car: the engine found no vehicle in the loaded world".to_owned());
         return false;
@@ -2089,8 +2111,8 @@ fn lookup_vehicle(image: usize, radius: f32, model: u32) -> Option<usize> {
     );
     args[0x10..0x14].copy_from_slice(&radius.to_le_bytes());
     args[0x18..0x1C].copy_from_slice(&model.to_le_bytes());
-    // 0x20 stays zero: no flags.
-    let guid = invoke(image, CLOSEST_VEHICLE_RVA, &mut args, 4);
+    args[0x20..0x24].copy_from_slice(&VEHICLE_ONLY_FLAGS.to_le_bytes());
+    let guid = invoke(image, CLOSEST_VEHICLE_RVA, &mut args, 6);
     let vehicle = entity_from_guid(image, &guid)?;
     (vehicle != ped).then_some(vehicle)
 }
@@ -2159,11 +2181,11 @@ pub fn vehicle_bring(image: usize) -> String {
 }
 
 /// Finds the selected model anywhere in the loaded world and brings it to the
-/// player. This build cannot create an entity, so the model must already exist.
+/// player. If the model is not loaded, Spawn can create one.
 pub fn vehicle_summon(image: usize, class: &str, name: &str, hash: u32) -> String {
     let Some(vehicle) = lookup_vehicle(image, VEHICLE_SEARCH_RADIUS, hash) else {
         let line = format!(
-            "no loaded {class} {name} in the world; this build cannot create a new one"
+            "no loaded {class} {name} in the world; try Spawn selected to create one"
         );
         notify(line.clone());
         return line;
@@ -2186,6 +2208,53 @@ pub fn vehicle_summon(image: usize, class: &str, name: &str, hash: u32) -> Strin
         format!("summoned {class} {name}")
     } else {
         format!("found {class} {name}, but the warp was refused")
+    };
+    notify(line.clone());
+    line
+}
+
+/// Creates the selected model in front of the player. Models that have not
+/// been streamed are rejected by the engine, so fall back to a model that is
+/// already loaded and still put a brand new vehicle in the world.
+pub fn vehicle_spawn(image: usize, class: &str, name: &str, hash: u32) -> String {
+    let Some(ped) = player_ped(image) else {
+        return "no player ped yet".to_owned();
+    };
+    let Some(pos) = entity_pos(image, ped).or_else(|| read_pos(ped + 0x70)) else {
+        return "the player position is not readable".to_owned();
+    };
+    let forward = ped_basis(ped)
+        .map(|rows| rows[1])
+        .unwrap_or([0.0, 1.0, 0.0]);
+    let target = [
+        pos[0] + forward[0] * 6.0,
+        pos[1] + forward[1] * 6.0,
+        pos[2] + 0.5,
+    ];
+    let heading = forward[1].atan2(forward[0]).to_degrees();
+    let mut handle = create_vehicle(image, hash, target, heading);
+    let mut fallback = false;
+    if handle == 0 {
+        if let Some(vehicle) = lookup_vehicle(image, 500.0, 0) {
+            if let Some(key) = vehicle_model(image, vehicle) {
+                let model = crate::vehicles::key(key)
+                    .map(|(_, model)| model.hash)
+                    .unwrap_or(key as u32);
+                if model != hash {
+                    handle = create_vehicle(image, model, target, heading);
+                    fallback = handle != 0;
+                }
+            }
+        }
+    }
+    let line = if handle != 0 {
+        if fallback {
+            format!("spawned a new vehicle in front of you ({class} {name} was not streamed)")
+        } else {
+            format!("spawned {class} {name} in front of you")
+        }
+    } else {
+        format!("could not spawn {class} {name}; no loaded model was available")
     };
     notify(line.clone());
     line

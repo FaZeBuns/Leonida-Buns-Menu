@@ -163,9 +163,8 @@ For how the launcher works and how releases are published, see
   position readouts, health probe and player scans.
 - **Vehicles:** a 313-model catalog split by class, a manual nearest-vehicle
   scan, model-key readouts, summon a matching loaded model from anywhere in
-  the world (10 km), repair/wash
-  and enter the nearest vehicle. The current runtime does not have a script VM,
-  so it moves existing entities rather than creating new ones.
+  the world (10 km), spawn a new vehicle from a streamed model, repair/wash
+  and enter the nearest vehicle.
 - **Custom Buns Menu artwork:** the animated banner in the launcher, README and
   in-game header, plus the launcher and runtime icons.
 - **Hydra settings:** render scale, shadows, LOD/cull, ambient light, DLSS /
@@ -184,10 +183,10 @@ For how the launcher works and how releases are published, see
 The menu and runtime are usable, but this is still an experimental port. The
 money tools in this snapshot are a **work in progress**: the source contains
 scan/write experiments, and the drawn HUD cash value is still being connected
-to the live wallet. Do not expect a finished money hack yet. Weapons, ammo,
-vehicle **creation** and clothing tools are not part of this snapshot; the
-vehicle catalog, summon, repair and enter actions are. The mod surface is being
-prepared for the rest.
+to the live wallet. Do not expect a finished money hack yet. Weapons, ammo and
+clothing tools are not part of this snapshot; the vehicle catalog, summon,
+spawn, repair and enter actions are. Spawn can only create a model the game has
+already streamed; it falls back to a loaded model otherwise.
 
 For the exact build/test status, including the wider GPU suite's pre-existing
 failures, see [docs/STATUS.md](docs/STATUS.md).

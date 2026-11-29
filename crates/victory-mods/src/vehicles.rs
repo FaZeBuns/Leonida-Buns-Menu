@@ -5,11 +5,10 @@
 //! local model table has it, the 64-bit model key. Class order follows the
 //! source table; the group pages are only a way to keep the root readable.
 //!
-//! The runtime can move entities and call the game's vehicle getters. It has no
-//! script VM, so *creating* an entity is not something this build can do; the
-//! Summon action finds the chosen model anywhere in the loaded world and brings
-//! it to the player.
-//! The keys are kept for the readout and for a future entity-creator path.
+//! The runtime can move entities, call the game's vehicle getters and use the
+//! title's own `CREATE_VEHICLE` wrapper. Summon finds the chosen model anywhere
+//! in the loaded world and brings it to the player; Spawn creates a new one in
+//! front of the player when its model is streamed.
 
 use std::sync::OnceLock;
 use std::sync::Mutex;
@@ -191,10 +190,11 @@ pub fn install(menu: &mut menu::Menu) {
             .with(Entry::Choice(class.choice))
             .with(Entry::Readout("vehicle.picked"))
             .with(Entry::Action(class.summon))
+            .with(Entry::Action("vehicle.spawn"))
             .with(Entry::Action("vehicle.bring"))
             .with(Entry::Action("vehicle.repair"))
             .with(Entry::Action("vehicle.enter"))
-            .with(Entry::Note("summon moves a matching model from anywhere in the loaded world"));
+            .with(Entry::Note("summon moves a loaded model; spawn creates a new one in front"));
         menu.add_page(page);
         menu.set_options(class.choice, class.options);
     }
@@ -248,6 +248,13 @@ pub fn tick() {
         }
         if menu.take_action("vehicle.enter") {
             requested = Some(Action::Enter);
+        }
+        if menu.take_action("vehicle.spawn") {
+            if let Some(class) = current_class {
+                if let Some(model) = selected(class, menu.choice(class.choice)) {
+                    requested = Some(Action::Spawn(class, model));
+                }
+            }
         }
         if menu.take_action("vehicle.refresh") {
             refresh = true;
@@ -303,6 +310,9 @@ pub fn game_thread_tick() {
                     Action::Summon(class, model) => {
                         crate::pedpool::vehicle_summon(image, class.name, model.name, model.hash)
                     }
+                    Action::Spawn(class, model) => {
+                        crate::pedpool::vehicle_spawn(image, class.name, model.name, model.hash)
+                    }
                 };
                 menu::set_readout("vehicle.status", result);
                 menu::set_readout(
@@ -338,6 +348,7 @@ enum Action {
     Repair,
     Enter,
     Summon(&'static VehicleClass, &'static Vehicle),
+    Spawn(&'static VehicleClass, &'static Vehicle),
 }
 
 static PENDING_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

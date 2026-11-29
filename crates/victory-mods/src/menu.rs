@@ -613,6 +613,7 @@ fn label(entry: &Entry) -> String {
         _ if matches!(entry, Entry::Submenu(_)) => name.to_owned(),
         _ if name.starts_with("vehicle.class.") => "Model".to_owned(),
         _ if name.starts_with("vehicle.summon.") => "Summon selected".to_owned(),
+        "vehicle.spawn" => "Spawn selected".to_owned(),
         "vehicle.nearest" => "Nearest vehicle".to_owned(),
         "vehicle.status" => "Result".to_owned(),
         "vehicle.picked" => "Selected".to_owned(),
@@ -697,6 +698,9 @@ fn hint(entry: &Entry) -> &'static str {
         }
         Entry::Action(name) if name.starts_with("vehicle.summon.") => {
             "Finds that model anywhere in the loaded world and brings it to you"
+        }
+        Entry::Action("vehicle.spawn") => {
+            "Creates a new vehicle in front of you from the selected or a loaded model"
         }
         Entry::Readout("vehicle.nearest") => "The nearest vehicle, its class and distance",
         Entry::Readout("vehicle.status") => "What the last vehicle action did",
