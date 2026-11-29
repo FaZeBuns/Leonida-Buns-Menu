@@ -339,8 +339,7 @@ pub fn run(
     drop(prepared);
     drop(original);
     victory_hle::runtime::set_main_image(image.base());
-    // The mod layer's image base: same place pavl records it, before any title
-    // code runs.
+    // The mod layer's image base, recorded before any title code runs.
     victory_mods::scan::set_image_base(image.base());
     // The mod's own pages: without this the panel has only its footer line.
     victory_mods::menu::install_default();

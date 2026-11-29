@@ -37,11 +37,15 @@ fn main() -> eframe::Result<()> {
         return Ok(());
     }
 
+    let mut viewport = eframe::egui::ViewportBuilder::default()
+        .with_inner_size([1120.0, 960.0])
+        .with_min_inner_size([900.0, 780.0])
+        .with_title("Leonida Buns Menu");
+    if let Some(icon) = load_icon() {
+        viewport = viewport.with_icon(std::sync::Arc::new(icon));
+    }
     let options = eframe::NativeOptions {
-        viewport: eframe::egui::ViewportBuilder::default()
-            .with_inner_size([1120.0, 960.0])
-            .with_min_inner_size([900.0, 780.0])
-            .with_title("Leonida Buns Menu"),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -49,6 +53,17 @@ fn main() -> eframe::Result<()> {
         options,
         Box::new(|cc| Ok(Box::new(LauncherApp::new(cc)) as Box<dyn eframe::App>)),
     )
+}
+
+fn load_icon() -> Option<eframe::egui::IconData> {
+    let image = image::load_from_memory(include_bytes!("../assets/buns-icon.png"))
+        .ok()?
+        .to_rgba8();
+    Some(eframe::egui::IconData {
+        rgba: image.as_raw().clone(),
+        width: image.width(),
+        height: image.height(),
+    })
 }
 
 /// GUI-subsystem processes have nowhere to print when double-clicked. Keep the

@@ -1,9 +1,8 @@
-//! The menu banner is optional.
+//! The custom Buns Menu banner.
 //!
-//! A local `assets/banner.bin` wins when it is present. That file is not
-//! distributed because it is derived from the title's video, so a clean clone
-//! would otherwise fail at `include_bytes!`. In that case this writes a small
-//! generated placeholder into `OUT_DIR`, which is what the crate embeds.
+//! `assets/banner.bin` ships with the repository and wins when it is present.
+//! If someone removes it, this writes a small generated placeholder into
+//! `OUT_DIR` so a clean checkout still builds at `include_bytes!`.
 
 use std::env;
 use std::fs;

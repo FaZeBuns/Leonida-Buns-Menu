@@ -29,6 +29,7 @@ pub mod pedpool;
 pub mod pedpos;
 pub mod player;
 pub mod scan;
+pub mod vehicles;
 pub mod writewatch;
 
 pub use dump::{Json, Snapshot, write_snapshot};

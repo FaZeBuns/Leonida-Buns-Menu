@@ -63,6 +63,10 @@ validate_*.txt
 *.bin
 # The one exception (docs/asset-policy.md): the BCPack format's constant tables.
 !/crates/victory-formats/src/bcpack-tables.bin
+# The custom Buns Menu header and icons (original artwork, see asset policy).
+!/crates/victory-mods/assets/banner.bin
+!/apps/launcher/assets/buns.ico
+!/apps/launcher/assets/buns-icon.png
 *.dat
 *.pak
 *.rpf

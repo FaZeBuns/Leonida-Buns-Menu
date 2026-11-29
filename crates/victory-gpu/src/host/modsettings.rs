@@ -79,7 +79,13 @@ pub(super) fn install(menu: &mut hydra::Menu) {
     let mut table = Vec::new();
     {
         let mut shared = menu::global();
-        shared.add_root(Entry::Submenu("Hydra"));
+        if !shared.pages.first().is_some_and(|root| {
+            root.entries
+                .iter()
+                .any(|entry| matches!(entry, Entry::Submenu("Hydra")))
+        }) {
+            shared.add_root(Entry::Submenu("Hydra"));
+        }
         let mut hub = Page::new("Hydra");
         for (name, _) in GROUPS {
             hub = hub.with(Entry::Submenu(name));

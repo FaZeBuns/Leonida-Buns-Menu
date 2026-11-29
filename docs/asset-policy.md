@@ -34,11 +34,17 @@ In any form (files, string literals, fixtures, snapshots, docs):
    repository's licence does not cover them.
 2. `crates/victory-gpu/src/launch_code.rs`: DXIL bytecode compiled from our own
    open-source `crates/victory-gpu/src/launch.hlsl` using Windows SDK `dxc`.
-3. `docs/banner.jpg`: original abstract README header artwork created for this
-   fork (contains zero game assets, logos, or screenshots).
-4. `docs/banner.gif`: the animated version of `docs/banner.jpg`, made from that
-   original artwork for the README (contains zero game assets or screenshots).
-5. `docs/progress-en.svg` and `docs/progress-ru.svg`: original PortWatch-style
+3. `docs/banner.jpg`: the custom Buns Menu README header, made from the
+   owner-supplied neon animation (contains zero game assets or screenshots).
+4. `docs/banner.gif`: the animated version of that Buns Menu header, used by
+   the README and the launcher (contains zero game assets or screenshots).
+5. `crates/victory-mods/assets/banner.bin`: raw RGBA frames of the same custom
+   animated Buns Menu header for the in-game top banner (contains zero game
+   assets).
+6. `apps/launcher/assets/buns.ico` and `apps/launcher/assets/buns-icon.png`:
+   the custom Buns Menu executable and window icons, generated from the same
+   owner-supplied animation.
+7. `docs/progress-en.svg` and `docs/progress-ru.svg`: original PortWatch-style
    SVG progress cards rendered in the English and Russian READMEs.
 
 ## Where data lives

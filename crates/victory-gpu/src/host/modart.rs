@@ -1,5 +1,5 @@
-//! The menu panel's painter: the same sunset chrome, banner, bands and type the
-//! pavl build draws, ported here unchanged.
+//! The Buns Menu panel painter: sunset chrome, the animated Buns banner,
+//! selection bands and menu type.
 //!
 //! Pure pixels: it takes the menu's lines and returns RGBA. The panel uploads
 //! the picture to the back buffer itself, so none of this depends on either

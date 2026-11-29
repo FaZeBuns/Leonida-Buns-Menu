@@ -1,12 +1,10 @@
-//! The menu's header: the frame sequence, small enough to carry in the binary.
+//! The menu's animated Buns Menu header, baked into the binary.
 //!
 //! The banner is laid out as `u32 frames`, `u32 width`, `u32 height`, then that
-//! many frames of RGBA, row by row. It was made from the extracted video once,
-//! offline, so the runtime needs no image decoder at all.
-//!
-//! The original file is not distributed. `build.rs` copies a local
-//! `assets/banner.bin` when one exists and otherwise writes a generated
-//! placeholder, so the crate builds from a clean clone.
+//! many frames of RGBA, row by row. The custom animation is baked offline, so
+//! the runtime needs no image decoder at all. `build.rs` copies the shipped
+//! `assets/banner.bin`; if that file is removed it writes a generated
+//! placeholder instead.
 
 /// Every frame, already scaled (the generated fallback is 2 frames of 480 x 192).
 static RAW: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/banner.bin"));

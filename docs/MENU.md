@@ -44,6 +44,8 @@ These work while the menu is **closed** so the panel can use F5/F6 itself:
 | :--- | :--- |
 | **Home** | Entry point to every category |
 | **Self** | Player and scan submenus |
+| **Vehicles** | Nearest vehicle, class groups, summon, repair/wash and enter actions |
+| **Hydra** | Hydra Visual / Output / Input / Performance / Debug settings, linked live |
 | **Player** | Player address/position readouts, mark/teleport/lift, hold, fly, no-clip speed, health, god mode |
 | **Scan** | Scan status and a manual scan step |
 | **Overlay** | FPS box, corner, size, toast scale/duration, frame time |
@@ -66,15 +68,32 @@ tools are still a work in progress: the source contains scan/write experiments,
 and the drawn HUD cash text is not yet reliably rebuilt after a wallet write.
 Treat them as developer tools, not a finished money hack.
 
-Weapons, ammo, vehicle spawning, model changing and clothing pages are **not**
-in this snapshot yet. The mod surface, hook helpers and menu pages are being
-prepared so those features can be added without rewriting the panel.
+Weapons, ammo, vehicle **creation**, model changing and clothing pages are
+**not** in this snapshot yet. The vehicle page does identify the nearest model,
+summon a matching model from within 500 m, repair/wash it and put the player in
+its driver seat; the runtime has no script VM, so it cannot create a new entity.
+The mod surface, hook helpers and menu pages are being prepared for that path.
+
+### Vehicles
+
+- **Vehicles** opens with the nearest-vehicle readout and the four shared
+  actions: Bring nearest, Repair & wash, Enter nearest, Refresh nearest.
+- **Cars**, **Utility & work**, **Two wheels & tracks**, **Air & sea**, and
+  **Emergency & service** group the classes. Each class page has a model choice
+  and a Summon action.
+- The **Selected** readout shows the model name, the 32-bit name hash used by
+  the lookup, and the 64-bit model key when the local model table has it.
+- **Summon** searches 500 m for the chosen model and warps the first match to
+  you. If no match is in range, the result line says so; this build cannot
+  create one. **F4** still brings the nearest vehicle regardless of model.
 
 ## Custom banner
 
-A clean clone builds with a generated placeholder header. To use your own
-header, put a `banner.bin` in `crates/victory-mods/assets/` (it is
-git-ignored). The format and size limits are in
+The repository ships the custom animated Buns Menu sunset header in
+`crates/victory-mods/assets/banner.bin`; the build embeds it and the panel
+shows it at the top of every page. The same artwork is the animated
+`docs/banner.gif` in the launcher and README. If you replace
+that file with your own `banner.bin`, keep the format and size limits in
 [`crates/victory-mods/assets/README.md`](../crates/victory-mods/assets/README.md).
 
 You can hide the header entirely in **Visual -> Panel -> Banner**.

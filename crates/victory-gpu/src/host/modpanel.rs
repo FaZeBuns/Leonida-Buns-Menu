@@ -1,8 +1,8 @@
-//! The pavl mod menu, drawn beside Hydra's own settings panel.
+//! The Buns Menu panel, with Hydra's own settings linked into its pages.
 //!
-//! Hydra's overlay is off; this is the only one. It paints the same picture the
-//! pavl build does - sunset chrome, looping banner, selection bands, border,
-//! particles and the GDI typeface - and copies it onto the back buffer.
+//! Hydra's separate overlay is off; this is the only panel. It paints sunset
+//! chrome, the looping Buns banner, selection bands, border, particles and the
+//! GDI typeface, then copies the picture onto the back buffer.
 //!
 //! The picture's buffers are allocated once, at the size of the frame, and are
 //! never freed while drawing: D3D12 does not defer a release until the GPU is
@@ -649,8 +649,8 @@ impl ModPanel {
         if lines.is_empty() {
             return;
         }
-        // Pavl's own size, so this panel is the size of pavl's on the same
-        // output: 378 units wide at a 540-line screen, times the menu's own
+        // The panel's base size on the same output: 378 units wide at a
+        // 540-line screen, times the menu's own
         // "Menu scale" switch (0.25x to 3x). At 1080p and 1x that is 756 px
         // and 34 px lines; the old 660 x height/720 was 990 px with 25 px
         // lines, which is what made it look like a blown-up 720p panel.
@@ -774,7 +774,7 @@ mod dump {
     }
 }
 
-/// The FPS box pavl draws: dark plate, accent rule, ten seconds of trace and
+/// The FPS box: dark plate, accent rule, ten seconds of trace and
 /// three lines of type. Its own buffers, so it never touches the menu's.
 pub(super) struct HudPanel {
     surface: Option<Surface>,
@@ -979,8 +979,8 @@ mod dump_hydra {
         let mut hydra = super::super::menu::Menu::new();
         super::super::modsettings::install(&mut hydra);
         menu::key(Key::F8);
-        // The root lists twelve entries before ours, which is appended last.
-        for _ in 0..12 {
+        // Home, then Self and Vehicles before Hydra in the root.
+        for _ in 0..2 {
             menu::key(Key::Down);
         }
         menu::key(Key::Enter);

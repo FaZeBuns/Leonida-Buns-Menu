@@ -1,16 +1,17 @@
-# Menu banner (optional)
+# Menu banner
 
-`banner.bin` is **not** part of this repository. The original header was made
-offline from a video frame sequence, and redistributing that would ship
-game-derived art.
+`banner.bin` in this folder is the **custom Buns Menu header**, generated from
+the project owner's neon logo. It is an original asset for this fork; it is
+not a frame from the title. The same animation is in `docs/banner.gif` and the
+launcher.
 
-The build works without it: `crates/victory-mods/build.rs` writes a generated
-placeholder into Cargo's `OUT_DIR` whenever this folder has no `banner.bin`.
+The build embeds this file. If it is removed, `crates/victory-mods/build.rs`
+writes a generated placeholder into Cargo's `OUT_DIR` so a clean clone still
+builds.
 
-## Use your own banner
+## Format
 
-Drop a file named `banner.bin` in this folder. It is git-ignored, so it stays
-local. The layout is little-endian:
+Little-endian:
 
 ```text
 u32 frame_count
@@ -24,4 +25,4 @@ Keep `frame_count >= 2`, `width >= 480`, `height >= 120`, and
 looped, so the header costs `width * height * 4 * frame_count` bytes in the
 executable.
 
-The menu can hide the header entirely with **F1/F8 → Menu → Banner**.
+The menu can hide the header entirely with **F1/F8 → Visual → Panel → Banner**.

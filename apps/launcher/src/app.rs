@@ -53,7 +53,7 @@ pub struct LauncherApp {
     status_error: bool,
     progress: Option<(String, f32)>,
     pending_setup: bool,
-    banner: Option<egui::TextureHandle>,
+    banner: Option<Banner>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -336,7 +336,7 @@ impl LauncherApp {
             16.0,
             Color32::from_rgba_unmultiplied(86, 224, 255, (28.0 + 42.0 * pulse) as u8),
         );
-        if let Some(texture) = &self.banner {
+        if let Some(texture) = self.banner.as_ref().and_then(|banner| banner.frame(time)) {
             painter.image(
                 texture.id(),
                 rect,
@@ -381,6 +381,13 @@ impl LauncherApp {
                 "DirectX 12",
                 if self.d3d12_ready { "READY" } else { "MISSING" },
                 if self.d3d12_ready { GREEN } else { AMBER },
+            );
+            let settings_saved = self.paths.hydra_settings_path().is_file();
+            status_row(
+                ui,
+                "Hydra settings",
+                if settings_saved { "SAVED" } else { "DEFAULTS" },
+                if settings_saved { GREEN } else { AMBER },
             );
             let updates = if self.phase == Phase::Installing {
                 "INSTALLING".to_owned()
@@ -580,15 +587,91 @@ fn keybind(ui: &mut egui::Ui, key: &str, action: &str) {
     ui.end_row();
 }
 
-fn load_banner(cc: &eframe::CreationContext<'_>) -> Option<egui::TextureHandle> {
+struct Banner {
+    frames: Vec<egui::TextureHandle>,
+    fps: f32,
+}
+
+impl Banner {
+    fn frame(&self, time: f32) -> Option<&egui::TextureHandle> {
+        if self.frames.is_empty() {
+            return None;
+        }
+        let at = ((time.max(0.0) * self.fps) as usize) % self.frames.len();
+        self.frames.get(at)
+    }
+}
+
+fn load_banner(cc: &eframe::CreationContext<'_>) -> Option<Banner> {
+    use image::AnimationDecoder as _;
+    use image::codecs::gif::GifDecoder;
+
+    let bytes = include_bytes!("../../../docs/banner.gif");
+    if let Ok(decoder) = GifDecoder::new(std::io::Cursor::new(bytes)) {
+        if let Ok(decoded) = decoder.into_frames().collect_frames() {
+            let mut frames = Vec::with_capacity(decoded.len().min(48));
+            for (index, frame) in decoded.into_iter().take(48).enumerate() {
+                let picture = image::imageops::resize(
+                    &frame.into_buffer(),
+                    640,
+                    360,
+                    image::imageops::FilterType::Triangle,
+                );
+                let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                    [picture.width() as usize, picture.height() as usize],
+                    picture.as_raw(),
+                );
+                frames.push(cc.egui_ctx.load_texture(
+                    format!("launcher-banner-{index}"),
+                    pixels,
+                    egui::TextureOptions::LINEAR,
+                ));
+            }
+            if !frames.is_empty() {
+                return Some(Banner { frames, fps: 10.0 });
+            }
+        }
+    }
+
     let image = image::load_from_memory(include_bytes!("../../../docs/banner.jpg")).ok()?;
     let image = image.to_rgba8();
     let pixels = egui::ColorImage::from_rgba_unmultiplied(
         [image.width() as usize, image.height() as usize],
         image.as_raw(),
     );
-    Some(
-        cc.egui_ctx
-            .load_texture("launcher-banner", pixels, egui::TextureOptions::LINEAR),
-    )
+    Some(Banner {
+        frames: vec![cc
+            .egui_ctx
+            .load_texture("launcher-banner", pixels, egui::TextureOptions::LINEAR)],
+        fps: 1.0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use image::AnimationDecoder as _;
+    use image::codecs::gif::GifDecoder;
+
+    #[test]
+    fn the_embedded_buns_banner_decodes() {
+        let decoder = GifDecoder::new(std::io::Cursor::new(include_bytes!(
+            "../../../docs/banner.gif"
+        )))
+        .expect("the launcher banner is a GIF");
+        let frames = decoder
+            .into_frames()
+            .collect_frames()
+            .expect("every banner frame decodes");
+        assert_eq!(frames.len(), 16);
+        let first = frames[0].buffer();
+        assert_eq!((first.width(), first.height()), (960, 540));
+    }
+
+    #[test]
+    fn the_embedded_icon_decodes() {
+        let icon = image::load_from_memory(include_bytes!("../assets/buns-icon.png"))
+            .expect("the window icon is a PNG")
+            .to_rgba8();
+        assert_eq!((icon.width(), icon.height()), (256, 256));
+    }
 }

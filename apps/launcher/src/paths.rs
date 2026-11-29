@@ -61,6 +61,12 @@ impl Paths {
         self.runtime_dir().join("D3D12").join(D3D12_DLL)
     }
 
+    /// Hydra's own settings file. It sits beside the runtime executable, which
+    /// is also the launcher's working directory when it starts the game.
+    pub fn hydra_settings_path(&self) -> PathBuf {
+        self.runtime_dir().join("victory-settings.txt")
+    }
+
     pub fn config_path(&self) -> PathBuf {
         self.root.join("launcher.toml")
     }

@@ -1,9 +1,9 @@
-# Porting the menu to another VIctory or Pavl fork
+# Porting the menu to another VIctory fork
 
 The menu is split from the renderer on purpose. `crates/victory-mods` contains
 the state, input edges, hooks, scans and player helpers, and does not depend on
 the D3D12 backend. That makes it possible to move the menu into another
-VIctory/Pavl fork, or to adapt this runtime to a different dump.
+VIctory fork, or to adapt this runtime to a different dump.
 
 There are three levels of porting. Pick the smallest one that solves your
 problem.
@@ -37,7 +37,7 @@ Use this route when you simply want the menu on your own PC.
 
 ---
 
-## B. Graft the menu into an existing VIctory/Pavl fork
+## B. Graft the menu into an existing VIctory fork
 
 This is for a fork that already runs the title but has no menu, or has a
 different overlay you want to keep.
@@ -221,9 +221,9 @@ in a commit. Use `cargo xtask policy` before opening a pull request.
 - [ ] No game files, saves, screenshots or personal paths in the commit.
 - [ ] GPL-3.0-or-later and upstream credits are preserved.
 
-## E. Notes for Pavl-style forks
+## E. Notes for overlay-style forks
 
-Pavl-style overlays often own their own hotkey thread and a per-frame overlay
+An existing overlay often owns its own hotkey thread and a per-frame overlay
 tick. When merging:
 
 1. Keep one per-frame tick. Call `pedpool::auto()` from it.

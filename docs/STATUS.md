@@ -7,12 +7,13 @@ The menu and the runtime are usable, but the port is still experimental.
 
 | Check | Result |
 | :--- | :--- |
-| `cargo test -p victory-mods --locked` | **49 passed, 0 failed** |
-| `cargo test -p leonida-launcher --locked` | **9 passed, 0 failed** |
+| `cargo test -p victory-mods --locked` | **52 passed, 0 failed** |
+| `cargo test -p leonida-launcher --locked` | **11 passed, 0 failed** |
 | `cargo build --release --locked -p victory` | Builds the release runtime from a clean tree |
 | `cargo build --release --locked -p leonida-launcher` | Builds the one-click launcher from a clean tree |
-| Clean-clone banner dependency | Fixed: `victory-mods/build.rs` generates a placeholder when the optional game-derived `banner.bin` is absent |
+| Menu banner | The custom animated Buns Menu header is committed and embedded; a headless panel render shows it over the Home page, and `victory-mods/build.rs` still generates a fallback if `banner.bin` is removed |
 | Menu setup scripts | PowerShell parse check passes |
+| Vehicle catalog | 313 supplied models in 23 classes; 32-bit hashes and matched 64-bit keys are covered by tests |
 | Asset policy | No game files, saves, screenshots, credentials or personal paths are committed |
 
 ## Known failures in the wider runtime suite

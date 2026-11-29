@@ -72,9 +72,11 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **F12** | Teleport to the map waypoint |
 | **F4** | Bring a nearby vehicle to you |
 
-The menu's own pages are **Home**, **Self / Player**, **Scan**, **Overlay**,
-**Visual / Panel**, **Render**, **Mods / Hooks**, **Session**, **Keys**,
-**Diagnostics**, **System**, and **About**. Toggles and choices are written to
+The menu's own pages are **Home**, **Self / Player**, **Vehicles**, **Hydra**,
+**Scan**, **Overlay**, **Visual / Panel**, **Render**, **Mods / Hooks**,
+**Session**, **Keys**, **Diagnostics**, **System**, and **About**. The Hydra
+pages mirror Hydra's own visual, output, input, performance and debug settings
+and write them back to `victory-settings.txt`. Toggles and choices are written to
 `%LOCALAPPDATA%\VIctory\menu.cfg` automatically and reload on the next launch.
 
 ---
@@ -83,7 +85,8 @@ The menu's own pages are **Home**, **Self / Player**, **Scan**, **Overlay**,
 
 1. **[Download `LeonidaBunsLauncher.exe`](https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/LeonidaBunsLauncher.exe)**
    and put it anywhere you like, such as your Desktop.
-2. Run it. The launcher shows the banner, keybinds and the current install state.
+2. Run it. The launcher shows the animated Buns Menu banner, keybinds and the
+   current install state, including the Hydra settings status.
 3. Press **SETUP** once, then select the folder that directly contains
    `game_scarlett_master.exe`. The launcher downloads the runtime and Agility SDK
    and marks each row **READY**.
@@ -111,8 +114,16 @@ For how the launcher works and how releases are published, see
 - **In-game menu** (`F1` / `F8`) with mouse and keyboard navigation.
 - **Player tools:** god mode, no-clip, waypoint teleport, bring nearby vehicle,
   position readouts, health probe and player scans.
-- **Live runtime settings:** render scale, shadows, LOD/cull, ambient light,
-  DLSS / FSR frame generation, overlays, and menu themes.
+- **Vehicles:** a 313-model catalog split by class, nearest-vehicle
+  identification, model-key readouts, summon a matching model within 500 m,
+  repair/wash and enter the nearest vehicle. The current runtime does not have
+  a script VM, so it moves existing entities rather than creating new ones.
+- **Custom Buns Menu artwork:** the animated banner in the launcher, README and
+  in-game header, plus the launcher and runtime icons.
+- **Hydra settings:** render scale, shadows, LOD/cull, ambient light, DLSS /
+  FSR frame generation, overlays and debug switches, linked live to Hydra's
+  `victory-settings.txt` and grouped under **Hydra** in the menu.
+- **Menu settings:** themes, particles, border and the animated Buns banner.
 - **Mod surface:** hooks, signature scanning, dump/snapshot support, and a
   `mods/` folder for additional DLLs.
 - **The whole D3D12 runtime:** the menu is built on the VIctory-Hydra runtime,
@@ -126,8 +137,9 @@ The menu and runtime are usable, but this is still an experimental port. The
 money tools in this snapshot are a **work in progress**: the source contains
 scan/write experiments, and the drawn HUD cash value is still being connected
 to the live wallet. Do not expect a finished money hack yet. Weapons, ammo,
-vehicle spawning and clothing tools are not part of this snapshot; the mod
-surface is being prepared for them.
+vehicle **creation** and clothing tools are not part of this snapshot; the
+vehicle catalog, summon, repair and enter actions are. The mod surface is being
+prepared for the rest.
 
 For the exact build/test status, including the wider GPU suite's pre-existing
 failures, see [docs/STATUS.md](docs/STATUS.md).
@@ -247,7 +259,7 @@ preserved in **[docs/VIctory-Hydra.md](docs/VIctory-Hydra.md)**.
 
 ---
 
-## Porting to another VIctory or Pavl fork
+## Porting to another VIctory fork
 
 The menu is deliberately split from the renderer so it can be moved:
 
@@ -313,6 +325,7 @@ runtime engineering notes are in [docs/VIctory-Hydra.md](docs/VIctory-Hydra.md).
 
 This repository contains **zero** copyrighted game code, binaries, textures,
 shaders, audio, screenshots or save data. Every runtime file comes from the
-user's own legal dump. The menu banner in a clean clone is a generated
-placeholder; the original game-derived banner is not distributed. See
+user's own legal dump. The repository ships the custom animated Buns Menu
+sunset banner and icons as original fork artwork; no game-derived banner is
+distributed. See
 [docs/asset-policy.md](docs/asset-policy.md).

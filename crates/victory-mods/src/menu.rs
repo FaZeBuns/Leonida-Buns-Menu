@@ -578,7 +578,11 @@ impl Menu {
             }
         }
         let fps = fit(self.readout("fps"), 18);
-        out.push(Line::both("v8.0", fps, Kind::Footer));
+        out.push(Line::both(
+            concat!("v", env!("CARGO_PKG_VERSION"), " hydra"),
+            fps,
+            Kind::Footer,
+        ));
         let hint = page
             .and_then(|p| p.entries.get(self.cursor))
             .map_or("", hint);
@@ -601,6 +605,15 @@ fn label(entry: &Entry) -> String {
     match name {
         // A submenu is shown as its own page name, which is already a title.
         _ if matches!(entry, Entry::Submenu(_)) => name.to_owned(),
+        _ if name.starts_with("vehicle.class.") => "Model".to_owned(),
+        _ if name.starts_with("vehicle.summon.") => "Summon selected".to_owned(),
+        "vehicle.nearest" => "Nearest vehicle".to_owned(),
+        "vehicle.status" => "Result".to_owned(),
+        "vehicle.picked" => "Selected".to_owned(),
+        "vehicle.bring" => "Bring nearest".to_owned(),
+        "vehicle.repair" => "Repair & wash".to_owned(),
+        "vehicle.enter" => "Enter nearest".to_owned(),
+        "vehicle.refresh" => "Refresh nearest".to_owned(),
         "render.stats" => "Frame stats".to_owned(),
         "render.scale" => "Menu scale".to_owned(),
         "frame" => "Output".to_owned(),
@@ -672,6 +685,20 @@ fn label(entry: &Entry) -> String {
 fn hint(entry: &Entry) -> &'static str {
     match entry {
         Entry::Submenu("Self") => "The player, and where the title keeps them",
+        Entry::Submenu("Vehicles") => "Catalog, summon, repair and enter",
+        Entry::Choice(name) if name.starts_with("vehicle.class.") => {
+            "Model to summon; left and right change it"
+        }
+        Entry::Action(name) if name.starts_with("vehicle.summon.") => {
+            "Finds that model within 500 m and brings it to you"
+        }
+        Entry::Readout("vehicle.nearest") => "The nearest vehicle, its class and distance",
+        Entry::Readout("vehicle.status") => "What the last vehicle action did",
+        Entry::Readout("vehicle.picked") => "The selected model, its name hash and 64-bit key",
+        Entry::Action("vehicle.bring") => "Brings the nearest vehicle to your feet",
+        Entry::Action("vehicle.repair") => "Repairs and cleans the nearest vehicle",
+        Entry::Action("vehicle.enter") => "Puts you in the nearest vehicle's driver seat",
+        Entry::Action("vehicle.refresh") => "Looks again for the nearest vehicle right now",
         Entry::Submenu("Overlay") => "The FPS box drawn over the frame",
         Entry::Submenu("Visual") => "How the panel itself is drawn",
         Entry::Submenu("Render") => "The frame meter and this panel's scale",
@@ -756,10 +783,12 @@ pub fn install_default() {
     if !menu.pages.is_empty() {
         return;
     }
-    // The root: twelve categories, the way the GTA menus open.
+    // The root: the player, vehicles and Hydra's own settings first.
     menu.add_page(
         Page::new("Home")
             .with(Entry::Submenu("Self"))
+            .with(Entry::Submenu("Vehicles"))
+            .with(Entry::Submenu("Hydra"))
             .with(Entry::Submenu("Overlay"))
             .with(Entry::Submenu("Visual"))
             .with(Entry::Submenu("Render"))
@@ -888,6 +917,7 @@ pub fn install_default() {
             .with(Entry::Readout("build"))
             .with(Entry::Note("VIctory recomp: in-engine menu panel")),
     );
+    crate::vehicles::install(&mut menu);
     menu.choices.insert(
         "render.scale",
         (
@@ -1052,7 +1082,10 @@ pub fn refresh_readouts() {
         },
     );
     menu.set_readout("scan", crate::scan::status());
-    menu.set_readout("build", "v8.0 pavl");
+    menu.set_readout(
+        "build",
+        concat!("v", env!("CARGO_PKG_VERSION"), " hydra"),
+    );
     menu.set_readout("uptime", uptime());
 }
 

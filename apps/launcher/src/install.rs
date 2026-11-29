@@ -151,6 +151,10 @@ pub fn launch(paths: &Paths, game_dir: &Path) -> Result<()> {
         .arg(&game)
         .args(["--console", "series-s", "--execute"])
         .env("VICTORY_GAME_DIR", game_dir)
+        // Pin Hydra to the settings file beside the runtime. Without this the
+        // runtime derives the same path from its executable, but passing it
+        // explicitly keeps launcher and F1-menu settings in one place.
+        .env("VICTORY_MENU_FILE", paths.hydra_settings_path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

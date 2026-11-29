@@ -1,4 +1,4 @@
-"""Ports pavl's FPS HUD into the Hydra mod panel: shared GDI pass, HUD panel."""
+"""Builds the FPS HUD for the Hydra/Buns menu panel: shared GDI pass, HUD panel."""
 
 import pathlib
 
@@ -135,7 +135,7 @@ s = s.replace(old_upload, new_upload, 1)
 
 hud = r'''
 
-/// The FPS box pavl draws: dark plate, accent rule, ten seconds of trace and
+/// The FPS box: dark plate, accent rule, ten seconds of trace and
 /// three lines of type. Its own buffers, so it never touches the menu's.
 pub(super) struct HudPanel {
     surface: Option<Surface>,

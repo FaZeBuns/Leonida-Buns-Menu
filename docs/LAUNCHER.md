@@ -22,7 +22,10 @@ Everything is under `%LOCALAPPDATA%\LeonidaBuns` (override with
 
 The launcher never downloads game files. The player selects the folder that
 contains `game_scarlett_master.exe`; the path is written to `victory.toml` and
-passed to the runtime through `VICTORY_GAME_DIR`. When **PLAY** is pressed, the
+passed to the runtime through `VICTORY_GAME_DIR`. Hydra's settings stay in
+`runtime\victory-settings.txt`; the launcher pins `VICTORY_MENU_FILE` to that
+file so the F1 menu and the launcher always use the same settings. When
+**PLAY** is pressed, the
 launcher writes the config, starts:
 
 ```text
@@ -82,8 +85,10 @@ cargo build --release --locked -p leonida-launcher
 # target\release\leonida-launcher.exe
 ```
 
-The banner is embedded with `include_bytes!`; there is no sidecar image to
-ship. The launcher is a normal Windows GUI executable (no console), so
+The animated Buns Menu banner is embedded with `include_bytes!` and decoded on
+startup; the custom `.ico` is compiled into the executable by `embed-resource`.
+There is no sidecar image to ship. The launcher is a normal Windows GUI
+executable (no console), so
 `--diagnose` writes a short report to
 `%TEMP%\leonida-buns-launcher-diagnostics.txt` instead of stdout.
 
@@ -95,8 +100,8 @@ ship. The launcher is a normal Windows GUI executable (no console), so
 3. Create and push the tag:
 
 ```powershell
-git tag v0.1.0
-git push origin v0.1.0
+git tag v0.2.0
+git push origin v0.2.0
 ```
 
 The `Release` workflow builds `victory.exe` and the launcher, downloads the

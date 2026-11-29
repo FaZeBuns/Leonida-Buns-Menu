@@ -1799,6 +1799,20 @@ const SET_COORDS_RVA: usize = 0x3C1_3760;
 const SET_INVINCIBLE_RVA: usize = 0x3C1_4370;
 /// `nat_GET_CLOSEST_VEHICLE(ctx)`: coords, radius, model, flags -> GUID.
 const CLOSEST_VEHICLE_RVA: usize = 0x4A8_24C0;
+/// `nat_GET_ENTITY_MODEL(ctx)`: entity -> the 64-bit model key.
+const GET_ENTITY_MODEL_RVA: usize = 0x3C0_A460;
+/// `nat_SET_VEHICLE_FIXED(ctx)`: vehicle.
+const SET_VEHICLE_FIXED_RVA: usize = 0x4A9_3300;
+/// `nat_SET_VEHICLE_ENGINE_HEALTH(ctx)`: vehicle, float.
+const SET_VEHICLE_ENGINE_HEALTH_RVA: usize = 0x4A9_3100;
+/// `nat_SET_VEHICLE_BODY_HEALTH(ctx)`: vehicle, float.
+const SET_VEHICLE_BODY_HEALTH_RVA: usize = 0x4A9_1FD0;
+/// `nat_SET_VEHICLE_PETROL_TANK_HEALTH(ctx)`: vehicle, float.
+const SET_VEHICLE_PETROL_TANK_HEALTH_RVA: usize = 0x4A9_4170;
+/// `nat_SET_VEHICLE_DIRT_LEVEL(ctx)`: vehicle, float.
+const SET_VEHICLE_DIRT_LEVEL_RVA: usize = 0x4A9_2AA0;
+/// `nat_SET_PED_INTO_VEHICLE(ctx)`: ped, vehicle, seat.
+const SET_PED_INTO_VEHICLE_RVA: usize = 0x4BF_8EA0;
 /// `CTheScripts_GetEntityFromGUID(guid) -> entity`.
 const ENTITY_FROM_GUID_RVA: usize = 0x43_72D0;
 /// `CEntity_GetTransformPosition(out_vec3, entity)`: the engine's own answer to
@@ -2039,6 +2053,183 @@ fn bring_vehicle(image: usize) -> bool {
         pos[2] + 0.5,
     ];
     warp_entity(image, vehicle, target)
+}
+
+/// Resolves the engine's 16-byte script GUID to an entity pointer.
+fn entity_from_guid(image: usize, guid: &[u8; 16]) -> Option<usize> {
+    if *guid == [0u8; 16] {
+        return None;
+    }
+    // SAFETY: the resolver takes a GUID and returns the entity, or null.
+    let resolve: unsafe extern "system" fn(*const u8) -> usize =
+        unsafe { std::mem::transmute(image + ENTITY_FROM_GUID_RVA) };
+    let entity = unsafe { resolve(guid.as_ptr()) };
+    (entity != 0 && entity > 0x1_0000).then_some(entity)
+}
+
+/// The engine's nearest vehicle lookup, optionally filtered to a model hash.
+fn lookup_vehicle(image: usize, radius: f32, model: u32) -> Option<usize> {
+    let ped = player_ped(image)?;
+    let pos = entity_pos(image, ped).or_else(|| read_pos(ped + 0x70))?;
+    let mut args = [0u8; 0x40];
+    args[..12].copy_from_slice(
+        &[
+            pos[0].to_le_bytes(),
+            pos[1].to_le_bytes(),
+            pos[2].to_le_bytes(),
+        ]
+        .concat(),
+    );
+    args[0x10..0x14].copy_from_slice(&radius.to_le_bytes());
+    args[0x18..0x1C].copy_from_slice(&model.to_le_bytes());
+    // 0x20 stays zero: no flags.
+    let guid = invoke(image, CLOSEST_VEHICLE_RVA, &mut args, 4);
+    let vehicle = entity_from_guid(image, &guid)?;
+    (vehicle != ped).then_some(vehicle)
+}
+
+/// The nearest vehicle as one menu readout line.
+pub fn vehicle_nearest(image: usize) -> String {
+    let Some(vehicle) = lookup_vehicle(image, 120.0, 0) else {
+        return "none within 120 m".to_owned();
+    };
+    let distance = match (entity_pos(image, vehicle), player_ped(image).and_then(|ped| entity_pos(image, ped))) {
+        (Some(a), Some(b)) => {
+            let dx = a[0] - b[0];
+            let dy = a[1] - b[1];
+            Some((dx * dx + dy * dy).sqrt())
+        }
+        _ => None,
+    };
+    let model = vehicle_model(image, vehicle);
+    let named = model.and_then(crate::vehicles::key)
+        .map(|(class, model)| format!("{} · {}", model.name, class.name));
+    let what = named.unwrap_or_else(|| match model {
+        Some(key) => format!("model {key:#018X}"),
+        None => "unreadable model".to_owned(),
+    });
+    match distance {
+        Some(m) => format!("{what} · {m:.0} m"),
+        None => what,
+    }
+}
+
+fn vehicle_model(image: usize, vehicle: usize) -> Option<u64> {
+    let guid = guid_of(image, vehicle)?;
+    let mut args = [0u8; 0x20];
+    args[..16].copy_from_slice(&guid);
+    let ret = invoke(image, GET_ENTITY_MODEL_RVA, &mut args, 2);
+    let key = u64::from_le_bytes(ret[..8].try_into().ok()?);
+    (key != 0).then_some(key)
+}
+
+/// Brings the nearest vehicle to the player; the menu's action names the result.
+pub fn vehicle_bring(image: usize) -> String {
+    let Some(ped) = player_ped(image) else {
+        return "no player ped yet".to_owned();
+    };
+    let Some(vehicle) = lookup_vehicle(image, 120.0, 0) else {
+        return "no vehicle within 120 m".to_owned();
+    };
+    let Some(pos) = entity_pos(image, ped).or_else(|| read_pos(ped + 0x70)) else {
+        return "the player position is not readable".to_owned();
+    };
+    let forward = ped_basis(ped)
+        .map(|rows| rows[1])
+        .unwrap_or([0.0, 1.0, 0.0]);
+    let target = [
+        pos[0] + forward[0] * 6.0,
+        pos[1] + forward[1] * 6.0,
+        pos[2] + 0.5,
+    ];
+    let line = if warp_entity(image, vehicle, target) {
+        "brought the nearest vehicle to your feet".to_owned()
+    } else {
+        "found the vehicle, but the warp was refused".to_owned()
+    };
+    notify(line.clone());
+    line
+}
+
+/// Finds the selected model within 500 m and brings it to the player.
+pub fn vehicle_summon(image: usize, class: &str, name: &str, hash: u32) -> String {
+    let Some(vehicle) = lookup_vehicle(image, 500.0, hash) else {
+        let line = format!("no {class} {name} within 500 m; this build cannot create a new one");
+        notify(line.clone());
+        return line;
+    };
+    let Some(ped) = player_ped(image) else {
+        return "no player ped yet".to_owned();
+    };
+    let Some(pos) = entity_pos(image, ped).or_else(|| read_pos(ped + 0x70)) else {
+        return "the player position is not readable".to_owned();
+    };
+    let forward = ped_basis(ped)
+        .map(|rows| rows[1])
+        .unwrap_or([0.0, 1.0, 0.0]);
+    let target = [
+        pos[0] + forward[0] * 6.0,
+        pos[1] + forward[1] * 6.0,
+        pos[2] + 0.5,
+    ];
+    let line = if warp_entity(image, vehicle, target) {
+        format!("summoned {class} {name}")
+    } else {
+        format!("found {class} {name}, but the warp was refused")
+    };
+    notify(line.clone());
+    line
+}
+
+/// Repairs and washes the nearest vehicle through the title's own setters.
+pub fn vehicle_repair(image: usize) -> String {
+    let Some(vehicle) = lookup_vehicle(image, 120.0, 0) else {
+        return "no vehicle within 120 m to repair".to_owned();
+    };
+    let Some(guid) = guid_of(image, vehicle) else {
+        return "the nearest vehicle has no script GUID".to_owned();
+    };
+    let mut fixed = [0u8; 0x20];
+    fixed[..16].copy_from_slice(&guid);
+    invoke(image, SET_VEHICLE_FIXED_RVA, &mut fixed, 2);
+    for rva in [
+        SET_VEHICLE_ENGINE_HEALTH_RVA,
+        SET_VEHICLE_BODY_HEALTH_RVA,
+        SET_VEHICLE_PETROL_TANK_HEALTH_RVA,
+    ] {
+        let mut args = [0u8; 0x20];
+        args[..16].copy_from_slice(&guid);
+        args[16..20].copy_from_slice(&1000.0f32.to_le_bytes());
+        invoke(image, rva, &mut args, 3);
+    }
+    let mut clean = [0u8; 0x20];
+    clean[..16].copy_from_slice(&guid);
+    clean[16..20].copy_from_slice(&0.0f32.to_le_bytes());
+    invoke(image, SET_VEHICLE_DIRT_LEVEL_RVA, &mut clean, 3);
+    let line = "repaired and washed the nearest vehicle".to_owned();
+    notify(line.clone());
+    line
+}
+
+/// Puts the player in the nearest vehicle's driver seat.
+pub fn vehicle_enter(image: usize) -> String {
+    let Some(ped) = player_ped(image) else {
+        return "no player ped yet".to_owned();
+    };
+    let Some(vehicle) = lookup_vehicle(image, 120.0, 0) else {
+        return "no vehicle within 120 m".to_owned();
+    };
+    let (Some(ped_guid), Some(vehicle_guid)) = (guid_of(image, ped), guid_of(image, vehicle)) else {
+        return "the ped or vehicle has no script GUID".to_owned();
+    };
+    let mut args = [0u8; 0x40];
+    args[..16].copy_from_slice(&ped_guid);
+    args[16..32].copy_from_slice(&vehicle_guid);
+    args[32..36].copy_from_slice(&(-1i32).to_le_bytes());
+    invoke(image, SET_PED_INTO_VEHICLE_RVA, &mut args, 5);
+    let line = "entered the nearest vehicle".to_owned();
+    notify(line.clone());
+    line
 }
 
 fn find_by_id(image: usize, id: u32) -> Option<(usize, usize)> {

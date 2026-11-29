@@ -16,7 +16,7 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
-    "py", "cpp",
+    "py", "cpp", "rc",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
@@ -41,11 +41,23 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     ),
     (
         "docs/banner.jpg",
-        "original project README banner artwork (no game assets or copyrighted material)",
+        "custom Buns Menu README banner artwork supplied by the project owner (no game assets)",
     ),
     (
         "docs/banner.gif",
-        "animated version of docs/banner.jpg for the README; original artwork, no game assets",
+        "animated Buns Menu banner for the README and launcher, made from the owner-supplied logo (no game assets)",
+    ),
+    (
+        "crates/victory-mods/assets/banner.bin",
+        "raw RGBA frames of the custom Buns Menu header, generated from the owner-supplied logo (no game assets)",
+    ),
+    (
+        "apps/launcher/assets/buns.ico",
+        "custom Buns Menu EXE icon generated from the owner-supplied logo (no game assets)",
+    ),
+    (
+        "apps/launcher/assets/buns-icon.png",
+        "custom Buns Menu window icon generated from the owner-supplied logo (no game assets)",
     ),
     (
         "docs/progress-en.svg",
