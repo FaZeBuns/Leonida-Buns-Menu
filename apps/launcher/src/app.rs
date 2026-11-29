@@ -1,33 +1,55 @@
-//! The launcher window: animated GTA VI scene, install state, update control,
-//! keybinds and one action button.
+//! Leonida Buns Menu — sleek, zero-scroll GTA VI themed launcher.
+//!
+//! Animated Vice City twilight scene, embedded animated Buns Menu hero banner,
+//! live installation/update status, complete keyboard & controller reference,
+//! and a unified launch dock.
 
 use std::f32::consts::{PI, TAU};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, RichText, Sense, Stroke};
+use eframe::egui::{
+    self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind,
+    UiBuilder, Vec2,
+};
 
 use crate::github::{self, Release};
 use crate::install;
 use crate::paths::{GAME_EXE, Paths};
 
-const BG: Color32 = Color32::from_rgb(4, 9, 22);
-const CARD: Color32 = Color32::from_rgba_premultiplied(7, 18, 30, 230);
-const CARD_SOFT: Color32 = Color32::from_rgba_premultiplied(10, 24, 36, 215);
-const BORDER: Color32 = Color32::from_rgba_premultiplied(38, 111, 132, 190);
-const TEXT: Color32 = Color32::from_rgb(238, 248, 252);
-const MUTED: Color32 = Color32::from_rgb(156, 181, 198);
-const DIM: Color32 = Color32::from_rgb(102, 133, 151);
-const CYAN: Color32 = Color32::from_rgb(82, 229, 255);
-const PINK: Color32 = Color32::from_rgb(255, 74, 157);
-const ORANGE: Color32 = Color32::from_rgb(255, 164, 83);
-const GREEN: Color32 = Color32::from_rgb(82, 240, 174);
-const AMBER: Color32 = Color32::from_rgb(255, 207, 102);
-const RED: Color32 = Color32::from_rgb(255, 108, 126);
+// Palette harmonized with docs/banner.gif (deep Leonida night + Vice sunset).
+const BG_TOP: Color32 = Color32::from_rgb(7, 9, 21);
+const BG_MID: Color32 = Color32::from_rgb(20, 12, 38);
+const BG_HORIZON: Color32 = Color32::from_rgb(44, 17, 52);
+const BG_BOTTOM: Color32 = Color32::from_rgb(7, 17, 29);
 
-const DOWNLOAD_PAGE: &str = "https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest";
+const SURFACE: Color32 = Color32::from_rgba_premultiplied(10, 14, 26, 224);
+const SURFACE_DOCK: Color32 = Color32::from_rgba_premultiplied(8, 12, 23, 238);
+const TILE_BG: Color32 = Color32::from_rgba_premultiplied(15, 22, 38, 196);
+const TILE_HOVER: Color32 = Color32::from_rgba_premultiplied(22, 32, 54, 228);
+
+const BORDER_SUBTLE: Color32 = Color32::from_rgba_premultiplied(115, 165, 195, 42);
+const BORDER_BRIGHT: Color32 = Color32::from_rgba_premultiplied(82, 229, 255, 120);
+const DIVIDER: Color32 = Color32::from_rgba_premultiplied(140, 180, 210, 28);
+
+const TEXT_PRIMARY: Color32 = Color32::from_rgb(242, 247, 252);
+const TEXT_SECONDARY: Color32 = Color32::from_rgb(168, 186, 204);
+const TEXT_MUTED: Color32 = Color32::from_rgb(112, 134, 156);
+const TEXT_DARK: Color32 = Color32::from_rgb(7, 13, 24);
+
+const CYAN: Color32 = Color32::from_rgb(74, 228, 250);
+const AQUA: Color32 = Color32::from_rgb(46, 216, 212);
+const PINK: Color32 = Color32::from_rgb(255, 68, 154);
+const CORAL: Color32 = Color32::from_rgb(255, 138, 92);
+const GREEN: Color32 = Color32::from_rgb(66, 235, 168);
+const AMBER: Color32 = Color32::from_rgb(255, 202, 98);
+const RED: Color32 = Color32::from_rgb(255, 102, 124);
+
+const REPO_PAGE: &str = "https://github.com/FaZeBuns/Leonida-Buns-Menu";
+
 const DISPLAY_FONT: &str = "Bebas Neue";
+const SEMIBOLD_FONT: &str = "Semibold";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -61,14 +83,16 @@ pub struct LauncherApp {
     progress: Option<(String, f32)>,
     pending_setup: bool,
     banner: Option<Banner>,
+    logo: Option<egui::TextureHandle>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
 
 impl LauncherApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        cc.egui_ctx.set_visuals(egui::Visuals::dark());
+        configure_style(&cc.egui_ctx);
         install_fonts(&cc.egui_ctx);
+
         let paths = Paths::discover();
         let game_dir = paths.configured_game_dir();
         let game_ready = game_dir.as_deref().is_some_and(Paths::is_game_dir);
@@ -76,7 +100,9 @@ impl LauncherApp {
         let d3d12_ready = paths.d3d12_ready();
         let installed_version = paths.installed_version();
         let banner = load_banner(cc);
+        let logo = load_logo(cc);
         let (tx, rx) = mpsc::channel();
+
         let mut app = Self {
             paths,
             game_dir,
@@ -91,6 +117,7 @@ impl LauncherApp {
             progress: None,
             pending_setup: false,
             banner,
+            logo,
             tx,
             rx,
         };
@@ -130,11 +157,13 @@ impl LauncherApp {
                         self.start_install(release, false);
                     } else {
                         self.phase = self.base_phase();
-                        self.status = if self.runtime_ready {
+                        self.status = if self.runtime_ready && self.game_ready {
                             "Up to date. Press Play when you are ready.".to_owned()
+                        } else if self.runtime_ready {
+                            "Runtime ready. Choose the folder containing the game.".to_owned()
                         } else {
                             format!(
-                                "Latest release {}. Choose your game folder and press Setup.",
+                                "Latest release {} ready. Choose your game folder and press Setup.",
                                 release.tag
                             )
                         };
@@ -142,8 +171,6 @@ impl LauncherApp {
                     }
                 }
                 Msg::Checked(Err(error)) => {
-                    // The REST API can be rate-limited without blocking public
-                    // release downloads. Keep a fallback so Setup still works.
                     self.release = Some(github::fallback());
                     self.phase = if self.runtime_ready {
                         self.base_phase()
@@ -153,11 +180,11 @@ impl LauncherApp {
                     self.pending_setup = false;
                     self.status_error = true;
                     self.status = format!(
-                        "Could not check GitHub ({error}). Setup will try the direct download."
+                        "Could not check GitHub ({error}). Installed runtime stays playable."
                     );
                 }
                 Msg::Progress(stage, fraction) => {
-                    self.progress = Some((format!("{stage} {:.0}%", fraction * 100.0), fraction));
+                    self.progress = Some((format!("{stage}  {:.0}%", fraction * 100.0), fraction));
                 }
                 Msg::Installed(tag) => {
                     self.progress = None;
@@ -188,7 +215,6 @@ impl LauncherApp {
                 }
             }
         }
-        // Keep the title gradient, outline, particles, palms and banner alive.
         ctx.request_repaint_after(Duration::from_millis(33));
     }
 
@@ -197,7 +223,7 @@ impl LauncherApp {
             return;
         }
         self.phase = Phase::Checking;
-        self.status = "Checking the latest release...".to_owned();
+        self.status = "Checking GitHub for the latest release...".to_owned();
         self.status_error = false;
         self.progress = None;
         let tx = self.tx.clone();
@@ -215,9 +241,9 @@ impl LauncherApp {
         self.phase = Phase::Installing;
         self.progress = Some(("Starting...".to_owned(), 0.0));
         self.status = if automatic {
-            format!("Updating to {}...", release.tag)
+            format!("Updating runtime to {}...", release.tag)
         } else {
-            format!("Installing {}...", release.tag)
+            format!("Installing runtime {}...", release.tag)
         };
         self.status_error = false;
         let tx = self.tx.clone();
@@ -248,8 +274,7 @@ impl LauncherApp {
         if !Paths::is_game_dir(&folder) {
             self.status_error = true;
             self.status = format!(
-                "{} was not found in that folder. Select the folder that contains it.",
-                GAME_EXE
+                "{GAME_EXE} was not found in that folder. Select the folder that contains it."
             );
             return false;
         }
@@ -263,7 +288,7 @@ impl LauncherApp {
         self.phase = self.base_phase();
         self.status_error = false;
         self.status = if self.runtime_ready {
-            "Game folder saved. Press Play.".to_owned()
+            "Game folder saved. Press Play when you are ready.".to_owned()
         } else {
             "Game folder saved. Press Setup to install the runtime.".to_owned()
         };
@@ -329,111 +354,7 @@ impl LauncherApp {
         }
     }
 
-    fn banner(&self, ui: &mut egui::Ui, width: f32) {
-        let height = (width * 9.0 / 16.0).round();
-        let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
-        let painter = ui.painter();
-        let time = ui.input(|input| input.time) as f32;
-        let pulse = (time * 1.8).sin() * 0.5 + 0.5;
-
-        // Double neon border glow
-        painter.rect_filled(
-            rect.expand(4.0),
-            12.0,
-            Color32::from_rgba_unmultiplied(255, 62, 151, (22.0 + 32.0 * pulse) as u8),
-        );
-        painter.rect_filled(
-            rect.expand(2.0),
-            10.0,
-            Color32::from_rgba_unmultiplied(77, 224, 255, (32.0 + 46.0 * pulse) as u8),
-        );
-
-        if let Some(texture) = self.banner.as_ref().and_then(|banner| banner.frame(time)) {
-            painter.image(
-                texture.id(),
-                rect,
-                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                Color32::WHITE,
-            );
-        } else {
-            painter.rect_filled(rect, 8.0, Color32::from_rgb(10, 20, 30));
-        }
-
-        let scan_y = rect.top() + ((time * 0.20) % 1.0) * rect.height();
-        painter.rect_filled(
-            egui::Rect::from_min_max(
-                egui::pos2(rect.left(), scan_y),
-                egui::pos2(rect.right(), (scan_y + 2.0).min(rect.bottom())),
-            ),
-            0.0,
-            Color32::from_rgba_unmultiplied(160, 236, 255, 45),
-        );
-    }
-
-    fn top_bar(&mut self, ui: &mut egui::Ui) {
-        let time = ui.input(|input| input.time) as f32;
-        let mut do_check = false;
-
-        ui.horizontal(|ui| {
-            let (title_rect, _) = ui.allocate_exact_size(egui::vec2(230.0, 30.0), Sense::hover());
-            paint_header_title(ui.painter(), title_rect, time);
-
-            ui.add_space(6.0);
-            ui.label(
-                RichText::new("GTA VI MOD LAUNCHER")
-                    .size(11.0)
-                    .monospace()
-                    .color(MUTED),
-            );
-
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.hyperlink_to(
-                    RichText::new("GITHUB REPO").size(11.5).strong().color(CYAN),
-                    "https://github.com/FaZeBuns/Leonida-Buns-Menu",
-                );
-
-                ui.add_space(12.0);
-
-                let checking = self.phase == Phase::Checking;
-                let installing = self.phase == Phase::Installing;
-                if ui
-                    .add_enabled(
-                        !checking && !installing,
-                        egui::Button::new(
-                            RichText::new("CHECK UPDATES")
-                                .font(display_font(13.0))
-                                .color(if !checking { TEXT } else { DIM }),
-                        )
-                        .fill(CARD_SOFT)
-                        .stroke(Stroke::new(1.0_f32, BORDER))
-                        .min_size(egui::vec2(110.0, 24.0)),
-                    )
-                    .clicked()
-                {
-                    do_check = true;
-                }
-
-                ui.add_space(10.0);
-
-                let (summary, color, _) = self.update_summary();
-                let pulse = (time * 2.5).sin() * 0.5 + 0.5;
-                let dot_alpha = (160.0 + 95.0 * pulse) as u8;
-                ui.horizontal(|ui| {
-                    ui.colored_label(
-                        Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), dot_alpha),
-                        "●",
-                    );
-                    ui.label(RichText::new(summary).font(display_font(15.0)).color(color));
-                });
-            });
-        });
-
-        if do_check {
-            self.start_check();
-        }
-    }
-
-    fn update_summary(&self) -> (String, Color32, String) {
+    fn update_badge(&self) -> (String, Color32, String) {
         let installed = self
             .installed_version
             .clone()
@@ -441,546 +362,1321 @@ impl LauncherApp {
 
         if self.phase == Phase::Checking {
             return (
-                "CHECKING GITHUB...".to_owned(),
+                "CHECKING".to_owned(),
                 CYAN,
-                "The launcher reads the public release feed. No account is needed.".to_owned(),
+                "Reading the public GitHub release feed...".to_owned(),
             );
         }
         if self.phase == Phase::Installing {
             let tag = self
                 .release
                 .as_ref()
-                .map(|release| release.tag.clone())
+                .map(|r| r.tag.clone())
                 .unwrap_or_else(|| "runtime".to_owned());
             return (
                 format!("INSTALLING {tag}"),
                 PINK,
-                "Downloading the public runtime and DirectX 12 files.".to_owned(),
+                "Downloading Victory-Hydra.exe and D3D12Core.dll".to_owned(),
             );
         }
-
         if let Some(release) = &self.release {
             if release.tag == "latest" {
                 return (
-                    "CHECK FAILED".to_owned(),
+                    "OFFLINE".to_owned(),
                     RED,
-                    "GitHub could not be checked. Your installed runtime is still usable."
-                        .to_owned(),
+                    "GitHub check failed. Installed runtime remains playable.".to_owned(),
                 );
             }
             let newer = self.installed_version.is_none()
                 || github::is_newer(&release.tag, self.installed_version.as_deref());
             if newer {
                 return (
-                    format!("{} AVAILABLE", release.tag),
+                    format!("UPDATE {}", release.tag),
                     AMBER,
-                    format!("Installed: {installed}  ·  Latest: {}", release.tag),
+                    format!("Installed: {installed} | Latest: {}", release.tag),
                 );
             }
             return (
-                format!("UP TO DATE  ·  {}", release.tag),
+                format!("UP TO DATE  {}", release.tag),
                 GREEN,
-                format!(
-                    "Installed: {installed}  ·  BunsMenu.exe and Victory-Hydra.exe are current."
-                ),
+                format!("Installed: {installed} (current)"),
             );
         }
-
         if self.status_error {
             (
-                "CHECK FAILED".to_owned(),
+                "OFFLINE".to_owned(),
                 RED,
-                "GitHub could not be checked. Your installed runtime is still usable.".to_owned(),
+                "GitHub check failed. Installed runtime remains playable.".to_owned(),
             )
         } else {
             (
-                "CHECKING GITHUB...".to_owned(),
+                "CHECKING".to_owned(),
                 CYAN,
-                "The launcher reads the public release feed. No account is needed.".to_owned(),
+                "Reading the public GitHub release feed...".to_owned(),
             )
         }
     }
 
-    fn keybinds_card(&self, ui: &mut egui::Ui) {
-        card(ui, "KEYBINDS & SHORTCUTS", |ui| {
-            egui::Grid::new("launcher-keybinds-compact")
-                .num_columns(4)
-                .spacing([14.0, 5.0])
-                .show(ui, |ui| {
-                    keybind_badge(ui, "F1 / F8", "Open Menu");
-                    keybind_badge(ui, "F5", "God Mode");
-                    ui.end_row();
-                    keybind_badge(ui, "F6", "No-Clip Fly");
-                    keybind_badge(ui, "F4", "Bring Vehicle");
-                    ui.end_row();
-                    keybind_badge(ui, "F12", "Waypoint TP");
-                    keybind_badge(ui, "F7", "FPS Overlay");
-                    ui.end_row();
-                    keybind_badge(ui, "Arrows+Enter", "Navigate");
-                    keybind_badge(ui, "Esc/Back", "Close / Back");
-                    ui.end_row();
-                });
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("🎮 CONTROLLER:").size(10.5).strong().color(PINK));
-                ui.label(
-                    RichText::new("LB + RB (Menu) · D-Pad + A (Select) · B (Back)")
-                        .size(10.5)
-                        .color(MUTED),
+    fn draw_header(&mut self, ui: &mut egui::Ui, rect: Rect, time: f32) {
+        let painter = ui.painter();
+
+        // Left: App icon badge + clean GTA VI title + subtitle
+        let icon_size = 34.0;
+        let icon_rect = Rect::from_min_size(
+            egui::pos2(rect.left(), rect.center().y - icon_size * 0.5),
+            Vec2::splat(icon_size),
+        );
+        if let Some(logo) = &self.logo {
+            painter.rect_filled(
+                icon_rect.expand(1.5),
+                CornerRadius::same(9),
+                Color32::from_rgba_unmultiplied(82, 229, 255, 55),
+            );
+            egui::Image::new(logo)
+                .corner_radius(8.0)
+                .paint_at(ui, icon_rect);
+        } else {
+            painter.rect_filled(icon_rect, CornerRadius::same(8), TILE_BG);
+        }
+
+        let title_x = icon_rect.right() + 12.0;
+        let title_y = rect.center().y - 1.0;
+        paint_clean_wordmark(painter, egui::pos2(title_x, title_y), time);
+
+        // Subtle divider + subtitle tag next to title
+        let title_galley = painter.layout_no_wrap(
+            "LEONIDA BUNS MENU".to_owned(),
+            display_font(30.0),
+            TEXT_PRIMARY,
+        );
+        let sep_x = title_x + title_galley.size().x + 14.0;
+        painter.line_segment(
+            [
+                egui::pos2(sep_x, rect.center().y - 9.0),
+                egui::pos2(sep_x, rect.center().y + 9.0),
+            ],
+            Stroke::new(1.0_f32, DIVIDER),
+        );
+        painter.text(
+            egui::pos2(sep_x + 12.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "GTA VI LAUNCHER  /  VICTORY-HYDRA",
+            semibold_font(11.0),
+            TEXT_MUTED,
+        );
+
+        // Right: Status pill + Check Updates + GitHub
+        let (badge_text, badge_color, badge_tip) = self.update_badge();
+        let checking = self.phase == Phase::Checking;
+        let installing = self.phase == Phase::Installing;
+        let mut trigger_check = false;
+
+        ui.scope_builder(UiBuilder::new().max_rect(rect), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ghost_button(ui, "GITHUB", 78.0, 30.0, true, None)
+                    .on_hover_text(REPO_PAGE)
+                    .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(REPO_PAGE));
+                }
+
+                ui.add_space(8.0);
+
+                let check_label = if checking {
+                    "CHECKING"
+                } else {
+                    "CHECK UPDATES"
+                };
+                if ghost_button(ui, check_label, 114.0, 30.0, !checking && !installing, None)
+                    .on_hover_text("Check GitHub for a newer Victory-Hydra release")
+                    .clicked()
+                {
+                    trigger_check = true;
+                }
+
+                ui.add_space(10.0);
+
+                // Clean status capsule with vector LED dot
+                let text_galley = ui.painter().layout_no_wrap(
+                    badge_text.clone(),
+                    semibold_font(11.0),
+                    badge_color,
                 );
+                let pill_w = text_galley.size().x + 30.0;
+                let (pill_rect, pill_resp) =
+                    ui.allocate_exact_size(Vec2::new(pill_w, 28.0), Sense::hover());
+                let p = ui.painter();
+                p.rect_filled(
+                    pill_rect,
+                    CornerRadius::same(14),
+                    Color32::from_rgba_unmultiplied(10, 15, 28, 215),
+                );
+                p.rect_filled(
+                    pill_rect,
+                    CornerRadius::same(14),
+                    Color32::from_rgba_unmultiplied(
+                        badge_color.r(),
+                        badge_color.g(),
+                        badge_color.b(),
+                        26,
+                    ),
+                );
+                p.rect_stroke(
+                    pill_rect,
+                    CornerRadius::same(14),
+                    Stroke::new(
+                        1.0_f32,
+                        Color32::from_rgba_unmultiplied(
+                            badge_color.r(),
+                            badge_color.g(),
+                            badge_color.b(),
+                            95,
+                        ),
+                    ),
+                    StrokeKind::Inside,
+                );
+                let pulse = (time * 2.4).sin() * 0.5 + 0.5;
+                paint_status_dot(
+                    p,
+                    egui::pos2(pill_rect.left() + 13.0, pill_rect.center().y),
+                    3.2,
+                    badge_color,
+                    0.5 + 0.5 * pulse,
+                );
+                p.text(
+                    egui::pos2(pill_rect.left() + 22.0, pill_rect.center().y),
+                    Align2::LEFT_CENTER,
+                    badge_text,
+                    semibold_font(11.0),
+                    badge_color,
+                );
+                pill_resp.on_hover_text(badge_tip);
             });
         });
+
+        if trigger_check {
+            self.start_check();
+        }
     }
 
-    fn installation_card(&mut self, ui: &mut egui::Ui) {
-        let game_ready = self.game_ready;
-        let game_dir = self.game_dir.clone();
-        let runtime_ready = self.runtime_ready;
-        let d3d12_ready = self.d3d12_ready;
-        let installed_version = self.installed_version.clone();
-        let settings_saved = self.paths.hydra_settings_path().is_file();
+    fn draw_banner(&self, ui: &mut egui::Ui, rect: Rect, time: f32) {
+        let painter = ui.painter();
+        let pulse = (time * 1.4).sin() * 0.5 + 0.5;
 
+        // Subtle Vice dusk outer ambient aura (clean, never muddy)
+        painter.rect_filled(
+            rect.expand(4.0),
+            CornerRadius::same(16),
+            Color32::from_rgba_unmultiplied(255, 68, 154, (14.0 + 16.0 * pulse) as u8),
+        );
+        painter.rect_filled(
+            rect.expand(2.0),
+            CornerRadius::same(14),
+            Color32::from_rgba_unmultiplied(74, 228, 250, (20.0 + 20.0 * pulse) as u8),
+        );
+
+        // Animated GIF hero image with crisp rounded corners
+        if let Some(texture) = self.banner.as_ref().and_then(|banner| banner.frame(time)) {
+            egui::Image::new(texture)
+                .corner_radius(12.0)
+                .paint_at(ui, rect);
+        } else {
+            painter.rect_filled(rect, CornerRadius::same(12), Color32::from_rgb(10, 18, 30));
+        }
+
+        // Subtle dark scrim along bottom edge matching the rounded bottom corners
+        let scrim = Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 50.0), rect.max);
+        paint_bottom_rounded_vertical_gradient(
+            painter,
+            scrim,
+            12.0,
+            Color32::from_rgba_unmultiplied(6, 9, 18, 0),
+            Color32::from_rgba_unmultiplied(6, 9, 18, 195),
+        );
+
+        // Crisp subtle glass border over the rounded banner
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(12),
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
+            StrokeKind::Inside,
+        );
+
+        // Minimal corner badges inside bottom of banner
+        let left_tag = "SERIES X  /  DIRECTX 12";
+        paint_overlay_tag(
+            painter,
+            egui::pos2(rect.left() + 12.0, rect.bottom() - 12.0),
+            Align2::LEFT_BOTTOM,
+            left_tag,
+            CYAN,
+        );
+
+        let right_tag = self
+            .installed_version
+            .as_deref()
+            .unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")));
+        paint_overlay_tag(
+            painter,
+            egui::pos2(rect.right() - 12.0, rect.bottom() - 12.0),
+            Align2::RIGHT_BOTTOM,
+            right_tag,
+            TEXT_PRIMARY,
+        );
+    }
+
+    fn draw_installation_card(&mut self, ui: &mut egui::Ui, rect: Rect, time: f32) {
+        paint_glass_card(ui.painter(), rect);
+
+        let inner = rect.shrink2(Vec2::new(16.0, 12.0));
         let mut pick_game = false;
 
-        card(ui, "SYSTEM & INSTALLATION", |ui| {
-            ui.horizontal(|ui| {
-                ui.colored_label(if game_ready { GREEN } else { AMBER }, "●");
-                ui.label(RichText::new("Game Directory").color(MUTED).size(12.5));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.button(RichText::new("Browse").size(11.0).color(CYAN)).clicked() {
-                        pick_game = true;
-                    }
-                    ui.colored_label(
-                        if game_ready { GREEN } else { AMBER },
-                        RichText::new(if game_ready { "READY" } else { "NOT SET" }).strong().size(12.0),
-                    );
-                });
+        let game_ready = self.game_ready;
+        let runtime_ready = self.runtime_ready;
+        let d3d12_ready = self.d3d12_ready;
+        let settings_saved = self.paths.hydra_settings_path().is_file();
+        let installed_ver = self.installed_version.clone();
+        let full_path = self.game_dir.as_ref().map(|p| p.display().to_string());
+        let short_path = full_path
+            .as_deref()
+            .map(|p| truncate_left(p, 32))
+            .unwrap_or_else(|| "No game folder selected".to_owned());
+
+        // Header strip
+        let header_h = 22.0;
+        let header_rect = Rect::from_min_size(inner.min, Vec2::new(inner.width(), header_h));
+        paint_section_title(ui.painter(), header_rect.min, "INSTALLATION STATUS", PINK);
+
+        ui.scope_builder(UiBuilder::new().max_rect(header_rect), |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(
+                            egui::RichText::new("Change")
+                                .font(semibold_font(11.0))
+                                .color(CYAN),
+                        )
+                        .frame(false),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text("Select the folder containing game_scarlett_master.exe")
+                    .clicked()
+                {
+                    pick_game = true;
+                }
+
+                ui.add_space(6.0);
+
+                let path_resp = ui.label(
+                    egui::RichText::new(short_path)
+                        .font(FontId::monospace(10.5))
+                        .color(if game_ready { TEXT_MUTED } else { AMBER }),
+                );
+                if let Some(full) = &full_path {
+                    path_resp.on_hover_text(full);
+                }
             });
-            if let Some(folder) = &game_dir {
-                ui.label(
-                    RichText::new(folder.display().to_string())
-                        .monospace()
-                        .size(10.5)
-                        .color(DIM),
-                );
-            } else {
-                ui.label(
-                    RichText::new("Select folder containing game_scarlett_master.exe")
-                        .size(10.5)
-                        .color(AMBER),
-                );
-            }
+        });
 
-            ui.add_space(3.0);
-            ui.separator();
-            ui.add_space(3.0);
+        let sep_y = header_rect.bottom() + 6.0;
+        ui.painter().line_segment(
+            [
+                egui::pos2(inner.left(), sep_y),
+                egui::pos2(inner.right(), sep_y),
+            ],
+            Stroke::new(1.0_f32, DIVIDER),
+        );
 
-            let runtime = match (&installed_version, runtime_ready) {
-                (Some(version), true) => format!("READY  {version}"),
-                (None, true) => "READY".to_owned(),
-                _ => "NOT INSTALLED".to_owned(),
-            };
-            status_row(
-                ui,
-                "Victory-Hydra Engine",
-                &runtime,
+        // 2x2 clean status tiles filling remaining height neatly
+        let grid_top = sep_y + 8.0;
+        let grid_h = (inner.bottom() - grid_top).max(60.0);
+        let gap_x = 10.0;
+        let gap_y = 8.0;
+        let tile_w = (inner.width() - gap_x) * 0.5;
+        let tile_h = (grid_h - gap_y) * 0.5;
+
+        let runtime_val = match (&installed_ver, runtime_ready) {
+            (Some(v), true) => v.clone(),
+            (None, true) => "READY".to_owned(),
+            _ => "MISSING".to_owned(),
+        };
+
+        let items = [
+            (
+                "Game Folder",
+                if game_ready { "READY" } else { "NOT SET" },
+                if game_ready { GREEN } else { AMBER },
+            ),
+            (
+                "Victory-Hydra",
+                runtime_val.as_str(),
                 if runtime_ready { GREEN } else { AMBER },
-            );
-            status_row(
-                ui,
-                "DirectX 12 Agility SDK",
+            ),
+            (
+                "DirectX 12",
                 if d3d12_ready { "READY" } else { "MISSING" },
                 if d3d12_ready { GREEN } else { AMBER },
-            );
-            status_row(ui, "Execution Profile", "SERIES X · HYDRA HIGH-PERF", GREEN);
-            status_row(
-                ui,
+            ),
+            (
                 "Hydra Settings",
-                if settings_saved { "OPTIMIZED" } else { "DEFAULTS" },
-                if settings_saved { GREEN } else { AMBER },
+                if settings_saved { "SAVED" } else { "DEFAULTS" },
+                if settings_saved { GREEN } else { CYAN },
+            ),
+        ];
+
+        let pulse = (time * 2.0).sin() * 0.5 + 0.5;
+        for (idx, (label, value, color)) in items.iter().enumerate() {
+            let col = (idx % 2) as f32;
+            let row = (idx / 2) as f32;
+            let tile_rect = Rect::from_min_size(
+                egui::pos2(
+                    inner.left() + col * (tile_w + gap_x),
+                    grid_top + row * (tile_h + gap_y),
+                ),
+                Vec2::new(tile_w, tile_h),
             );
-        });
+            paint_status_tile(ui.painter(), tile_rect, label, value, *color, pulse);
+        }
 
         if pick_game {
             self.choose_game();
         }
     }
 
-    fn features_card(&self, ui: &mut egui::Ui) {
-        card(ui, "ACTIVE MOD MODULES", |ui| {
-            feature_badge(ui, "🚗 VEHICLE SPAWNER", "327+ Xbox Series vehicles & instant warp");
-            ui.add_space(3.0);
-            feature_badge(ui, "🚶 PED & MODEL SWAP", "64-bit model keys & live anim tasks");
-            ui.add_space(3.0);
-            feature_badge(ui, "⚡ WORLD CONTROLS", "Godmode, no-clip fly, vitals, teleport");
-            ui.add_space(3.0);
-            feature_badge(ui, "🎮 DUAL CONTROLLER", "Native gamepad + keyboard simultaneous");
-        });
+    fn draw_keybinds_card(&self, ui: &mut egui::Ui, rect: Rect) {
+        let painter = ui.painter();
+        paint_glass_card(painter, rect);
+
+        let inner = rect.shrink2(Vec2::new(16.0, 14.0));
+
+        // Card Header
+        let header_h = 22.0;
+        paint_section_title(painter, inner.min, "CONTROLS & KEYBINDS", CYAN);
+        painter.text(
+            egui::pos2(inner.right(), inner.top() + header_h * 0.5),
+            Align2::RIGHT_CENTER,
+            "KBM + CONTROLLER",
+            semibold_font(10.0),
+            TEXT_MUTED,
+        );
+
+        let mut y = inner.top() + header_h + 6.0;
+        painter.line_segment(
+            [egui::pos2(inner.left(), y), egui::pos2(inner.right(), y)],
+            Stroke::new(1.0_f32, DIVIDER),
+        );
+        y += 10.0;
+
+        // Calculate row height dynamically so nothing ever clips or scrolls
+        let fixed_overhead = 18.0 + 18.0 + 18.0 + 14.0 + 14.0 + 30.0;
+        let remaining_for_rows = (inner.bottom() - y - fixed_overhead).max(200.0);
+        let row_h = (remaining_for_rows / 10.0).clamp(22.0, 27.5);
+
+        // Section 1: Menu & Input
+        paint_group_label(painter, egui::pos2(inner.left(), y), "MENU & INPUT");
+        y += 18.0;
+
+        const MENU_KEYS: &[(&str, &str)] = &[
+            ("F1 / F8", "Open or close Buns Menu"),
+            ("Arrows + Enter", "Navigate pages and select"),
+            ("Esc / Backspace", "Go back or close menu"),
+            ("F5 (in menu)", "Switch menu / game input"),
+            ("~ / F2 / Win", "Lock or unlock mouse look"),
+        ];
+        for (key, desc) in MENU_KEYS {
+            let row_rect =
+                Rect::from_min_size(egui::pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
+            paint_keybind_row(painter, row_rect, key, desc);
+            y += row_h;
+        }
+
+        y += 6.0;
+        painter.line_segment(
+            [egui::pos2(inner.left(), y), egui::pos2(inner.right(), y)],
+            Stroke::new(1.0_f32, DIVIDER),
+        );
+        y += 8.0;
+
+        // Section 2: World Hotkeys
+        paint_group_label(painter, egui::pos2(inner.left(), y), "WORLD HOTKEYS");
+        y += 18.0;
+
+        const WORLD_KEYS: &[(&str, &str)] = &[
+            ("F4", "Bring nearest vehicle"),
+            ("F5", "Toggle god mode"),
+            ("F6", "Toggle no-clip fly (WASD)"),
+            ("F7", "Toggle FPS overlay"),
+            ("F12", "Teleport to map waypoint"),
+        ];
+        for (key, desc) in WORLD_KEYS {
+            let row_rect =
+                Rect::from_min_size(egui::pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
+            paint_keybind_row(painter, row_rect, key, desc);
+            y += row_h;
+        }
+
+        y += 6.0;
+        painter.line_segment(
+            [egui::pos2(inner.left(), y), egui::pos2(inner.right(), y)],
+            Stroke::new(1.0_f32, DIVIDER),
+        );
+        y += 8.0;
+
+        // Section 3: Controller compact strip
+        paint_group_label(painter, egui::pos2(inner.left(), y), "CONTROLLER (XINPUT)");
+        y += 18.0;
+
+        let strip_h = (inner.bottom() - y).clamp(24.0, 30.0);
+        let gap = 8.0;
+        let avail = inner.width() - gap * 2.0;
+        let pad_items = [
+            ("LB + RB", "Menu", 0.34_f32),
+            ("D-Pad + A", "Select", 0.41_f32),
+            ("B", "Back", 0.25_f32),
+        ];
+        let mut cx = inner.left();
+        for (btn, act, weight) in pad_items {
+            let w = (avail * weight).round();
+            let cell = Rect::from_min_size(egui::pos2(cx, y), Vec2::new(w, strip_h));
+            paint_controller_pill(painter, cell, btn, act);
+            cx += w + gap;
+        }
     }
 
-    fn bottom_dock(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.add_space(4.0);
-        // Status row with indicator dot and progress bar
-        ui.horizontal(|ui| {
-            let (status_color, status_dot) = if self.status_error {
-                (RED, "●")
-            } else if self.phase == Phase::Installing || self.phase == Phase::Checking {
-                (CYAN, "◐")
-            } else if self.phase == Phase::Ready {
-                (GREEN, "●")
-            } else {
-                (AMBER, "●")
-            };
-            ui.colored_label(status_color, status_dot);
-            ui.label(
-                RichText::new(&self.status)
-                    .color(if self.status_error { RED } else { TEXT })
-                    .size(13.0)
-                    .strong(),
+    fn draw_launch_dock(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, rect: Rect, time: f32) {
+        let painter = ui.painter();
+
+        // Dock container with subtle neon top highlight
+        painter.rect_filled(rect, CornerRadius::same(12), SURFACE_DOCK);
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(12),
+            Stroke::new(1.0_f32, BORDER_SUBTLE),
+            StrokeKind::Inside,
+        );
+        // Thin accent gradient shimmer on the top border
+        let top_line = Rect::from_min_max(
+            egui::pos2(rect.left() + 14.0, rect.top()),
+            egui::pos2(rect.right() - 14.0, rect.top() + 1.5),
+        );
+        paint_horizontal_gradient(
+            painter,
+            top_line,
+            Color32::from_rgba_unmultiplied(255, 68, 154, 90),
+            Color32::from_rgba_unmultiplied(74, 228, 250, 120),
+        );
+
+        let inner = rect.shrink2(Vec2::new(16.0, 12.0));
+
+        // Right side: Action buttons
+        let hero_w = 192.0;
+        let sec_w = 128.0;
+        let btn_h = 46.0;
+        let btn_y = inner.center().y - btn_h * 0.5;
+
+        let hero_rect = Rect::from_min_size(
+            egui::pos2(inner.right() - hero_w, btn_y),
+            Vec2::new(hero_w, btn_h),
+        );
+        let game_dir_rect = Rect::from_min_size(
+            egui::pos2(hero_rect.left() - 10.0 - sec_w, btn_y),
+            Vec2::new(sec_w, btn_h),
+        );
+        let install_dir_rect = Rect::from_min_size(
+            egui::pos2(game_dir_rect.left() - 8.0 - sec_w, btn_y),
+            Vec2::new(sec_w, btn_h),
+        );
+
+        // Left side: Status + progress or metadata
+        let left_w = (install_dir_rect.left() - inner.left() - 18.0).max(160.0);
+        let dot_color = if self.status_error {
+            RED
+        } else if self.phase == Phase::Installing {
+            PINK
+        } else if self.phase == Phase::Checking {
+            CYAN
+        } else if self.phase == Phase::Ready {
+            GREEN
+        } else {
+            AMBER
+        };
+
+        let status_y = inner.top() + 13.0;
+        let pulse = (time * 2.2).sin() * 0.5 + 0.5;
+        paint_status_dot(
+            painter,
+            egui::pos2(inner.left() + 5.0, status_y),
+            3.8,
+            dot_color,
+            0.55 + 0.45 * pulse,
+        );
+
+        let status_text = truncate_right(&self.status, 58);
+        painter.text(
+            egui::pos2(inner.left() + 17.0, status_y),
+            Align2::LEFT_CENTER,
+            status_text,
+            semibold_font(12.5),
+            if self.status_error { RED } else { TEXT_PRIMARY },
+        );
+
+        let bottom_y = inner.bottom() - 10.0;
+        if let Some((prog_label, fraction)) = &self.progress {
+            let bar_rect = Rect::from_min_size(
+                egui::pos2(inner.left(), bottom_y - 7.0),
+                Vec2::new((left_w - 110.0).max(120.0), 12.0),
             );
+            paint_progress_bar(painter, bar_rect, *fraction);
+            painter.text(
+                egui::pos2(bar_rect.right() + 10.0, bottom_y - 1.0),
+                Align2::LEFT_CENTER,
+                prog_label,
+                semibold_font(10.5),
+                TEXT_SECONDARY,
+            );
+        } else {
+            let ver = env!("CARGO_PKG_VERSION");
+            painter.text(
+                egui::pos2(inner.left() + 17.0, bottom_y),
+                Align2::LEFT_CENTER,
+                format!("Buns Menu v{ver}  /  Victory-Hydra  /  Series X Profile  /  GPL-3.0"),
+                FontId::proportional(11.0),
+                TEXT_MUTED,
+            );
+        }
 
-            if let Some((label, fraction)) = &self.progress {
-                ui.add_space(10.0);
-                ui.add_sized(
-                    [280.0, 16.0],
-                    egui::ProgressBar::new(*fraction)
-                        .text(label.clone())
-                        .fill(PINK),
-                );
-            }
-        });
+        // Interactive buttons
+        if secondary_dock_button(ui, install_dir_rect, "INSTALL FOLDER")
+            .on_hover_text(format!("Open {}", self.paths.root.display()))
+            .clicked()
+        {
+            let _ = install::open_folder(&self.paths.root);
+        }
 
-        ui.add_space(6.0);
+        let game_tip = self
+            .game_dir
+            .as_ref()
+            .map(|p| format!("Current: {}", p.display()))
+            .unwrap_or_else(|| "Select the folder containing game_scarlett_master.exe".to_owned());
+        if secondary_dock_button(ui, game_dir_rect, "GAME FOLDER")
+            .on_hover_text(game_tip)
+            .clicked()
+        {
+            self.choose_game();
+        }
 
-        // Buttons
         let (label, enabled) = self.primary_label();
-        ui.horizontal(|ui| {
-            let play = action_button(ui, label, 350.0, 52.0, true, enabled, true);
-            if play.clicked() {
-                self.on_primary(ctx);
-            }
-
-            ui.add_space(8.0);
-
-            let change = action_button(ui, "CHANGE GAME FOLDER", 210.0, 52.0, false, true, false);
-            if change.clicked() {
-                self.choose_game();
-            }
-
-            ui.add_space(8.0);
-
-            let open = action_button(ui, "OPEN INSTALL FOLDER", 210.0, 52.0, false, true, false);
-            if open.clicked() {
-                let _ = install::open_folder(&self.paths.root);
-            }
-
-            if let Some(release) = self.release.clone() {
-                if self.runtime_ready
-                    && github::is_newer(&release.tag, self.installed_version.as_deref())
-                {
-                    ui.add_space(8.0);
-                    let update_btn = action_button(
-                        ui,
-                        "UPDATE RUNTIME",
-                        160.0,
-                        52.0,
-                        true,
-                        self.phase != Phase::Installing,
-                        true,
-                    );
-                    if update_btn.clicked() {
-                        self.start_install(release, false);
-                    }
-                }
-            }
-        });
-
-        ui.add_space(6.0);
-
-        // Footer
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(format!(
-                    "LEONIDA BUNS MENU v{}  ·  BUILT ON VICTORY-HYDRA ENGINE  ·  GPL-3.0-OR-LATER",
-                    env!("CARGO_PKG_VERSION")
-                ))
-                .size(10.5)
-                .color(DIM),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.hyperlink_to(
-                    RichText::new("DOWNLOADS & SOURCE REPO").size(10.5).color(CYAN),
-                    DOWNLOAD_PAGE,
-                );
-            });
-        });
-    }
-
-    fn contents(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.add_space(6.0);
-        self.top_bar(ui);
-        ui.add_space(8.0);
-
-        let avail_w = ui.available_width();
-        let gutter = 12.0;
-        let col_w = ((avail_w - gutter) * 0.5).max(360.0);
-
-        ui.horizontal(|ui| {
-            // LEFT COLUMN
-            ui.allocate_ui_with_layout(
-                egui::vec2(col_w, ui.available_height()),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    self.banner(ui, col_w);
-                    ui.add_space(8.0);
-                    self.keybinds_card(ui);
-                },
-            );
-
-            ui.add_space(gutter);
-
-            // RIGHT COLUMN
-            ui.allocate_ui_with_layout(
-                egui::vec2(col_w, ui.available_height()),
-                egui::Layout::top_down(egui::Align::Min),
-                |ui| {
-                    self.installation_card(ui);
-                    ui.add_space(8.0);
-                    self.features_card(ui);
-                },
-            );
-        });
-
-        ui.add_space(8.0);
-        self.bottom_dock(ui, ctx);
-        ui.add_space(6.0);
+        let show_play_icon = self.phase == Phase::Ready;
+        let accent_pink = matches!(self.phase, Phase::Setup | Phase::Locate | Phase::Error);
+        if hero_play_button(
+            ui,
+            hero_rect,
+            label,
+            enabled,
+            show_play_icon,
+            accent_pink,
+            time,
+        )
+        .clicked()
+        {
+            self.on_primary(ctx);
+        }
     }
 }
 
 impl eframe::App for LauncherApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.poll(ctx);
-        let panel = egui::CentralPanel::default().frame(egui::Frame::default().fill(BG));
+
+        let panel = egui::CentralPanel::default().frame(egui::Frame::NONE.fill(BG_TOP));
         panel.show(ctx, |ui| {
+            let full = ui.max_rect();
             let time = ctx.input(|input| input.time) as f32;
-            paint_scene(ui.painter(), ui.max_rect(), time);
-            egui::ScrollArea::vertical()
-                .auto_shrink([false, false])
-                .show(ui, |ui| self.contents(ui, ctx));
+
+            // Continuous atmospheric GTA VI twilight scene across the entire window
+            paint_scene(ui.painter(), full, time);
+
+            // Deterministic zero-scroll layout inside clean outer margins
+            let content = full.shrink2(Vec2::new(22.0, 18.0));
+            let header_h = 42.0;
+            let dock_h = 78.0;
+            let gap = 14.0;
+
+            let header_rect =
+                Rect::from_min_size(content.min, Vec2::new(content.width(), header_h));
+            let dock_rect = Rect::from_min_size(
+                egui::pos2(content.left(), content.bottom() - dock_h),
+                Vec2::new(content.width(), dock_h),
+            );
+            let body_rect = Rect::from_min_max(
+                egui::pos2(content.left(), header_rect.bottom() + gap),
+                egui::pos2(content.right(), dock_rect.top() - gap),
+            );
+
+            // Split body: Left (Hero GIF + Installation Status) | Right (Keybinds)
+            let col_gap = 16.0;
+            let left_w = ((body_rect.width() - col_gap) * 0.545).round();
+            let right_w = body_rect.width() - col_gap - left_w;
+
+            // Compute exact 16:9 banner height capped so installation card always gets >= 124px
+            let max_banner_h = (body_rect.height() - gap - 126.0).max(200.0);
+            let banner_h = (left_w * 9.0 / 16.0).round().min(max_banner_h);
+
+            let banner_rect = Rect::from_min_size(body_rect.min, Vec2::new(left_w, banner_h));
+            let install_rect = Rect::from_min_max(
+                egui::pos2(body_rect.left(), banner_rect.bottom() + gap),
+                egui::pos2(body_rect.left() + left_w, body_rect.bottom()),
+            );
+            let right_rect = Rect::from_min_size(
+                egui::pos2(body_rect.left() + left_w + col_gap, body_rect.top()),
+                Vec2::new(right_w, body_rect.height()),
+            );
+
+            self.draw_header(ui, header_rect, time);
+            self.draw_banner(ui, banner_rect, time);
+            self.draw_installation_card(ui, install_rect, time);
+            self.draw_keybinds_card(ui, right_rect);
+            self.draw_launch_dock(ui, ctx, dock_rect, time);
         });
     }
 }
 
-fn action_button(
+// ---------------------------------------------------------------------------
+// Custom painted widgets & typography
+// ---------------------------------------------------------------------------
+
+fn configure_style(ctx: &egui::Context) {
+    let mut visuals = egui::Visuals::dark();
+    visuals.window_fill = BG_TOP;
+    visuals.panel_fill = BG_TOP;
+    visuals.hyperlink_color = CYAN;
+    visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(74, 228, 250, 60);
+    visuals.widgets.noninteractive.corner_radius = CornerRadius::same(8);
+    visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
+    visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
+    visuals.widgets.active.corner_radius = CornerRadius::same(8);
+    ctx.set_visuals(visuals);
+}
+
+fn install_fonts(ctx: &egui::Context) {
+    let mut fonts = egui::FontDefinitions::default();
+
+    // Embedded condensed GTA-style display font
+    fonts.font_data.insert(
+        "bebas-neue".to_owned(),
+        egui::FontData::from_static(include_bytes!("../assets/BebasNeue-Regular.ttf")).into(),
+    );
+    fonts.families.insert(
+        egui::FontFamily::Name(DISPLAY_FONT.into()),
+        vec!["bebas-neue".to_owned()],
+    );
+
+    // Runtime Windows system fonts for ultra-crisp native typography (graceful fallback on CI/Linux)
+    let mut semibold_chain = Vec::new();
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+        fonts.font_data.insert(
+            "segoe-ui".to_owned(),
+            egui::FontData::from_owned(bytes).into(),
+        );
+        if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Proportional) {
+            fam.insert(0, "segoe-ui".to_owned());
+        }
+    }
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\seguisb.ttf") {
+        fonts.font_data.insert(
+            "segoe-ui-sb".to_owned(),
+            egui::FontData::from_owned(bytes).into(),
+        );
+        semibold_chain.push("segoe-ui-sb".to_owned());
+    }
+    if let Some(prop) = fonts.families.get(&egui::FontFamily::Proportional) {
+        semibold_chain.extend(prop.iter().cloned());
+    }
+    fonts
+        .families
+        .insert(egui::FontFamily::Name(SEMIBOLD_FONT.into()), semibold_chain);
+
+    for candidate in [
+        r"C:\Windows\Fonts\CascadiaMono.ttf",
+        r"C:\Windows\Fonts\consola.ttf",
+    ] {
+        if let Ok(bytes) = std::fs::read(candidate) {
+            fonts.font_data.insert(
+                "win-mono".to_owned(),
+                egui::FontData::from_owned(bytes).into(),
+            );
+            if let Some(fam) = fonts.families.get_mut(&egui::FontFamily::Monospace) {
+                fam.insert(0, "win-mono".to_owned());
+            }
+            break;
+        }
+    }
+
+    ctx.set_fonts(fonts);
+}
+
+fn display_font(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(DISPLAY_FONT.into()))
+}
+
+fn semibold_font(size: f32) -> FontId {
+    FontId::new(size, egui::FontFamily::Name(SEMIBOLD_FONT.into()))
+}
+
+fn paint_clean_wordmark(painter: &egui::Painter, left_center: Pos2, time: f32) {
+    let text = "LEONIDA BUNS MENU";
+    let font = display_font(30.0);
+    let pulse = (time * 1.3).sin() * 0.5 + 0.5;
+
+    // Subtle soft magenta/cyan ambient edge behind the letters
+    painter.text(
+        left_center + Vec2::new(-1.0, 0.5),
+        Align2::LEFT_CENTER,
+        text,
+        font.clone(),
+        Color32::from_rgba_unmultiplied(255, 68, 154, (45.0 + 25.0 * pulse) as u8),
+    );
+    painter.text(
+        left_center + Vec2::new(1.0, 0.5),
+        Align2::LEFT_CENTER,
+        text,
+        font.clone(),
+        Color32::from_rgba_unmultiplied(74, 228, 250, (45.0 + 25.0 * pulse) as u8),
+    );
+    // Razor-sharp foreground wordmark
+    painter.text(left_center, Align2::LEFT_CENTER, text, font, TEXT_PRIMARY);
+}
+
+fn paint_glass_card(painter: &egui::Painter, rect: Rect) {
+    painter.rect_filled(rect, CornerRadius::same(12), SURFACE);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(12),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+}
+
+fn paint_section_title(painter: &egui::Painter, top_left: Pos2, title: &str, accent: Color32) {
+    let bar = Rect::from_min_size(top_left + Vec2::new(0.0, 4.0), Vec2::new(3.0, 14.0));
+    painter.rect_filled(bar, CornerRadius::same(2), accent);
+    painter.text(
+        top_left + Vec2::new(10.0, 11.0),
+        Align2::LEFT_CENTER,
+        title,
+        display_font(18.0),
+        TEXT_PRIMARY,
+    );
+}
+
+fn paint_group_label(painter: &egui::Painter, top_left: Pos2, label: &str) {
+    painter.text(
+        top_left + Vec2::new(0.0, 7.0),
+        Align2::LEFT_CENTER,
+        label,
+        semibold_font(10.0),
+        TEXT_MUTED,
+    );
+}
+
+fn paint_status_dot(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    color: Color32,
+    glow_strength: f32,
+) {
+    painter.circle_filled(
+        center,
+        radius * 2.2,
+        Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            (38.0 * glow_strength) as u8,
+        ),
+    );
+    painter.circle_filled(center, radius, color);
+}
+
+fn paint_status_tile(
+    painter: &egui::Painter,
+    rect: Rect,
+    label: &str,
+    value: &str,
+    color: Color32,
+    pulse: f32,
+) {
+    painter.rect_filled(rect, CornerRadius::same(8), TILE_BG);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(120, 170, 200, 24)),
+        StrokeKind::Inside,
+    );
+
+    let cy = rect.center().y;
+    paint_status_dot(
+        painter,
+        egui::pos2(rect.left() + 14.0, cy),
+        3.3,
+        color,
+        0.5 + 0.5 * pulse,
+    );
+    painter.text(
+        egui::pos2(rect.left() + 26.0, cy),
+        Align2::LEFT_CENTER,
+        label,
+        FontId::proportional(12.0),
+        TEXT_SECONDARY,
+    );
+    painter.text(
+        egui::pos2(rect.right() - 12.0, cy),
+        Align2::RIGHT_CENTER,
+        value,
+        semibold_font(11.5),
+        color,
+    );
+}
+
+fn paint_keybind_row(painter: &egui::Painter, rect: Rect, key: &str, action: &str) {
+    let cy = rect.center().y;
+    let key_font = FontId::monospace(10.8);
+    let galley = painter.layout_no_wrap(key.to_owned(), key_font.clone(), CYAN);
+    let cap_w = (galley.size().x + 14.0).max(34.0);
+    let cap_h = (rect.height() - 5.0).clamp(18.0, 22.0);
+    let cap_rect = Rect::from_min_size(
+        egui::pos2(rect.left(), cy - cap_h * 0.5),
+        Vec2::new(cap_w, cap_h),
+    );
+
+    painter.rect_filled(
+        cap_rect,
+        CornerRadius::same(5),
+        Color32::from_rgba_unmultiplied(74, 228, 250, 18),
+    );
+    painter.rect_stroke(
+        cap_rect,
+        CornerRadius::same(5),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(74, 228, 250, 72)),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        cap_rect.center(),
+        Align2::CENTER_CENTER,
+        key,
+        key_font,
+        CYAN,
+    );
+
+    painter.text(
+        egui::pos2(rect.right(), cy),
+        Align2::RIGHT_CENTER,
+        action,
+        FontId::proportional(12.0),
+        TEXT_SECONDARY,
+    );
+}
+
+fn paint_controller_pill(painter: &egui::Painter, rect: Rect, button: &str, action: &str) {
+    painter.rect_filled(rect, CornerRadius::same(7), TILE_BG);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(7),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 68, 154, 48)),
+        StrokeKind::Inside,
+    );
+    let cy = rect.center().y;
+    painter.text(
+        egui::pos2(rect.left() + 10.0, cy),
+        Align2::LEFT_CENTER,
+        button,
+        FontId::monospace(10.5),
+        PINK,
+    );
+    painter.text(
+        egui::pos2(rect.right() - 10.0, cy),
+        Align2::RIGHT_CENTER,
+        action,
+        FontId::proportional(11.5),
+        TEXT_SECONDARY,
+    );
+}
+
+fn paint_overlay_tag(
+    painter: &egui::Painter,
+    anchor: Pos2,
+    align: Align2,
+    text: &str,
+    color: Color32,
+) {
+    let font = semibold_font(10.0);
+    let galley = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+    let pad = Vec2::new(8.0, 4.0);
+    let size = galley.size() + pad * 2.0;
+    let rect = align.anchor_size(anchor, size);
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(6),
+        Color32::from_rgba_unmultiplied(7, 10, 20, 195),
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)),
+        StrokeKind::Inside,
+    );
+    painter.text(rect.center(), Align2::CENTER_CENTER, text, font, color);
+}
+
+fn paint_progress_bar(painter: &egui::Painter, rect: Rect, fraction: f32) {
+    let frac = fraction.clamp(0.0, 1.0);
+    painter.rect_filled(rect, CornerRadius::same(6), TILE_BG);
+    if frac > 0.01 {
+        let fill_w = (rect.width() * frac).max(12.0);
+        let fill_rect = Rect::from_min_size(rect.min, Vec2::new(fill_w, rect.height()));
+        paint_rounded_horizontal_gradient(painter, fill_rect, 6.0, CYAN, PINK);
+    }
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(6),
+        Stroke::new(1.0_f32, BORDER_SUBTLE),
+        StrokeKind::Inside,
+    );
+}
+
+fn ghost_button(
     ui: &mut egui::Ui,
     label: &str,
     width: f32,
     height: f32,
-    primary: bool,
     enabled: bool,
-    accent: bool,
+    accent: Option<Color32>,
 ) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let (rect, response) = ui.allocate_exact_size(Vec2::new(width, height), sense);
+    let response = if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+
+    let hovered = enabled && response.hovered();
     let fill = if !enabled {
-        Color32::from_rgba_unmultiplied(24, 38, 50, 210)
-    } else if primary {
-        CYAN
+        Color32::from_rgba_unmultiplied(15, 22, 36, 120)
+    } else if hovered {
+        TILE_HOVER
     } else {
-        CARD
+        TILE_BG
     };
-    let text = if !enabled {
-        MUTED
-    } else if primary {
-        BG
+    let stroke_color = if !enabled {
+        Color32::from_rgba_unmultiplied(100, 130, 155, 28)
+    } else if hovered {
+        accent.unwrap_or(BORDER_BRIGHT)
     } else {
-        TEXT
+        BORDER_SUBTLE
     };
-    let stroke = if accent {
-        if enabled { PINK } else { BORDER }
-    } else if enabled {
-        BORDER
+    let text_color = if !enabled {
+        TEXT_MUTED
+    } else if hovered {
+        TEXT_PRIMARY
     } else {
-        Color32::from_rgba_unmultiplied(38, 58, 70, 150)
+        TEXT_SECONDARY
     };
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(
-            RichText::new(label)
-                .font(display_font((height * 0.44).clamp(18.0, 28.0)))
-                .color(text),
-        )
-        .fill(fill)
-        .stroke(Stroke::new(1.5_f32, stroke))
-        .min_size(egui::vec2(width, height)),
-    )
+
+    let painter = ui.painter();
+    painter.rect_filled(rect, CornerRadius::same(8), fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(8),
+        Stroke::new(1.0_f32, stroke_color),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        semibold_font(11.0),
+        text_color,
+    );
+    response
 }
 
-fn card(ui: &mut egui::Ui, title: &str, contents: impl FnOnce(&mut egui::Ui)) {
-    egui::Frame::group(ui.style())
-        .fill(CARD)
-        .stroke(Stroke::new(1.0_f32, BORDER))
-        .inner_margin(10.0)
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(title).font(display_font(18.0)).color(PINK));
-            ui.add_space(3.0);
-            ui.separator();
-            ui.add_space(4.0);
-            contents(ui);
-        });
-}
+fn secondary_dock_button(ui: &mut egui::Ui, rect: Rect, label: &str) -> egui::Response {
+    let response = ui
+        .allocate_rect(rect, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hovered = response.hovered();
+    let painter = ui.painter();
 
-fn status_row(ui: &mut egui::Ui, label: &str, value: &str, color: Color32) {
-    ui.horizontal(|ui| {
-        ui.colored_label(color, "●");
-        ui.label(RichText::new(label).color(MUTED).size(12.5));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(RichText::new(value).color(color).strong().size(12.0));
-        });
-    });
-    ui.add_space(1.0);
-}
-
-fn keybind_badge(ui: &mut egui::Ui, key: &str, action: &str) {
-    ui.horizontal(|ui| {
-        egui::Frame::NONE
-            .fill(Color32::from_rgba_unmultiplied(82, 229, 255, 22))
-            .stroke(Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(82, 229, 255, 110)))
-            .inner_margin(egui::vec2(5.0_f32, 2.0_f32))
-            .show(ui, |ui| {
-                ui.label(
-                    RichText::new(key)
-                        .monospace()
-                        .strong()
-                        .size(11.0)
-                        .color(CYAN),
-                );
-            });
-        ui.label(RichText::new(action).size(11.5).color(TEXT));
-    });
-}
-
-fn feature_badge(ui: &mut egui::Ui, title: &str, desc: &str) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(title).font(display_font(14.0)).color(CYAN));
-        ui.add_space(4.0);
-        ui.label(RichText::new(format!("— {desc}")).size(11.5).color(MUTED));
-    });
-}
-
-fn paint_scene(painter: &egui::Painter, rect: Rect, time: f32) {
-    // The sky: deep Leonida night bleeding into a hot Vice City sunset.
-    let top = Color32::from_rgb(4, 9, 22);
-    let middle = Color32::from_rgb(26, 12, 44);
-    let horizon = Color32::from_rgb(115, 26, 83);
-    let low = Color32::from_rgb(10, 42, 55);
-    let bottom = Color32::from_rgb(2, 10, 18);
-    let bands = 72;
-    for i in 0..bands {
-        let t = i as f32 / (bands - 1) as f32;
-        let color = if t < 0.45 {
-            mix(top, middle, t / 0.45)
-        } else if t < 0.64 {
-            mix(middle, horizon, (t - 0.45) / 0.19)
-        } else if t < 0.80 {
-            mix(horizon, low, (t - 0.64) / 0.16)
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(9),
+        if hovered { TILE_HOVER } else { TILE_BG },
+    );
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(9),
+        Stroke::new(
+            1.0_f32,
+            if hovered {
+                BORDER_BRIGHT
+            } else {
+                BORDER_SUBTLE
+            },
+        ),
+        StrokeKind::Inside,
+    );
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        semibold_font(11.5),
+        if hovered {
+            TEXT_PRIMARY
         } else {
-            mix(low, bottom, (t - 0.80) / 0.20)
-        };
-        let y0 = rect.top() + rect.height() * i as f32 / bands as f32;
-        let y1 = rect.top() + rect.height() * (i + 1) as f32 / bands as f32;
+            TEXT_SECONDARY
+        },
+    );
+    response
+}
+
+fn hero_play_button(
+    ui: &mut egui::Ui,
+    rect: Rect,
+    label: &str,
+    enabled: bool,
+    show_play_icon: bool,
+    accent_pink: bool,
+    time: f32,
+) -> egui::Response {
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let response = ui.allocate_rect(rect, sense);
+    let response = if enabled {
+        response.on_hover_cursor(egui::CursorIcon::PointingHand)
+    } else {
+        response
+    };
+
+    let hovered = enabled && response.hovered();
+    let pressed = enabled && response.is_pointer_button_down_on();
+    let painter = ui.painter();
+
+    if !enabled {
         painter.rect_filled(
-            Rect::from_min_max(egui::pos2(rect.left(), y0), egui::pos2(rect.right(), y1)),
-            0.0,
-            color,
+            rect,
+            CornerRadius::same(10),
+            Color32::from_rgba_unmultiplied(24, 34, 52, 200),
+        );
+        painter.rect_stroke(
+            rect,
+            CornerRadius::same(10),
+            Stroke::new(1.0_f32, BORDER_SUBTLE),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            label,
+            display_font(22.0),
+            TEXT_MUTED,
+        );
+        return response;
+    }
+
+    let (left_c, right_c, glow_c) = if accent_pink {
+        (PINK, CORAL, PINK)
+    } else {
+        (AQUA, CYAN, CYAN)
+    };
+
+    // Subtle animated outer neon glow
+    let pulse = (time * 2.2).sin() * 0.5 + 0.5;
+    let glow_alpha = if hovered {
+        72
+    } else {
+        (26.0 + 22.0 * pulse) as u8
+    };
+    painter.rect_filled(
+        rect.expand(if hovered { 4.0 } else { 3.0 }),
+        CornerRadius::same(13),
+        Color32::from_rgba_unmultiplied(glow_c.r(), glow_c.g(), glow_c.b(), glow_alpha),
+    );
+
+    // Base rounded fill + smooth GPU horizontal gradient inside
+    let left_fill = if pressed {
+        mix(left_c, TEXT_DARK, 0.14)
+    } else if hovered {
+        mix(left_c, Color32::WHITE, 0.16)
+    } else {
+        left_c
+    };
+    let right_fill = if pressed {
+        mix(right_c, TEXT_DARK, 0.14)
+    } else if hovered {
+        mix(right_c, Color32::WHITE, 0.16)
+    } else {
+        right_c
+    };
+
+    paint_rounded_horizontal_gradient(painter, rect, 10.0, left_fill, right_fill);
+    painter.rect_stroke(
+        rect,
+        CornerRadius::same(10),
+        Stroke::new(
+            1.2_f32,
+            Color32::from_rgba_unmultiplied(255, 255, 255, if hovered { 160 } else { 90 }),
+        ),
+        StrokeKind::Inside,
+    );
+
+    // Crisp label (+ painted play triangle for READY state)
+    let font = display_font(25.0);
+    if show_play_icon {
+        let galley = painter.layout_no_wrap(label.to_owned(), font.clone(), TEXT_DARK);
+        let tri_w = 11.0;
+        let gap = 9.0;
+        let total_w = tri_w + gap + galley.size().x;
+        let start_x = rect.center().x - total_w * 0.5;
+        let cy = rect.center().y;
+        let tri = vec![
+            egui::pos2(start_x, cy - 7.0),
+            egui::pos2(start_x + tri_w, cy),
+            egui::pos2(start_x, cy + 7.0),
+        ];
+        painter.add(Shape::convex_polygon(tri, TEXT_DARK, Stroke::NONE));
+        painter.text(
+            egui::pos2(start_x + tri_w + gap, cy + 0.5),
+            Align2::LEFT_CENTER,
+            label,
+            font,
+            TEXT_DARK,
+        );
+    } else {
+        painter.text(
+            rect.center() + Vec2::new(0.0, 0.5),
+            Align2::CENTER_CENTER,
+            label,
+            font,
+            TEXT_DARK,
         );
     }
 
-    // Sun and its glow, low over the water.
-    let sun = egui::pos2(
-        rect.left() + rect.width() * 0.72,
-        rect.top() + rect.height() * 0.29,
+    response
+}
+
+// ---------------------------------------------------------------------------
+// Atmospheric Vice City twilight background (GPU smooth gradients + subtle motion)
+// ---------------------------------------------------------------------------
+
+fn paint_scene(painter: &egui::Painter, rect: Rect, time: f32) {
+    // 1. Silky smooth multi-stop GPU sky gradient (zero banding)
+    let y_mid = rect.top() + rect.height() * 0.44;
+    let y_hor = rect.top() + rect.height() * 0.72;
+    paint_vertical_gradient(
+        painter,
+        Rect::from_min_max(rect.min, egui::pos2(rect.right(), y_mid)),
+        BG_TOP,
+        BG_MID,
     );
-    painter.circle_filled(
-        sun,
-        150.0,
-        Color32::from_rgba_unmultiplied(255, 66, 135, 10),
+    paint_vertical_gradient(
+        painter,
+        Rect::from_min_max(
+            egui::pos2(rect.left(), y_mid),
+            egui::pos2(rect.right(), y_hor),
+        ),
+        BG_MID,
+        BG_HORIZON,
     );
-    painter.circle_filled(
-        sun,
-        105.0,
-        Color32::from_rgba_unmultiplied(255, 112, 110, 16),
-    );
-    painter.circle_filled(
-        sun,
-        72.0,
-        Color32::from_rgba_unmultiplied(255, 186, 116, 40),
-    );
-    painter.circle_filled(
-        sun,
-        58.0,
-        Color32::from_rgba_unmultiplied(255, 216, 144, 70),
+    paint_vertical_gradient(
+        painter,
+        Rect::from_min_max(egui::pos2(rect.left(), y_hor), rect.max),
+        BG_HORIZON,
+        BG_BOTTOM,
     );
 
-    // A neon horizon and water lines.
-    let horizon_y = rect.top() + rect.height() * 0.62;
+    // 2. Silky smooth radial dusk glows (zero concentric ring banding)
+    let breathe = (time * 0.65).sin() * 0.5 + 0.5;
+    let sun = egui::pos2(
+        rect.left() + rect.width() * 0.78,
+        rect.top() + rect.height() * 0.24,
+    );
+    paint_radial_glow(painter, sun, 340.0, PINK, 24.0 + 10.0 * breathe);
+    paint_radial_glow(painter, sun, 210.0, CORAL, 26.0 + 10.0 * breathe);
+    paint_radial_glow(painter, sun, 110.0, AMBER, 22.0 + 8.0 * breathe);
+
+    let cool = egui::pos2(
+        rect.left() + rect.width() * 0.14,
+        rect.top() + rect.height() * 0.86,
+    );
+    paint_radial_glow(painter, cool, 300.0, AQUA, 22.0 + 8.0 * breathe);
+
+    // 3. Subtle animated synthwave horizon glow + gently moving water/grid lines
+    let horizon_y = rect.top() + rect.height() * 0.72;
     painter.line_segment(
         [
             egui::pos2(rect.left(), horizon_y),
             egui::pos2(rect.right(), horizon_y),
         ],
-        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 91, 176, 38)),
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 80, 165, 32)),
     );
-    for i in 0..16 {
-        let t = i as f32 / 15.0;
-        let y = horizon_y + 12.0 + t * rect.height() * 0.30;
-        let inset = (1.0 - t) * rect.width() * 0.18;
-        let alpha = (10.0 + 24.0 * (1.0 - t)) as u8;
+    let scroll = (time * 0.14) % 1.0;
+    for i in 0..9 {
+        let t = ((i as f32 + scroll) / 9.0).clamp(0.0, 1.0);
+        let depth = t * t;
+        let y = horizon_y + 8.0 + depth * (rect.bottom() - horizon_y - 8.0);
+        let alpha = (6.0 + 18.0 * (1.0 - t)) as u8;
         painter.line_segment(
-            [
-                egui::pos2(rect.left() + inset, y),
-                egui::pos2(rect.right() - inset, y),
-            ],
+            [egui::pos2(rect.left(), y), egui::pos2(rect.right(), y)],
             Stroke::new(
                 1.0_f32,
-                Color32::from_rgba_unmultiplied(92, 230, 255, alpha),
+                Color32::from_rgba_unmultiplied(74, 228, 250, alpha),
             ),
         );
     }
 
-    // Leonida palms on both edges. They sway slowly.
-    palm(
+    // 4. Tasteful silhouetted palms framing only the outer left/right edges
+    palm_silhouette(
         painter,
-        egui::pos2(rect.left() + 82.0, rect.bottom() + 54.0),
-        rect.height() * 0.52,
+        egui::pos2(rect.left() + 18.0, rect.bottom() + 26.0),
+        rect.height() * 0.44,
         time,
-        0.2,
+        0.3,
         1.0,
     );
-    palm(
+    palm_silhouette(
         painter,
-        egui::pos2(rect.right() - 72.0, rect.bottom() + 38.0),
-        rect.height() * 0.60,
+        egui::pos2(rect.right() - 18.0, rect.bottom() + 22.0),
+        rect.height() * 0.48,
         time,
-        1.9,
+        2.1,
         -1.0,
     );
 
-    // Floating neon dust.
-    for i in 0..38u32 {
-        let seed = hash01(i);
-        let drift = (time * (0.018 + seed * 0.045) + seed) % 1.0;
+    // 5. Fine drifting neon bokeh embers
+    for i in 0..22u32 {
+        let seed = hash01(i.wrapping_add(17));
+        let drift = (time * (0.012 + seed * 0.024) + seed) % 1.0;
         let x = rect.left()
             + hash01(i.wrapping_mul(7).wrapping_add(3)) * rect.width()
-            + (time * 0.45 + seed * TAU).sin() * 12.0;
+            + (time * 0.35 + seed * TAU).sin() * 10.0;
         let y = rect.bottom() - drift * rect.height();
-        let radius = 1.0 + hash01(i.wrapping_mul(11).wrapping_add(5)) * 2.2;
-        let twinkle = 0.35 + 0.65 * (time * (0.8 + seed) + seed * TAU).sin().abs();
-        let alpha = (twinkle * 0.75 * 255.0) as u8;
+        let radius = 0.9 + hash01(i.wrapping_mul(11).wrapping_add(5)) * 1.4;
+        let twinkle = 0.3 + 0.7 * (time * (0.6 + seed * 0.8) + seed * TAU).sin().abs();
+        let alpha = (twinkle * 0.45 * 255.0) as u8;
         let color = if i % 3 == 0 { PINK } else { CYAN };
         painter.circle_filled(
             egui::pos2(x, y),
-            radius * 3.2,
-            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha / 5),
+            radius * 2.8,
+            Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), alpha / 6),
         );
         painter.circle_filled(
             egui::pos2(x, y),
@@ -990,112 +1686,269 @@ fn paint_scene(painter: &egui::Painter, rect: Rect, time: f32) {
     }
 }
 
-fn install_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-    fonts.font_data.insert(
-        "bebas-neue".to_owned(),
-        egui::FontData::from_static(include_bytes!("../assets/BebasNeue-Regular.ttf")).into(),
-    );
-    fonts.families.insert(
-        egui::FontFamily::Name(DISPLAY_FONT.into()),
-        vec!["bebas-neue".to_owned()],
-    );
-    ctx.set_fonts(fonts);
-}
-
-fn display_font(size: f32) -> FontId {
-    FontId::new(size, egui::FontFamily::Name(DISPLAY_FONT.into()))
-}
-
-fn paint_header_title(painter: &egui::Painter, rect: Rect, time: f32) {
-    let text = "LEONIDA BUNS MENU";
-    let font = display_font(28.0);
-    let center = rect.center();
-
-    // Soft cyan glow
-    for &(dx, dy, alpha) in &[
-        (0.0, 0.0, 26),
-        (-2.0, 0.0, 14),
-        (2.0, 0.0, 14),
-        (0.0, -2.0, 14),
-        (0.0, 2.0, 14),
-    ] {
-        painter.text(
-            center + egui::vec2(dx, dy),
-            Align2::CENTER_CENTER,
-            text,
-            font.clone(),
-            Color32::from_rgba_unmultiplied(82, 229, 255, alpha),
-        );
-    }
-
-    // Animated outline
-    let outline = cycle_color(time * 0.8, 0.0);
-    for &(dx, dy) in &[
-        (-1.5, 0.0),
-        (1.5, 0.0),
-        (0.0, -1.5),
-        (0.0, 1.5),
-    ] {
-        painter.text(
-            center + egui::vec2(dx, dy),
-            Align2::CENTER_CENTER,
-            text,
-            font.clone(),
-            Color32::from_rgba_unmultiplied(outline.r(), outline.g(), outline.b(), 210),
-        );
-    }
-
-    // Dark outline for contrast
-    for &(dx, dy) in &[(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
-        painter.text(
-            center + egui::vec2(dx, dy),
-            Align2::CENTER_CENTER,
-            text,
-            font.clone(),
-            Color32::from_rgba_unmultiplied(3, 9, 20, 240),
-        );
-    }
-
-    // Solid inner base
-    painter.text(center, Align2::CENTER_CENTER, text, font.clone(), PINK);
-
-    // Gradient pass
-    let top = center.y - 14.0;
-    let height = 28.0;
-    for i in 0..12 {
+fn palm_silhouette(
+    painter: &egui::Painter,
+    base: Pos2,
+    height: f32,
+    time: f32,
+    phase: f32,
+    side: f32,
+) {
+    let dark = Color32::from_rgba_unmultiplied(4, 7, 16, 150);
+    let sway = (time * 0.45 + phase).sin() * 0.028;
+    let mut trunk = Vec::with_capacity(12);
+    for i in 0..=11 {
         let t = i as f32 / 11.0;
-        let y0 = top + height * i as f32 / 12.0;
-        let y1 = top + height * (i + 1) as f32 / 12.0;
-        let band = Rect::from_min_max(egui::pos2(rect.left(), y0), egui::pos2(rect.right(), y1));
-        let color = gradient_word(t, time);
-        for &(dx, dy) in &[(0.0, 0.0), (0.5, 0.0), (-0.5, 0.0), (0.0, 0.5), (0.0, -0.5)] {
-            painter.with_clip_rect(band).text(
-                center + egui::vec2(dx, dy),
-                Align2::CENTER_CENTER,
-                text,
-                font.clone(),
-                color,
-            );
+        let x = base.x + side * (t * t * 14.0 + (time * 0.3 + phase + t).sin() * t * 3.5);
+        let y = base.y - height * t;
+        trunk.push(egui::pos2(x, y));
+    }
+    painter.add(Shape::line(trunk.clone(), Stroke::new(6.0_f32, dark)));
+    let Some(&top) = trunk.last() else {
+        return;
+    };
+    for i in 0..6 {
+        let angle = -2.65 + i as f32 * 0.48 + sway;
+        let dir = Vec2::new(angle.cos() * side, angle.sin());
+        let end = top + dir * height * 0.30;
+        let control = top + dir * height * 0.16 + Vec2::new(0.0, -height * 0.06);
+        let mut frond = Vec::with_capacity(10);
+        for j in 0..=9 {
+            let t = j as f32 / 9.0;
+            let p = quadratic(top, control, end, t);
+            frond.push(p + Vec2::new(0.0, (t * PI + phase).sin() * 1.5));
+        }
+        painter.add(Shape::line(frond, Stroke::new(3.2_f32, dark)));
+    }
+}
+
+fn paint_vertical_gradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let uv = egui::epaint::WHITE_UV;
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.left_top(),
+        uv,
+        color: top,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.right_top(),
+        uv,
+        color: top,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.right_bottom(),
+        uv,
+        color: bottom,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.left_bottom(),
+        uv,
+        color: bottom,
+    });
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(mesh));
+}
+
+fn paint_horizontal_gradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32) {
+    let mut mesh = egui::Mesh::default();
+    let uv = egui::epaint::WHITE_UV;
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.left_top(),
+        uv,
+        color: left,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.right_top(),
+        uv,
+        color: right,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.right_bottom(),
+        uv,
+        color: right,
+    });
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: rect.left_bottom(),
+        uv,
+        color: left,
+    });
+    mesh.add_triangle(0, 1, 2);
+    mesh.add_triangle(0, 2, 3);
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Multi-ring smooth radial falloff glow using GPU vertex interpolation (no visible ring edges).
+fn paint_radial_glow(
+    painter: &egui::Painter,
+    center: Pos2,
+    radius: f32,
+    color: Color32,
+    peak_alpha: f32,
+) {
+    let segs: u32 = 40;
+    let rings: &[(f32, f32)] = &[(0.32, 0.62), (0.66, 0.20), (1.0, 0.0)];
+    let uv = egui::epaint::WHITE_UV;
+    let mut mesh = egui::Mesh::default();
+
+    let rgba = |factor: f32| {
+        Color32::from_rgba_unmultiplied(
+            color.r(),
+            color.g(),
+            color.b(),
+            (peak_alpha * factor).clamp(0.0, 255.0) as u8,
+        )
+    };
+
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv,
+        color: rgba(1.0),
+    });
+
+    for &(r_frac, a_frac) in rings {
+        let r = radius * r_frac;
+        let c = rgba(a_frac);
+        for s in 0..segs {
+            let ang = TAU * s as f32 / segs as f32;
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: center + Vec2::new(ang.cos() * r, ang.sin() * r),
+                uv,
+                color: c,
+            });
         }
     }
-}
 
-fn gradient_word(t: f32, time: f32) -> Color32 {
-    let shift = (time * 0.35).sin() * 0.06;
-    let t = (t + shift).clamp(0.0, 1.0);
-    if t < 0.42 {
-        mix(ORANGE, PINK, t / 0.42)
-    } else {
-        mix(PINK, CYAN, (t - 0.42) / 0.58)
+    // Center fan to ring 0
+    for s in 0..segs {
+        let next = (s + 1) % segs;
+        mesh.add_triangle(0, 1 + s, 1 + next);
     }
+    // Ring-to-ring quads
+    for ring in 0..(rings.len() as u32 - 1) {
+        let inner_base = 1 + ring * segs;
+        let outer_base = 1 + (ring + 1) * segs;
+        for s in 0..segs {
+            let next = (s + 1) % segs;
+            mesh.add_triangle(inner_base + s, outer_base + s, outer_base + next);
+            mesh.add_triangle(inner_base + s, outer_base + next, inner_base + next);
+        }
+    }
+
+    painter.add(Shape::mesh(mesh));
 }
 
-fn cycle_color(t: f32, offset: f32) -> Color32 {
-    let r = (0.5 + 0.5 * (t + offset).sin()) * 255.0;
-    let g = (0.5 + 0.5 * (t + offset + 2.094).sin()) * 255.0;
-    let b = (0.5 + 0.5 * (t + offset + 4.188).sin()) * 255.0;
-    Color32::from_rgb(r as u8, g as u8, b as u8)
+/// GPU-interpolated horizontal gradient clipped accurately to a rounded rectangle.
+fn paint_rounded_horizontal_gradient(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    left: Color32,
+    right: Color32,
+) {
+    let r = radius.min(rect.width() * 0.5).min(rect.height() * 0.5);
+    let steps = 6;
+    let mut pts = Vec::with_capacity((steps + 1) * 4);
+    let corners = [
+        (egui::pos2(rect.right() - r, rect.top() + r), -PI * 0.5, 0.0),
+        (
+            egui::pos2(rect.right() - r, rect.bottom() - r),
+            0.0,
+            PI * 0.5,
+        ),
+        (egui::pos2(rect.left() + r, rect.bottom() - r), PI * 0.5, PI),
+        (egui::pos2(rect.left() + r, rect.top() + r), PI, PI * 1.5),
+    ];
+    for (c, start, end) in corners {
+        for i in 0..=steps {
+            let a = start + (end - start) * (i as f32 / steps as f32);
+            pts.push(c + Vec2::new(a.cos() * r, a.sin() * r));
+        }
+    }
+
+    let w = rect.width().max(1.0);
+    let uv = egui::epaint::WHITE_UV;
+    let mut mesh = egui::Mesh::default();
+    let center = rect.center();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv,
+        color: mix(left, right, 0.5),
+    });
+    for p in &pts {
+        let t = ((p.x - rect.left()) / w).clamp(0.0, 1.0);
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: *p,
+            uv,
+            color: mix(left, right, t),
+        });
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    painter.add(Shape::mesh(mesh));
+}
+
+/// Vertical gradient whose bottom two corners follow a rounded radius (for hero image scrims).
+fn paint_bottom_rounded_vertical_gradient(
+    painter: &egui::Painter,
+    rect: Rect,
+    bottom_radius: f32,
+    top: Color32,
+    bottom: Color32,
+) {
+    let r = bottom_radius.min(rect.width() * 0.5).min(rect.height());
+    let steps = 6;
+    let mut pts = Vec::with_capacity(2 + (steps + 1) * 2);
+    pts.push(rect.left_top());
+    pts.push(rect.right_top());
+    for (c, start, end) in [
+        (
+            egui::pos2(rect.right() - r, rect.bottom() - r),
+            0.0,
+            PI * 0.5,
+        ),
+        (egui::pos2(rect.left() + r, rect.bottom() - r), PI * 0.5, PI),
+    ] {
+        for i in 0..=steps {
+            let a = start + (end - start) * (i as f32 / steps as f32);
+            pts.push(c + Vec2::new(a.cos() * r, a.sin() * r));
+        }
+    }
+
+    let h = rect.height().max(1.0);
+    let uv = egui::epaint::WHITE_UV;
+    let mut mesh = egui::Mesh::default();
+    let lerp_rgba = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        let l = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t) as u8;
+        Color32::from_rgba_unmultiplied(
+            l(top.r(), bottom.r()),
+            l(top.g(), bottom.g()),
+            l(top.b(), bottom.b()),
+            l(top.a(), bottom.a()),
+        )
+    };
+    let center = rect.center();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: center,
+        uv,
+        color: lerp_rgba(0.5),
+    });
+    for p in &pts {
+        let t = ((p.y - rect.top()) / h).clamp(0.0, 1.0);
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: *p,
+            uv,
+            color: lerp_rgba(t),
+        });
+    }
+    let n = pts.len() as u32;
+    for i in 0..n {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
+    }
+    painter.add(Shape::mesh(mesh));
 }
 
 fn mix(a: Color32, b: Color32, t: f32) -> Color32 {
@@ -1111,44 +1964,6 @@ fn hash01(i: u32) -> f32 {
     (x & 0xFFFF) as f32 / 65_535.0
 }
 
-fn palm(painter: &egui::Painter, base: Pos2, height: f32, time: f32, phase: f32, side: f32) {
-    let dark = Color32::from_rgba_unmultiplied(2, 10, 16, 235);
-    let rim = Color32::from_rgba_unmultiplied(85, 224, 255, 22);
-    let sway = (time * 0.55 + phase).sin() * 0.035;
-    let mut trunk = Vec::with_capacity(14);
-    for i in 0..=13 {
-        let t = i as f32 / 13.0;
-        let x = base.x + side * (t * t * 18.0 + (time * 0.35 + phase + t).sin() * t * 5.0);
-        let y = base.y - height * t;
-        trunk.push(egui::pos2(x, y));
-    }
-    painter.add(egui::Shape::line(trunk.clone(), Stroke::new(8.0_f32, dark)));
-    painter.add(egui::Shape::line(trunk.clone(), Stroke::new(1.5_f32, rim)));
-    let Some(&top) = trunk.last() else { return };
-
-    for i in 0..7 {
-        let angle = -2.72 + i as f32 * 0.43 + sway + (i as f32 * 0.37 + phase).sin() * 0.04;
-        let dir = egui::vec2(angle.cos() * side, angle.sin());
-        let end = top + dir * height * 0.30;
-        let control = top + dir * height * 0.17 + egui::vec2(0.0, -height * 0.06);
-        let mut frond = Vec::with_capacity(12);
-        for j in 0..=11 {
-            let t = j as f32 / 11.0;
-            let p = quadratic(top, control, end, t);
-            frond.push(p + egui::vec2(0.0, (t * PI + phase).sin() * 2.0));
-        }
-        painter.add(egui::Shape::line(frond.clone(), Stroke::new(4.0_f32, dark)));
-        painter.add(egui::Shape::line(frond, Stroke::new(1.0_f32, rim)));
-        for j in 3..=10 {
-            let t = j as f32 / 11.0;
-            let p = quadratic(top, control, end, t);
-            let leaf_dir = egui::vec2(-dir.y, dir.x) * side;
-            let leaf = leaf_dir * (5.0 + t * 12.0) + egui::vec2(0.0, 2.5);
-            painter.line_segment([p, p + leaf], Stroke::new(1.8_f32, dark));
-        }
-    }
-}
-
 fn quadratic(a: Pos2, b: Pos2, c: Pos2, t: f32) -> Pos2 {
     let u = 1.0 - t;
     egui::pos2(
@@ -1156,6 +1971,30 @@ fn quadratic(a: Pos2, b: Pos2, c: Pos2, t: f32) -> Pos2 {
         u * u * a.y + 2.0 * u * t * b.y + t * t * c.y,
     )
 }
+
+fn truncate_left(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_owned();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let tail: String = text.chars().skip(count - keep).collect();
+    format!("...{tail}")
+}
+
+fn truncate_right(text: &str, max_chars: usize) -> String {
+    let count = text.chars().count();
+    if count <= max_chars {
+        return text.to_owned();
+    }
+    let keep = max_chars.saturating_sub(3);
+    let head: String = text.chars().take(keep).collect();
+    format!("{head}...")
+}
+
+// ---------------------------------------------------------------------------
+// Embedded animated GIF banner & icon loader
+// ---------------------------------------------------------------------------
 
 struct Banner {
     frames: Vec<egui::TextureHandle>,
@@ -1177,29 +2016,24 @@ fn load_banner(cc: &eframe::CreationContext<'_>) -> Option<Banner> {
     use image::codecs::gif::GifDecoder;
 
     let bytes = include_bytes!("../../../docs/banner.gif");
-    if let Ok(decoder) = GifDecoder::new(std::io::Cursor::new(bytes)) {
-        if let Ok(decoded) = decoder.into_frames().collect_frames() {
-            let mut frames = Vec::with_capacity(decoded.len().min(48));
-            for (index, frame) in decoded.into_iter().take(48).enumerate() {
-                let picture = image::imageops::resize(
-                    &frame.into_buffer(),
-                    640,
-                    360,
-                    image::imageops::FilterType::Triangle,
-                );
-                let pixels = egui::ColorImage::from_rgba_unmultiplied(
-                    [picture.width() as usize, picture.height() as usize],
-                    picture.as_raw(),
-                );
-                frames.push(cc.egui_ctx.load_texture(
-                    format!("launcher-banner-{index}"),
-                    pixels,
-                    egui::TextureOptions::LINEAR,
-                ));
-            }
-            if !frames.is_empty() {
-                return Some(Banner { frames, fps: 10.0 });
-            }
+    if let Ok(decoder) = GifDecoder::new(std::io::Cursor::new(bytes))
+        && let Ok(decoded) = decoder.into_frames().collect_frames()
+    {
+        let mut frames = Vec::with_capacity(decoded.len().min(48));
+        for (index, frame) in decoded.into_iter().take(48).enumerate() {
+            let picture = frame.into_buffer();
+            let pixels = egui::ColorImage::from_rgba_unmultiplied(
+                [picture.width() as usize, picture.height() as usize],
+                picture.as_raw(),
+            );
+            frames.push(cc.egui_ctx.load_texture(
+                format!("launcher-banner-{index}"),
+                pixels,
+                egui::TextureOptions::LINEAR,
+            ));
+        }
+        if !frames.is_empty() {
+            return Some(Banner { frames, fps: 10.0 });
         }
     }
 
@@ -1217,6 +2051,20 @@ fn load_banner(cc: &eframe::CreationContext<'_>) -> Option<Banner> {
         )],
         fps: 1.0,
     })
+}
+
+fn load_logo(cc: &eframe::CreationContext<'_>) -> Option<egui::TextureHandle> {
+    let image = image::load_from_memory(include_bytes!("../assets/buns-icon.png"))
+        .ok()?
+        .to_rgba8();
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(
+        [image.width() as usize, image.height() as usize],
+        image.as_raw(),
+    );
+    Some(
+        cc.egui_ctx
+            .load_texture("launcher-logo", pixels, egui::TextureOptions::LINEAR),
+    )
 }
 
 #[cfg(test)]
