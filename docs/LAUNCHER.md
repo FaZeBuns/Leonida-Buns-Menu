@@ -1,6 +1,6 @@
 # One-click launcher
 
-`BunsMenu.exe` is the whole player-facing installer. It has no
+`BunsMod.exe` is the whole player-facing installer. It has no
 scripts, no console window and no account requirement. It draws the banner and
 keybinds, detects what is installed, downloads the public runtime when needed,
 checks for updates, and hands off to the game.
@@ -81,11 +81,11 @@ The release workflow uploads exactly these names, which the launcher looks up:
 
 - `Victory-Hydra.exe`
 - `D3D12Core.dll`
-- `BunsMenu.exe`
+- `BunsMod.exe`
 - `D3D12-LICENSE.txt`
 
 The launcher downloads `Victory-Hydra.exe` and stores it locally as
-`runtime\victory.exe`. The public launcher itself is attached as `BunsMenu.exe`
+`runtime\victory.exe`. The public launcher itself is attached as `BunsMod.exe`
 so a fresh download always contains the newest UI and installer logic.
 
 ## Build
@@ -115,7 +115,7 @@ git push origin vX.Y.Z
 ```
 
 The `Release` workflow builds `victory.exe` and the launcher, downloads the
-Agility SDK from NuGet, stages them as `Victory-Hydra.exe` and `BunsMenu.exe`,
+Agility SDK from NuGet, stages them as `Victory-Hydra.exe` and `BunsMod.exe`,
 and creates or updates the GitHub release. It needs only the workflow's normal `GITHUB_TOKEN` with
 `contents: write`; players do not need any token.
 

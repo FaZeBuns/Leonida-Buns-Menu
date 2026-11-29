@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMenu.exe"><b>Download BunsMenu.exe</b></a>
+  <a href="https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMod.exe"><b>Download BunsMod.exe</b></a>
   &nbsp;&middot;&nbsp;
   <a href="#requirements">Requirements</a>
   &nbsp;&middot;&nbsp;
@@ -31,12 +31,12 @@
 
 | Release asset | What it is | Do I need it? |
 | :--- | :--- | :--- |
-| **`BunsMenu.exe`** | The one-click launcher | **Download this first.** It installs the runtime and DirectX 12 DLL for you. |
+| **`BunsMod.exe`** | The one-click launcher | **Download this first.** It installs the runtime and DirectX 12 DLL for you. |
 | `Victory-Hydra.exe` | The public runtime (stored locally as `runtime\victory.exe`) | The launcher downloads it automatically. Download it separately only for a manual/portable setup. |
 | `D3D12Core.dll` | DirectX 12 Agility SDK 1.620.2 | The launcher downloads it automatically; manual setups need it beside the runtime. |
 | `D3D12-LICENSE.txt` | Agility SDK licence | Reference only. |
 
-**For a normal install, download only `BunsMenu.exe`.** The launcher fetches
+**For a normal install, download only `BunsMod.exe`.** The launcher fetches
 `Victory-Hydra.exe` and `D3D12Core.dll` from the same public release.
 
 ---
@@ -130,7 +130,7 @@ menu has its own keyboard and controller navigation.
 
 ## One-click launcher
 
-1. **[Download `BunsMenu.exe`](https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMenu.exe)**
+1. **[Download `BunsMod.exe`](https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMod.exe)**
    and put it anywhere you like, such as your Desktop.
 2. Run it. The launcher shows the animated Buns Menu banner, keybinds and the
    current install state, including the Hydra settings status.
@@ -290,7 +290,7 @@ says `game_scarlett_master.exe` was not found, you selected the wrong level.
 
 | Symptom | Fix |
 | :--- | :--- |
-| SmartScreen blocks `BunsMenu.exe` | Choose **More info → Run anyway**. The launcher is unsigned. |
+| SmartScreen blocks `BunsMod.exe` | Choose **More info → Run anyway**. The launcher is unsigned. |
 | Launcher cannot check GitHub | Check your connection; if the runtime is installed, **PLAY** still works. Otherwise **SETUP** tries the direct release download. |
 | Launcher says the runtime file is busy | Close the game, then press **RETRY**/restart the launcher. |
 | `game_scarlett_master.exe` not found | Select the folder that directly contains the exe, not its parent. |

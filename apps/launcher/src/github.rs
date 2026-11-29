@@ -40,7 +40,7 @@ pub fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
         .timeout_read(Duration::from_secs(45))
-        .user_agent(concat!("BunsMenu/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("BunsMod/", env!("CARGO_PKG_VERSION")))
         .build()
 }
 
@@ -155,8 +155,8 @@ mod tests {
         let release = fallback();
         assert_eq!(release.tag, "latest");
         assert_eq!(
-            asset_url(&release, "BunsMenu.exe"),
-            "https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMenu.exe"
+            asset_url(&release, "BunsMod.exe"),
+            "https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMod.exe"
         );
     }
 

@@ -35,7 +35,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target/release/victory.exe dist/Victory-Hydra.exe
-          Copy-Item target/release/leonida-launcher.exe dist/BunsMenu.exe
+          Copy-Item target/release/leonida-launcher.exe dist/BunsMod.exe
           .\scripts\get-agility-sdk.ps1 -To dist/D3D12
           Copy-Item dist/D3D12/D3D12Core.dll dist/D3D12Core.dll
           if (Test-Path dist/D3D12/LICENSE.txt) {
@@ -52,7 +52,7 @@ jobs:
           $assets = @(
             'dist/Victory-Hydra.exe',
             'dist/D3D12Core.dll',
-            'dist/BunsMenu.exe',
+            'dist/BunsMod.exe',
             'dist/D3D12-LICENSE.txt'
           ) | Where-Object { Test-Path $_ }
           $existing = gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
