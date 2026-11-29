@@ -614,6 +614,8 @@ fn label(entry: &Entry) -> String {
         _ if name.starts_with("vehicle.class.") => "Model".to_owned(),
         _ if name.starts_with("vehicle.summon.") => "Summon selected".to_owned(),
         "vehicle.spawn" => "Spawn selected".to_owned(),
+        "vehicle.spawn.enter" => "Spawn into driver seat".to_owned(),
+        "vehicle.spawn.copy" => "Spawn copy of nearest".to_owned(),
         "vehicle.nearest" => "Nearest vehicle".to_owned(),
         "vehicle.status" => "Result".to_owned(),
         "vehicle.picked" => "Selected".to_owned(),
@@ -621,6 +623,11 @@ fn label(entry: &Entry) -> String {
         "vehicle.repair" => "Repair & wash".to_owned(),
         "vehicle.enter" => "Enter nearest".to_owned(),
         "vehicle.refresh" => "Refresh nearest".to_owned(),
+        "spawner.status" => "Result".to_owned(),
+        "spawner.clone_player" => "Clone player ped".to_owned(),
+        "spawner.copy_ped" => "Spawn copy of nearest ped".to_owned(),
+        "spawner.copy_vehicle" => "Spawn copy of nearest car".to_owned(),
+        "spawner.copy_object" => "Spawn copy of nearest prop".to_owned(),
         "render.stats" => "Frame stats".to_owned(),
         "render.scale" => "Menu scale".to_owned(),
         "frame" => "Output".to_owned(),
@@ -692,19 +699,31 @@ fn label(entry: &Entry) -> String {
 fn hint(entry: &Entry) -> &'static str {
     match entry {
         Entry::Submenu("Self") => "The player, and where the title keeps them",
-        Entry::Submenu("Vehicles") => "Catalog, summon, repair and enter",
+        Entry::Submenu("Vehicles") => "Spawn vehicles, summon, repair and enter",
+        Entry::Submenu("Spawners") => "Clone player, spawn nearby peds, cars and props",
         Entry::Choice(name) if name.starts_with("vehicle.class.") => {
-            "Model to summon; left and right change it"
+            "Model to spawn or summon; left and right change it"
         }
         Entry::Action(name) if name.starts_with("vehicle.summon.") => {
-            "Finds that model nearby and brings it to you"
+            "Finds a loaded copy of that model and brings it to you"
         }
         Entry::Action("vehicle.spawn") => {
-            "Creates the selected model in front of you once it has streamed"
+            "Spawns the selected model ahead of you via async script VM"
+        }
+        Entry::Toggle("vehicle.spawn.enter") => {
+            "Automatically warp into the driver seat when a car spawns"
+        }
+        Entry::Action("vehicle.spawn.copy") => {
+            "Spawns a fresh copy of the nearest loaded vehicle in front of you"
         }
         Entry::Readout("vehicle.nearest") => "The nearest vehicle, its class and distance",
         Entry::Readout("vehicle.status") => "What the last vehicle action did",
-        Entry::Readout("vehicle.picked") => "The selected model, its name hash and 64-bit key",
+        Entry::Readout("vehicle.picked") => "Selected model and whether its 64-bit key is ready",
+        Entry::Readout("spawner.status") => "What the last ped/prop spawn action did",
+        Entry::Action("spawner.clone_player") => "Spawns a ped with your player's model in front of you",
+        Entry::Action("spawner.copy_ped") => "Spawns a copy of the nearest NPC ped in front of you",
+        Entry::Action("spawner.copy_vehicle") => "Spawns a fresh copy of the nearest vehicle",
+        Entry::Action("spawner.copy_object") => "Spawns a copy of the nearest prop in front of you",
         Entry::Action("vehicle.bring") => "Brings the nearest vehicle to your feet",
         Entry::Action("vehicle.repair") => "Repairs and cleans the nearest vehicle",
         Entry::Action("vehicle.enter") => "Puts you in the nearest vehicle's driver seat",
@@ -798,6 +817,7 @@ pub fn install_default() {
         Page::new("Home")
             .with(Entry::Submenu("Self"))
             .with(Entry::Submenu("Vehicles"))
+            .with(Entry::Submenu("Spawners"))
             .with(Entry::Submenu("Hydra"))
             .with(Entry::Submenu("Overlay"))
             .with(Entry::Submenu("Visual"))
@@ -974,6 +994,7 @@ pub fn install_default() {
         ("menu.particles", true),
         ("player.hold", false),
         ("player.god", false),
+        ("vehicle.spawn.enter", false),
     ] {
         menu.set_toggle(name, on);
     }

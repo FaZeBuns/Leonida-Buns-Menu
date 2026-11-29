@@ -1,17 +1,16 @@
-//! The vehicle catalog, its class pages and the actions the menu can run.
+//! The vehicle catalog, its class pages, and the async entity spawner actions.
 //!
-//! The table is the one supplied with the runtime's vehicle work: a display
-//! name, the 32-bit model-name hash the native lookup takes, and, where the
-//! local model table has it, the 64-bit model key. Class order follows the
-//! source table; the group pages are only a way to keep the root readable.
+//! Each vehicle entry carries a display name, its 32-bit name hash, and—where
+//! resolved for Xbox build `1794606036`—its 64-bit model key. Class order
+//! follows the embedded table; group pages keep the menu readable.
 //!
-//! The runtime can move entities, call the game's vehicle getters and use the
-//! title's own `CREATE_VEHICLE` wrapper. Summon finds the chosen model anywhere
-//! in the loaded world and brings it to the player; Spawn creates a new one in
-//! front of the player when its model is streamed.
+//! All world lookups, warps, repairs, and async spawns (`VI_CREATE_VEHICLE_ASYNC`,
+//! `VI_CREATE_PED_ASYNC`, `VI_CREATE_OBJECT_ASYNC`) are only queued from the
+//! present thread (`tick`) and drained exclusively on an idle game script thread
+//! (`script_thread_tick`, driven by `crate::scriptvm`'s `script_call` detour).
 
-use std::sync::OnceLock;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 use crate::menu::{self, Entry, Page};
 
@@ -29,9 +28,9 @@ const SOURCE: &str = include_str!("../data/vehicles.txt");
 #[derive(Debug, Clone, Copy)]
 pub struct Vehicle {
     pub name: &'static str,
-    /// The 32-bit name hash `GET_CLOSEST_VEHICLE` accepts.
+    /// The 32-bit joaat name hash.
     pub hash: u32,
-    /// The 64-bit model key from the local model table, when known.
+    /// The 64-bit model key required by GTA VI creation/model natives.
     pub key: Option<u64>,
 }
 
@@ -46,10 +45,11 @@ pub struct VehicleClass {
 }
 
 static CLASSES: OnceLock<Vec<VehicleClass>> = OnceLock::new();
-/// Menu actions only queue work; the game-thread hook runs it. Calling the
-/// script natives from the present thread has no valid thread-local script
-/// state and crashes inside the title.
+/// Menu actions only queue work; the `script_call` detour runs it on a genuine
+/// game script thread with heap 2 and valid TLS state.
 static PENDING: Mutex<Option<Request>> = Mutex::new(None);
+static PENDING_FLAG: AtomicBool = AtomicBool::new(false);
+static IN_ACTION: AtomicBool = AtomicBool::new(false);
 
 /// All classes, parsed once from the embedded table.
 pub fn classes() -> &'static [VehicleClass] {
@@ -112,7 +112,7 @@ fn group_for(class: &str) -> &'static str {
             "Utility & work"
         }
         "Motorcycles" | "Bicycles" | "Trailers" | "Trains" => "Two wheels & tracks",
-        "Boats" | "Helicopters" => "Air & sea",
+        "Boats" | "Helicopters" | "Planes" => "Air & sea",
         _ => "Emergency & service",
     }
 }
@@ -161,20 +161,32 @@ pub fn key(key: u64) -> Option<(&'static VehicleClass, &'static Vehicle)> {
     None
 }
 
-/// Adds the vehicle pages and their choices to a new menu.
+/// Adds the vehicle catalog pages and the entity spawners page to a menu.
 pub fn install(menu: &mut menu::Menu) {
     let mut page = Page::new("Vehicles")
         .with(Entry::Readout("vehicle.nearest"))
         .with(Entry::Readout("vehicle.status"))
-        .with(Entry::Note("select a class, then a model"))
+        .with(Entry::Toggle("vehicle.spawn.enter"))
+        .with(Entry::Action("vehicle.spawn.copy"))
         .with(Entry::Action("vehicle.bring"))
         .with(Entry::Action("vehicle.repair"))
         .with(Entry::Action("vehicle.enter"))
-        .with(Entry::Action("vehicle.refresh"));
+        .with(Entry::Action("vehicle.refresh"))
+        .with(Entry::Note("select a class, pick a ready model, press Spawn"));
     for group in GROUPS {
         page = page.with(Entry::Submenu(group));
     }
     menu.add_page(page);
+
+    menu.add_page(
+        Page::new("Spawners")
+            .with(Entry::Readout("spawner.status"))
+            .with(Entry::Action("spawner.clone_player"))
+            .with(Entry::Action("spawner.copy_ped"))
+            .with(Entry::Action("spawner.copy_vehicle"))
+            .with(Entry::Action("spawner.copy_object"))
+            .with(Entry::Note("async VM spawner (vehicles, peds, and props)")),
+    );
 
     for group in GROUPS {
         let mut page = Page::new(group);
@@ -187,32 +199,34 @@ pub fn install(menu: &mut menu::Menu) {
     for class in classes() {
         let page = Page::new(class.name)
             .with(Entry::Readout("vehicle.nearest"))
+            .with(Entry::Readout("vehicle.status"))
             .with(Entry::Choice(class.choice))
             .with(Entry::Readout("vehicle.picked"))
-            .with(Entry::Action(class.summon))
             .with(Entry::Action("vehicle.spawn"))
+            .with(Entry::Action(class.summon))
             .with(Entry::Action("vehicle.bring"))
             .with(Entry::Action("vehicle.repair"))
             .with(Entry::Action("vehicle.enter"))
-            .with(Entry::Note("summon moves a loaded model; spawn creates a new one in front"));
+            .with(Entry::Note("spawn creates a fresh car via async VM; summon brings a loaded one"));
         menu.add_page(page);
         menu.set_options(class.choice, class.options);
     }
     menu.set_readout(
         "vehicle.status",
-        "pick a class and model, then Summon selected".to_owned(),
+        "pick a class and model, then press Spawn selected".to_owned(),
     );
     menu.set_readout(
         "vehicle.nearest",
         "not scanned — press Refresh nearest".to_owned(),
     );
+    menu.set_readout(
+        "spawner.status",
+        "ready — pick an entity to spawn ahead of you".to_owned(),
+    );
 }
 
-/// Handles the menu's vehicle actions and keeps the readouts current.
-///
-/// Called once per presented frame by the GPU host. Nothing runs while the
-/// panel is closed. A world lookup only happens for an explicit action:
-/// opening the panel or a catalog page never calls the closest-vehicle native.
+/// Reads menu actions on the present thread and queues them for the script VM.
+/// Never invokes game natives directly from the present thread.
 pub fn tick() {
     if !menu::visible() {
         return;
@@ -227,16 +241,18 @@ pub fn tick() {
     let mut refresh = false;
     {
         let mut menu = menu::global();
+        let auto_enter = menu.toggle("vehicle.spawn.enter");
         let current_class = menu.current().and_then(|page| class_named(page.name));
         if let Some(class) = current_class {
             if let Some(model) = selected(class, menu.choice(class.choice)) {
-                let key = model
-                    .key
-                    .map(|key| format!("  ·  {key:#018X}"))
-                    .unwrap_or_default();
+                let status = if model.key.is_some() {
+                    "ready"
+                } else {
+                    "no key"
+                };
                 menu.set_readout(
                     "vehicle.picked",
-                    format!("{}  ·  {:#010X}{key}", model.name, model.hash),
+                    format!("{} · {status}", model.name),
                 );
             }
         }
@@ -249,12 +265,33 @@ pub fn tick() {
         if menu.take_action("vehicle.enter") {
             requested = Some(Action::Enter);
         }
+        if menu.take_action("vehicle.spawn.copy") {
+            requested = Some(Action::SpawnVehicleCopy {
+                auto_enter,
+                to_spawner_readout: false,
+            });
+        }
         if menu.take_action("vehicle.spawn") {
             if let Some(class) = current_class {
                 if let Some(model) = selected(class, menu.choice(class.choice)) {
-                    requested = Some(Action::Spawn(class, model));
+                    requested = Some(Action::Spawn(class, model, auto_enter));
                 }
             }
+        }
+        if menu.take_action("spawner.clone_player") {
+            requested = Some(Action::ClonePlayerPed);
+        }
+        if menu.take_action("spawner.copy_ped") {
+            requested = Some(Action::SpawnNearestPedCopy);
+        }
+        if menu.take_action("spawner.copy_vehicle") {
+            requested = Some(Action::SpawnVehicleCopy {
+                auto_enter,
+                to_spawner_readout: true,
+            });
+        }
+        if menu.take_action("spawner.copy_object") {
+            requested = Some(Action::SpawnNearestObjectCopy);
         }
         if menu.take_action("vehicle.refresh") {
             refresh = true;
@@ -270,63 +307,68 @@ pub fn tick() {
     }
 
     if let Some(action) = requested {
-        menu::set_readout("vehicle.status", "queued for the game thread".to_owned());
+        let target_readout = action.status_readout();
+        let queued_msg = if !crate::scriptvm::is_installed() {
+            "script VM hook inactive on this build".to_owned()
+        } else if !crate::scriptvm::is_ready() {
+            "queued — waiting for game scripts to finish loading".to_owned()
+        } else {
+            "queued for script VM...".to_owned()
+        };
+        menu::set_readout(target_readout, queued_msg);
         queue(Request::Action(action));
     } else if refresh {
         queue(Request::Nearest);
     }
-    // The actual lookup and warp happen in `game_thread_tick`, called from the
-    // transform-setter hook. Doing them here would run the script natives on the
-    // present thread, which has no script-thread state.
 }
 
-/// Runs queued vehicle work on the game thread. Called from the transform
-/// setter callback, which already owns the title's script-thread context.
-pub fn game_thread_tick() {
-    let image = crate::scan::image_base();
-    if image != 0 {
-        // A spawn whose model was still streaming when the action ran is
-        // advanced here, on the game thread, once per frame.
-        crate::pedpool::retry_spawn(image);
-    }
-    if !PENDING_FLAG.load(std::sync::atomic::Ordering::Relaxed) {
+/// Runs queued vehicle and entity spawner actions on an idle game script thread.
+/// Called exclusively from `crate::scriptvm`'s `script_call` detour after an
+/// outermost script call returns.
+pub fn script_thread_tick(image: usize) {
+    if image == 0 || !PENDING_FLAG.load(Ordering::Relaxed) {
         return;
     }
-    if IN_ACTION.swap(true, std::sync::atomic::Ordering::SeqCst) {
+    if IN_ACTION.swap(true, Ordering::SeqCst) {
         return;
     }
-    PENDING_FLAG.store(false, std::sync::atomic::Ordering::Relaxed);
+    PENDING_FLAG.store(false, Ordering::Relaxed);
     let request = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
     let Some(request) = request else {
-        IN_ACTION.store(false, std::sync::atomic::Ordering::SeqCst);
+        IN_ACTION.store(false, Ordering::SeqCst);
         return;
     };
-    if image != 0 {
-        match request {
-            Request::Nearest => {
-                let nearest = crate::pedpool::vehicle_nearest(image);
-                menu::set_readout("vehicle.nearest", nearest);
-            }
-            Request::Action(action) => {
-                let result = match action {
-                    Action::Bring => crate::pedpool::vehicle_bring(image),
-                    Action::Repair => crate::pedpool::vehicle_repair(image),
-                    Action::Enter => crate::pedpool::vehicle_enter(image),
-                    Action::Summon(class, model) => crate::pedpool::vehicle_summon(
-                        image,
-                        class.name,
-                        model.name,
-                        model.key,
-                    ),
-                    Action::Spawn(class, model) => crate::pedpool::vehicle_spawn(
-                        image,
-                        class.name,
-                        model.name,
-                        model.hash,
-                        model.key,
-                    ),
-                };
-                menu::set_readout("vehicle.status", result);
+
+    match request {
+        Request::Nearest => {
+            let nearest = crate::pedpool::vehicle_nearest(image);
+            menu::set_readout("vehicle.nearest", nearest);
+        }
+        Request::Action(action) => {
+            let readout = action.status_readout();
+            let result = match action {
+                Action::Bring => crate::pedpool::vehicle_bring(image),
+                Action::Repair => crate::pedpool::vehicle_repair(image),
+                Action::Enter => crate::pedpool::vehicle_enter(image),
+                Action::Summon(class, model) => {
+                    crate::pedpool::vehicle_summon(image, class.name, model.name, model.key)
+                }
+                Action::Spawn(class, model, auto_enter) => crate::pedpool::vehicle_spawn(
+                    image,
+                    class.name,
+                    model.name,
+                    model.key,
+                    auto_enter,
+                ),
+                Action::SpawnVehicleCopy { auto_enter, .. } => {
+                    crate::pedpool::spawn_vehicle_copy(image, auto_enter)
+                }
+                Action::ClonePlayerPed => crate::pedpool::spawn_player_clone(image),
+                Action::SpawnNearestPedCopy => crate::pedpool::spawn_nearest_ped_copy(image),
+                Action::SpawnNearestObjectCopy => crate::pedpool::spawn_nearest_object_copy(image),
+            };
+            menu::set_readout(readout, result);
+            if readout == "vehicle.status" {
                 menu::set_readout(
                     "vehicle.nearest",
                     "action done — press Refresh nearest".to_owned(),
@@ -334,19 +376,20 @@ pub fn game_thread_tick() {
             }
         }
     }
-    IN_ACTION.store(false, std::sync::atomic::Ordering::SeqCst);
+
+    IN_ACTION.store(false, Ordering::SeqCst);
 }
 
 fn queue(request: Request) {
     if let Ok(mut pending) = PENDING.lock() {
         *pending = Some(request);
-        PENDING_FLAG.store(true, std::sync::atomic::Ordering::Relaxed);
+        PENDING_FLAG.store(true, Ordering::Relaxed);
     }
 }
 
-/// F4's nearest-vehicle action also goes through the game thread.
+/// F4's nearest-vehicle action also goes through the script thread.
 pub fn request_bring() {
-    menu::set_readout("vehicle.status", "queued for the game thread".to_owned());
+    menu::set_readout("vehicle.status", "queued for script VM...".to_owned());
     queue(Request::Action(Action::Bring));
 }
 
@@ -360,11 +403,30 @@ enum Action {
     Repair,
     Enter,
     Summon(&'static VehicleClass, &'static Vehicle),
-    Spawn(&'static VehicleClass, &'static Vehicle),
+    Spawn(&'static VehicleClass, &'static Vehicle, bool),
+    SpawnVehicleCopy {
+        auto_enter: bool,
+        to_spawner_readout: bool,
+    },
+    ClonePlayerPed,
+    SpawnNearestPedCopy,
+    SpawnNearestObjectCopy,
 }
 
-static PENDING_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static IN_ACTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+impl Action {
+    fn status_readout(&self) -> &'static str {
+        match self {
+            Action::ClonePlayerPed
+            | Action::SpawnNearestPedCopy
+            | Action::SpawnNearestObjectCopy
+            | Action::SpawnVehicleCopy {
+                to_spawner_readout: true,
+                ..
+            } => "spawner.status",
+            _ => "vehicle.status",
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -374,8 +436,14 @@ mod tests {
     fn the_supplied_catalog_is_complete_and_classified() {
         let classes = classes();
         let models = classes.iter().map(|class| class.models.len()).sum::<usize>();
-        assert_eq!(models, 313, "every supplied model is in one class");
-        assert!(classes.len() >= 20, "the source table has 23 classes");
+        assert_eq!(models, 318, "every supplied model + 5 verified planes is in one class");
+        let with_key = classes
+            .iter()
+            .flat_map(|class| class.models.iter())
+            .filter(|model| model.key.is_some())
+            .count();
+        assert!(with_key >= 185, "expected at least 185 verified 64-bit vehicle keys, got {with_key}");
+        assert!(classes.len() >= 21, "the source table has 24 classes including Planes");
         for group in GROUPS {
             assert!(
                 classes.iter().any(|class| class.group == *group),
@@ -400,19 +468,26 @@ mod tests {
         let (class, model) = key(0x9132_B1FA_6B15_6C7C).expect("the 64-bit key resolves");
         assert_eq!((class.name, model.name), ("Super", "Emerus"));
         assert!(key(0).is_none());
+
+        let shamal = class_named("Planes")
+            .and_then(|class| selected(class, Some("Shamal")))
+            .expect("Shamal is in Planes");
+        assert_eq!(shamal.key, Some(0xA12D_0ADF_B58E_0BC1));
     }
 
     #[test]
-    fn the_vehicle_pages_are_installed() {
+    fn the_vehicle_and_spawner_pages_are_installed() {
         let mut menu = menu::Menu::new();
         install(&mut menu);
         let names: Vec<&str> = menu.pages.iter().map(|page| page.name).collect();
         assert!(names.contains(&"Vehicles"));
+        assert!(names.contains(&"Spawners"));
         for group in GROUPS {
             assert!(names.contains(group), "missing group page: {group}");
         }
         assert!(names.contains(&"Super"));
         assert!(names.contains(&"Helicopters"));
+        assert!(names.contains(&"Planes"));
         assert_eq!(
             menu.readout("vehicle.nearest"),
             "not scanned — press Refresh nearest",

@@ -518,6 +518,9 @@ pub fn run(
     // Host DLLs named in `VICTORY_LOAD_DLLS` are notified about the mapped
     // title before any title code runs (port of modpapi/scripthook-vi).
     load_host_dlls(image.base(), image.info().size_of_image as u64, exe);
+    // Install GTA VI script VM hooks (`script_program_link` + `script_call`)
+    // for async vehicle/ped/object spawning before title threads start.
+    victory_mods::scriptvm::install(image.base(), image.info().size_of_image as usize);
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls)? };
     let code = main

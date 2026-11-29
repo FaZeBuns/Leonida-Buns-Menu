@@ -194,6 +194,71 @@ impl Hook {
         Ok(hook)
     }
 
+    /// Like [`Hook::install`], but checks that `target` begins with the exact
+    /// pre-verified instruction sequence `expected_prologue` instead of running
+    /// the heuristic `relative_branch` byte scan.
+    ///
+    /// This avoids false positives when a multi-byte instruction's ModR/M or
+    /// immediate byte happens to fall in `0x70..=0x7F` (e.g. `66 83 79 18 6F`,
+    /// `cmp word [rcx+0x18], 0x6F`), while refusing to patch any build whose
+    /// bytes do not match verbatim.
+    ///
+    /// # Safety
+    ///
+    /// Same as [`Hook::install`], and `expected_prologue` must consist of whole
+    /// position-independent instructions with no relative branches or RIP-relative
+    /// memory operands.
+    pub unsafe fn install_verified(
+        name: &'static str,
+        target: usize,
+        detour: usize,
+        expected_prologue: &[u8],
+    ) -> anyhow::Result<Self> {
+        anyhow::ensure!(target != 0, "hook {name}: target is null");
+        anyhow::ensure!(detour != 0, "hook {name}: detour is null");
+        anyhow::ensure!(
+            expected_prologue.len() >= JUMP_LEN,
+            "hook {name}: a prologue of {} bytes cannot hold a {} byte jump",
+            expected_prologue.len(),
+            JUMP_LEN
+        );
+        let mut live = vec![0u8; expected_prologue.len()];
+        anyhow::ensure!(
+            crate::player::read_raw(target, &mut live),
+            "hook {name}: target {target:#x} is not readable"
+        );
+        anyhow::ensure!(
+            live == expected_prologue,
+            "hook {name}: prologue at {target:#x} does not match expected build bytes"
+        );
+        // SAFETY: caller promises the covered bytes are position-independent and not running.
+        let trampoline =
+            unsafe { build_trampoline(name, expected_prologue, target + expected_prologue.len())? };
+        // SAFETY: caller promises `target` starts a function and nothing is executing it.
+        unsafe { patch(target, detour)? };
+        let hook = Hook {
+            name,
+            target,
+            detour,
+            original: live,
+            trampoline,
+            installed: true,
+        };
+        INSTALLED.lock().unwrap_or_else(|e| e.into_inner()).push(Installed {
+            name,
+            target,
+            detour,
+        });
+        tracing::info!(
+            hook = name,
+            target = format_args!("{target:#x}"),
+            detour = format_args!("{detour:#x}"),
+            prologue = expected_prologue.len(),
+            "verified hook installed"
+        );
+        Ok(hook)
+    }
+
     /// The address of the copy of the original prologue. Call it through the
     /// original's signature to run the function the hook replaced.
     pub fn trampoline(&self) -> usize {
@@ -719,5 +784,32 @@ mod tests {
         assert_eq!(&patched[..2], &[0xFF, 0x25], "an absolute indirect jump");
         drop(hook);
         assert_eq!(target(20), 21, "the original bytes are back");
+    }
+
+    #[test]
+    fn verified_hook_accepts_exact_bytes_and_refuses_mismatch() {
+        let code = Code::new(&TARGET_CODE).unwrap();
+        let wrong = [0x90u8; JUMP_LEN];
+        // SAFETY: our own buffer; mismatch refuses before writing.
+        let err = unsafe {
+            Hook::install_verified("mismatch", code.address(), detour as *const () as usize, &wrong)
+        }
+        .unwrap_err();
+        assert!(format!("{err}").contains("does not match"));
+
+        // SAFETY: our own code buffer; exact prologue matches TARGET_CODE[..14].
+        let hook = unsafe {
+            Hook::install_verified(
+                "exact",
+                code.address(),
+                detour as *const () as usize,
+                &TARGET_CODE[..JUMP_LEN],
+            )
+            .unwrap()
+        };
+        let original: extern "system" fn(u64) -> u64 =
+            unsafe { std::mem::transmute(hook.trampoline()) };
+        assert_eq!(original(41), 42);
+        drop(hook);
     }
 }
