@@ -628,6 +628,22 @@ fn label(entry: &Entry) -> String {
         "spawner.copy_ped" => "Spawn copy of nearest ped".to_owned(),
         "spawner.copy_vehicle" => "Spawn copy of nearest car".to_owned(),
         "spawner.copy_object" => "Spawn copy of nearest prop".to_owned(),
+        "wardrobe.status" => "Result".to_owned(),
+        "wardrobe.outfit" => "Outfit".to_owned(),
+        "wardrobe.worn" => "Worn items".to_owned(),
+        "wardrobe.strip" => "Naked / strip clothes".to_owned(),
+        "wardrobe.outfit.next" => "Next outfit".to_owned(),
+        "wardrobe.outfit.prev" => "Previous outfit".to_owned(),
+        "wardrobe.outfit.reset" => "Reset default outfit".to_owned(),
+        "wardrobe.item.remove" => "Remove next clothing item".to_owned(),
+        "wardrobe.props.drop" => "Drop hats & props".to_owned(),
+        "wardrobe.clean" => "Clean blood & dirt".to_owned(),
+        "wardrobe.scan" => "Scan wardrobe".to_owned(),
+        "wardrobe.character" => "Character".to_owned(),
+        "wardrobe.model.swap" => "Become selected character".to_owned(),
+        "wardrobe.model.nearest" => "Become nearest ped".to_owned(),
+        "wardrobe.model.restore" => "Restore original model".to_owned(),
+        "wardrobe.ped.spawn" => "Spawn selected character".to_owned(),
         "render.stats" => "Frame stats".to_owned(),
         "render.scale" => "Menu scale".to_owned(),
         "frame" => "Output".to_owned(),
@@ -701,6 +717,23 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Submenu("Self") => "The player, and where the title keeps them",
         Entry::Submenu("Vehicles") => "Spawn vehicles, summon, repair and enter",
         Entry::Submenu("Spawners") => "Clone player, spawn nearby peds, cars and props",
+        Entry::Submenu("Wardrobe") => "Outfits, naked/strip clothes toggle, model changer & ped spawner",
+        Entry::Readout("wardrobe.status") => "What the last wardrobe or model action did",
+        Entry::Readout("wardrobe.outfit") => "Current outfit preset from the live outfit table",
+        Entry::Readout("wardrobe.worn") => "Number of removable clothing items currently worn",
+        Entry::Toggle("wardrobe.strip") => "Strips all worn clothing items & props; OFF restores outfit",
+        Entry::Action("wardrobe.outfit.next") => "Applies the next outfit preset for your current ped",
+        Entry::Action("wardrobe.outfit.prev") => "Applies the previous outfit preset for your current ped",
+        Entry::Action("wardrobe.outfit.reset") => "Restores your ped's default outfit and clothing",
+        Entry::Action("wardrobe.item.remove") => "Removes one worn clothing item at a time",
+        Entry::Action("wardrobe.props.drop") => "Knocks off hats, glasses and headwear props",
+        Entry::Action("wardrobe.clean") => "Clears blood, dirt and wetness from your ped",
+        Entry::Action("wardrobe.scan") => "Scans the live outfit table and worn clothing slots",
+        Entry::Choice("wardrobe.character") => "Story character to become or spawn; left/right changes it",
+        Entry::Action("wardrobe.model.swap") => "Changes your local player model to the selected character",
+        Entry::Action("wardrobe.model.nearest") => "Changes your local player model to the nearest NPC ped",
+        Entry::Action("wardrobe.model.restore") => "Restores your original player model",
+        Entry::Action("wardrobe.ped.spawn") => "Spawns the selected story character in front of you",
         Entry::Choice(name) if name.starts_with("vehicle.class.") => {
             "Model to spawn or summon; left and right change it"
         }
@@ -816,6 +849,7 @@ pub fn install_default() {
     menu.add_page(
         Page::new("Home")
             .with(Entry::Submenu("Self"))
+            .with(Entry::Submenu("Wardrobe"))
             .with(Entry::Submenu("Vehicles"))
             .with(Entry::Submenu("Spawners"))
             .with(Entry::Submenu("Hydra"))
@@ -950,6 +984,7 @@ pub fn install_default() {
             .with(Entry::Note("VIctory recomp: in-engine menu panel")),
     );
     crate::vehicles::install(&mut menu);
+    crate::wardrobe::install(&mut menu);
     menu.choices.insert(
         "render.scale",
         (

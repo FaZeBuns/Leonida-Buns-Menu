@@ -49,7 +49,7 @@ use windows_sys::Win32::System::Memory::{
 use crate::player;
 
 /// Reversed addresses, relative to the title image.
-const POOL_RVA: usize = 0x0ABB_6918;
+pub(crate) const POOL_RVA: usize = 0x0ABB_6918;
 const PLAYERLIST_RVA: usize = 0x09AB_14C8;
 const LOCAL_INDEX_RVA: usize = 0x0AB7_B114;
 /// The vtable every present pool entry carries, as an RVA.
@@ -97,28 +97,7 @@ static LAST_POS: [AtomicU32; 3] = [
     AtomicU32::new(0),
 ];
 static LAST_POS_VALID: AtomicBool = AtomicBool::new(false);
-/// The absolute spot no-clip holds the player at. The transform setter writes
-/// it on the game's own thread, so flying needs no call into the title from the
-/// hotkey thread (doing that every tick is what took the game down).
-static NOCLIP_AT: [AtomicU32; 3] = [
-    AtomicU32::new(0),
-    AtomicU32::new(0),
-    AtomicU32::new(0),
-];
-/// Whether the setter should apply that spot.
-static NOCLIP_AT_ON: AtomicBool = AtomicBool::new(false);
-/// How often the setter applied it: unchanged means it has stopped writing.
-static NOCLIP_WRITES: AtomicU32 = AtomicU32::new(0);
-/// An airborne warp is wanted: the setter hook performs it, on the game's thread.
-static NOCLIP_WANT: AtomicBool = AtomicBool::new(false);
-/// Guards against a warp that re-enters the setter hook.
-static NOCLIP_IN_WARP: AtomicBool = AtomicBool::new(false);
-/// Warp requests that reached the hook with no player ped to move.
-static NOCLIP_WARP_SKIPS: AtomicU32 = AtomicU32::new(0);
-/// Counts every transform the engine writes. A count that stops rising means
-/// the engine is not ticking: warping into a frozen game is what ended the
-/// last session (five identical ped lines, then a null entity dereference in
-/// title code).
+/// Counts every transform the engine writes.
 static SETTER_CALLS: AtomicU32 = AtomicU32::new(0);
 
 /// `cmd_PLAYER_PED_ID` reads the local player's ped from this global
@@ -1581,46 +1560,6 @@ extern "system" fn teleport_write(entity: u64, source: u64, _tag: u32) {
         }
         LAST_POS_VALID.store(true, Ordering::Relaxed);
     }
-    // No-clip rides the engine's own transform setter: it is applied here, on
-    // the game's thread, whatever else is armed or not.
-    if NOCLIP.load(Ordering::Relaxed) && entity as usize == TP_PED.load(Ordering::Relaxed) {
-        if NOCLIP_AT_ON.load(Ordering::Relaxed) {
-            // SAFETY: `source` is the caller's matrix; +0x0C is its translation.
-            unsafe {
-                let at = source as *mut f32;
-                for (k, slot) in NOCLIP_AT.iter().enumerate() {
-                    at.add(0x0C + k).write(f32::from_bits(slot.load(Ordering::Relaxed)));
-                }
-            }
-            NOCLIP_WRITES.fetch_add(1, Ordering::Relaxed);
-        }
-        return;
-    }
-    // In the air the player's own transform is not written, so no-clip asks for
-    // a warp. Any other entity reaching the setter is the moment to do it: this
-    // callback runs on the game's own thread, and calling into the title from
-    // the hotkey thread is what was taking the game down. The flag is taken
-    // before the call and a guard covers a re-entrant write of the player.
-    if NOCLIP.load(Ordering::Relaxed)
-        && NOCLIP_WANT.swap(false, Ordering::Relaxed)
-        && !NOCLIP_IN_WARP.swap(true, Ordering::SeqCst)
-    {
-        let target = [
-            f32::from_bits(NOCLIP_AT[0].load(Ordering::Relaxed)),
-            f32::from_bits(NOCLIP_AT[1].load(Ordering::Relaxed)),
-            f32::from_bits(NOCLIP_AT[2].load(Ordering::Relaxed)),
-        ];
-        // The loop already worked out the exact spot from a position read taken
-        // outside this write; all that is left here is handing it to the native.
-        // Reading the position *here* gave one fixed point in the sea, because
-        // the getter is not valid in the middle of the engine's own write.
-        if let Some(ped) = player_ped(image) {
-            warp_entity(image, ped, target);
-        } else {
-            NOCLIP_WARP_SKIPS.fetch_add(1, Ordering::Relaxed);
-        }
-        NOCLIP_IN_WARP.store(false, Ordering::SeqCst);
-    }
     if !TP_ARMED.load(Ordering::Relaxed) {
         return;
     }
@@ -1779,7 +1718,7 @@ fn teleport_test(image: usize, entry: usize, distance: f32) {
 /// rebuilt while the world streams, so an address saved before a teleport can be
 /// stale a second later while the same ped still exists somewhere else.
 /// The local player's ped, straight from the engine's own global.
-fn player_ped(image: usize) -> Option<usize> {
+pub(crate) fn player_ped(image: usize) -> Option<usize> {
     let ped = u64_at(image + PLAYER_PED_RVA)? as usize;
     (ped != 0 && ped > 0x1_0000).then_some(ped)
 }
@@ -1809,8 +1748,18 @@ const GET_COORDS_RVA: usize = 0x3C0_9D00;
 const GET_FORWARD_VECTOR_RVA: usize = 0x3C0_9E60;
 /// `GET_ENTITY_HEADING(entity)` -> `[2 cells -> 1]` (radians).
 const GET_HEADING_RVA: usize = 0x3C0_9ED0;
-/// `SET_ENTITY_COORDS(entity, vec3, bool, bool, bool, bool, float)` -> `[9 cells -> 0]`.
-const SET_COORDS_RVA: usize = 0x3C1_3760;
+/// `SET_ENTITY_COORDS_NO_OFFSET(entity, vec3, bool, bool, bool, float)` -> `[8 cells -> 0]`.
+const SET_COORDS_NO_OFFSET_RVA: usize = 0x3C1_36D0;
+/// `FREEZE_ENTITY_POSITION(entity, bool)` -> `[3 cells -> 0]`.
+const FREEZE_ENTITY_RVA: usize = 0x3C0_8A00;
+/// `SET_ENTITY_COLLISION(entity, bool enable, bool keepPhysics, bool)` -> `[5 cells -> 0]`.
+const SET_ENTITY_COLLISION_RVA: usize = 0x3C1_34D0;
+/// `SET_ENTITY_HAS_GRAVITY(entity, bool)` -> `[3 cells -> 0]`.
+const SET_ENTITY_HAS_GRAVITY_RVA: usize = 0x3C1_3B20;
+/// `SET_ENTITY_VELOCITY(entity, vec3)` -> `[4 cells -> 0]`.
+const SET_ENTITY_VELOCITY_RVA: usize = 0x3C1_4F10;
+/// `GET_VEHICLE_PED_IS_USING(ped, bool includeEntering)` -> `[3 cells -> 2]`.
+const GET_VEHICLE_PED_IS_USING_RVA: usize = 0x4BF_5050;
 /// `SET_ENTITY_INVINCIBLE(entity, bool)` -> `[3 cells -> 0]`.
 const SET_INVINCIBLE_RVA: usize = 0x3C1_4370;
 /// `IS_ENTITY_A_VEHICLE(entity)` -> `[2 cells -> 1]`.
@@ -1838,7 +1787,7 @@ const CAM_COORD_RVA: usize = 0x5DA_D6B0;
 /// `cmd_GET_GAMEPLAY_CAM_ROT(out_vec3, order)`: its rotation.
 const CAM_ROT_RVA: usize = 0x3CE_1FF0;
 
-fn guid_of(image: usize, entity: usize) -> Option<[u64; 2]> {
+pub(crate) fn guid_of(image: usize, entity: usize) -> Option<[u64; 2]> {
     if entity < 0x1_0000 {
         return None;
     }
@@ -1873,7 +1822,7 @@ fn invoke(image: usize, rva: usize, args: &mut [u8], count: i32) -> [u8; 16] {
 
 /// Calls a GTA VI script native with an exact slice of 8-byte argument cells
 /// and explicit return cell count.
-fn invoke_slots(image: usize, rva: usize, args: &mut [u64], ret_count: u32) -> [u64; 4] {
+pub(crate) fn invoke_slots(image: usize, rva: usize, args: &mut [u64], ret_count: u32) -> [u64; 4] {
     // SAFETY: the address is a verified native handler for build 1794606036.
     let call: unsafe extern "system" fn(*mut NativeContext) =
         unsafe { std::mem::transmute(image + rva) };
@@ -1899,16 +1848,16 @@ fn waypoint(image: usize) -> Option<[f32; 3]> {
     ok.then(|| [out[0], out[1], out[2]])
 }
 
-/// Warps the player's ped with the engine's own SET_ENTITY_COORDS, which is
-/// what keeps it there instead of the controller dragging it back.
-fn warp(image: usize, pos: [f32; 3]) -> bool {
-    let Some(ped) = player_ped(image) else { return false };
-    warp_entity(image, ped, pos)
-}
-
 /// Warps any entity the engine knows, by its 16-byte script reference.
 fn warp_entity(image: usize, entity: usize, pos: [f32; 3]) -> bool {
     let Some(guid) = guid_of(image, entity) else { return false };
+    warp_entity_ref_no_offset(image, guid, pos);
+    true
+}
+
+/// Warps an entity ref via `SET_ENTITY_COORDS_NO_OFFSET` (avoids ground-snap
+/// raycasts that can stall on unstreamed sectors during fast flight).
+fn warp_entity_ref_no_offset(image: usize, guid: [u64; 2], pos: [f32; 3]) {
     let mut args = [
         guid[0],
         guid[1],
@@ -1917,14 +1866,298 @@ fn warp_entity(image: usize, entity: usize, pos: [f32; 3]) -> bool {
         0,
         0,
         0,
-        0,
         (-1.0f32).to_bits() as u64,
     ];
-    invoke_slots(image, SET_COORDS_RVA, &mut args, 0);
-    true
+    invoke_slots(image, SET_COORDS_NO_OFFSET_RVA, &mut args, 0);
 }
 
-fn entity_coords_native(image: usize, guid: [u64; 2]) -> Option<[f32; 3]> {
+fn freeze_entity_ref(image: usize, guid: [u64; 2], freeze: bool) {
+    let mut args = [guid[0], guid[1], u64::from(freeze)];
+    invoke_slots(image, FREEZE_ENTITY_RVA, &mut args, 0);
+}
+
+fn set_entity_collision_ref(image: usize, guid: [u64; 2], enable: bool, keep_physics: bool) {
+    let mut args = [
+        guid[0],
+        guid[1],
+        u64::from(enable),
+        u64::from(keep_physics),
+        0,
+    ];
+    invoke_slots(image, SET_ENTITY_COLLISION_RVA, &mut args, 0);
+}
+
+fn set_entity_gravity_ref(image: usize, guid: [u64; 2], enable: bool) {
+    let mut args = [guid[0], guid[1], u64::from(enable)];
+    invoke_slots(image, SET_ENTITY_HAS_GRAVITY_RVA, &mut args, 0);
+}
+
+fn set_entity_velocity_ref(image: usize, guid: [u64; 2], vel: [f32; 3]) {
+    let mut args = [
+        guid[0],
+        guid[1],
+        crate::scriptvm::pack_xy(vel[0], vel[1]),
+        vel[2].to_bits() as u64,
+    ];
+    invoke_slots(image, SET_ENTITY_VELOCITY_RVA, &mut args, 0);
+}
+
+fn vehicle_ped_is_using(image: usize, ped_guid: [u64; 2]) -> Option<[u64; 2]> {
+    let mut args = [ped_guid[0], ped_guid[1], 0];
+    let ret = invoke_slots(image, GET_VEHICLE_PED_IS_USING_RVA, &mut args, 2);
+    (ret[0] != 0 || ret[1] != 0).then_some([ret[0], ret[1]])
+}
+
+// ---------------------------------------------------------------------------
+// Script-thread player & no-clip controller (zero worker/background calls)
+// ---------------------------------------------------------------------------
+
+const KEY_BIT_W: u32 = 1 << 0;
+const KEY_BIT_S: u32 = 1 << 1;
+const KEY_BIT_A: u32 = 1 << 2;
+const KEY_BIT_D: u32 = 1 << 3;
+const KEY_BIT_SPACE: u32 = 1 << 4;
+const KEY_BIT_SHIFT: u32 = 1 << 5;
+
+/// Live WASD + Space + Shift bitmask updated by `hotkeys()`.
+static NOCLIP_KEYS: AtomicU32 = AtomicU32::new(0);
+/// Queued F5 god-mode toggle for the script thread.
+static PENDING_GOD_TOGGLE: AtomicBool = AtomicBool::new(false);
+/// Queued F12 waypoint teleport for the script thread.
+static PENDING_WAYPOINT_TP: AtomicBool = AtomicBool::new(false);
+
+struct NoclipState {
+    active_ref: Option<[u64; 2]>,
+    pos: Option<[f32; 3]>,
+    cam_axes: Option<[[f32; 3]; 2]>,
+    last_tick: std::time::Instant,
+    last_warp: std::time::Instant,
+    settle_until: std::time::Instant,
+}
+
+impl NoclipState {
+    fn new() -> Self {
+        let now = std::time::Instant::now();
+        Self {
+            active_ref: None,
+            pos: None,
+            cam_axes: None,
+            last_tick: now,
+            last_warp: now,
+            settle_until: now,
+        }
+    }
+}
+
+static NOCLIP_STATE: OnceLock<Mutex<NoclipState>> = OnceLock::new();
+
+/// Computes one streaming-safe no-clip displacement vector for the current
+/// script tick. Clamps `dt` and single-step distance so ultra-high speeds
+/// (`250–1000 m/s`) glide smoothly without starving world streaming.
+pub fn compute_noclip_step(
+    right: [f32; 3],
+    forward: [f32; 3],
+    keys: u32,
+    speed_mps: f32,
+    dt_secs: f32,
+) -> Option<[f32; 3]> {
+    let along = f32::from(u8::from((keys & KEY_BIT_W) != 0))
+        - f32::from(u8::from((keys & KEY_BIT_S) != 0));
+    let across = f32::from(u8::from((keys & KEY_BIT_D) != 0))
+        - f32::from(u8::from((keys & KEY_BIT_A) != 0));
+    let rise = f32::from(u8::from((keys & KEY_BIT_SPACE) != 0))
+        - f32::from(u8::from((keys & KEY_BIT_SHIFT) != 0));
+    if along == 0.0 && across == 0.0 && rise == 0.0 {
+        return None;
+    }
+    let dx = forward[0] * along + right[0] * across;
+    let dy = forward[1] * along + right[1] * across;
+    let dz = rise;
+    let len = (dx * dx + dy * dy + dz * dz).sqrt();
+    if !len.is_finite() || len < 1e-4 {
+        return None;
+    }
+    let dt = dt_secs.clamp(0.005, 0.05);
+    // Cap per-tick displacement to 35 m so the streaming/physics queues never
+    // receive 200-400 m single-frame jumps that freeze the title.
+    let dist = (speed_mps.max(1.0) * dt).min(35.0);
+    Some([(dx / len) * dist, (dy / len) * dist, (dz / len) * dist])
+}
+
+/// Minimum milliseconds between no-clip warps so the engine has breathing room
+/// to stream world sectors at high speeds.
+pub fn noclip_warp_interval_ms(speed_mps: f32) -> u64 {
+    if speed_mps >= 200.0 {
+        33
+    } else {
+        16
+    }
+}
+
+fn release_noclip_entity(image: usize, guid: [u64; 2]) {
+    set_entity_collision_ref(image, guid, true, true);
+    set_entity_gravity_ref(image, guid, true);
+    freeze_entity_ref(image, guid, false);
+    set_entity_velocity_ref(image, guid, [0.0, 0.0, 0.0]);
+}
+
+fn engage_noclip_entity(image: usize, guid: [u64; 2]) {
+    freeze_entity_ref(image, guid, true);
+    set_entity_collision_ref(image, guid, false, false);
+    set_entity_gravity_ref(image, guid, false);
+    set_entity_velocity_ref(image, guid, [0.0, 0.0, 0.0]);
+}
+
+/// Runs player hotkeys (F5 God Mode, F12 Waypoint TP) and F6 No-Clip strictly
+/// on the genuine idle game script thread (`scriptvm::maybe_tick`).
+pub fn script_player_tick(image: usize) {
+    if image == 0 {
+        return;
+    }
+
+    // F5: God Mode toggle on the script thread.
+    if PENDING_GOD_TOGGLE.swap(false, Ordering::AcqRel) {
+        let on = !GOD.load(Ordering::SeqCst);
+        if set_invincible(image, on) {
+            GOD.store(on, Ordering::SeqCst);
+            notify(format!("GOD: {}", if on { "on" } else { "off" }));
+        } else {
+            notify("GOD: no player ped yet");
+        }
+    }
+
+    // F12: Waypoint teleport on the script thread (non-blocking, no sleep!).
+    if PENDING_WAYPOINT_TP.swap(false, Ordering::AcqRel) {
+        match waypoint(image) {
+            Some(pos) => {
+                let target = [pos[0], pos[1], pos[2].max(30.0)];
+                if let Some(ped) = player_ped(image)
+                    && let Some(ped_guid) = guid_of(image, ped)
+                {
+                    let entity_guid = vehicle_ped_is_using(image, ped_guid).unwrap_or(ped_guid);
+                    warp_entity_ref_no_offset(image, entity_guid, target);
+                    if let Ok(mut st) = NOCLIP_STATE.get_or_init(|| Mutex::new(NoclipState::new())).lock() {
+                        st.pos = Some(target);
+                        st.settle_until = std::time::Instant::now() + Duration::from_millis(1200);
+                    }
+                    say(format!(
+                        "F12: warped to map marker {:.0}, {:.0}, {:.0}",
+                        target[0], target[1], target[2]
+                    ));
+                    notify(format!(
+                        "TP: warped to marker {:.0}, {:.0}",
+                        target[0], target[1]
+                    ));
+                } else {
+                    notify("TP: no player ped yet");
+                }
+            }
+            None => {
+                say("F12: no map marker set".to_owned());
+                notify("TP: set a marker on the map first");
+            }
+        }
+    }
+
+    let Ok(mut st) = NOCLIP_STATE.get_or_init(|| Mutex::new(NoclipState::new())).lock() else {
+        return;
+    };
+
+    let want_on = NOCLIP.load(Ordering::Acquire);
+    if !want_on {
+        if let Some(prev) = st.active_ref.take() {
+            release_noclip_entity(image, prev);
+            say("noclip: restored collision, gravity and physics".to_owned());
+        }
+        st.pos = None;
+        return;
+    }
+
+    let Some(ped) = player_ped(image) else {
+        return;
+    };
+    let Some(ped_guid) = guid_of(image, ped) else {
+        return;
+    };
+    let target_guid = vehicle_ped_is_using(image, ped_guid).unwrap_or(ped_guid);
+
+    // If we just enabled no-clip or switched between foot and vehicle, release
+    // the old entity and freeze/disable collision & gravity on the new one.
+    if st.active_ref != Some(target_guid) {
+        if let Some(prev) = st.active_ref.take() {
+            release_noclip_entity(image, prev);
+        }
+        engage_noclip_entity(image, target_guid);
+        st.active_ref = Some(target_guid);
+        st.pos = entity_coords_native(image, target_guid);
+        st.last_tick = std::time::Instant::now();
+        st.last_warp = std::time::Instant::now();
+        say(format!(
+            "noclip: engaged on script thread (entity {:016x}:{:016x}) at {:.0} m/s",
+            target_guid[0],
+            target_guid[1],
+            noclip_speed()
+        ));
+        return;
+    }
+
+    let now = std::time::Instant::now();
+    let dt = now.duration_since(st.last_tick).as_secs_f32();
+    st.last_tick = now;
+
+    if now < st.settle_until {
+        return;
+    }
+
+    // Hovering still: entity is already frozen with collision & gravity off,
+    // so emit ZERO `SET_ENTITY_COORDS` calls!
+    let keys = NOCLIP_KEYS.load(Ordering::Relaxed);
+    if keys == 0 {
+        return;
+    }
+
+    let speed = noclip_speed();
+    let interval = Duration::from_millis(noclip_warp_interval_ms(speed));
+    if now.duration_since(st.last_warp) < interval {
+        return;
+    }
+
+    let live_pos = entity_coords_native(image, target_guid);
+    let mut cur = match (st.pos, live_pos) {
+        (Some(saved), Some(live)) => {
+            let drift = ((live[0] - saved[0]).powi(2)
+                + (live[1] - saved[1]).powi(2)
+                + (live[2] - saved[2]).powi(2))
+            .sqrt();
+            if drift.is_finite() && drift > 80.0 {
+                live
+            } else {
+                saved
+            }
+        }
+        (Some(saved), None) => saved,
+        (None, Some(live)) => live,
+        (None, None) => return,
+    };
+
+    // Refresh camera direction on the script thread.
+    if let Some(axes) = camera_axes(image, cur, st.cam_axes) {
+        st.cam_axes = Some(axes);
+    }
+    let Some([right, forward]) = st.cam_axes else {
+        return;
+    };
+
+    if let Some(delta) = compute_noclip_step(right, forward, keys, speed, dt.max(interval.as_secs_f32())) {
+        cur = [cur[0] + delta[0], cur[1] + delta[1], cur[2] + delta[2]];
+        warp_entity_ref_no_offset(image, target_guid, cur);
+        set_entity_velocity_ref(image, target_guid, [0.0, 0.0, 0.0]);
+        st.pos = Some(cur);
+        st.last_warp = now;
+    }
+}
+
+pub(crate) fn entity_coords_native(image: usize, guid: [u64; 2]) -> Option<[f32; 3]> {
     let mut args = [guid[0], guid[1], 1];
     let ret = invoke_slots(image, GET_COORDS_RVA, &mut args, 2);
     let x = f32::from_bits(ret[0] as u32);
@@ -1965,39 +2198,6 @@ fn set_invincible(image: usize, on: bool) -> bool {
     let mut args = [guid[0], guid[1], u64::from(on)];
     invoke_slots(image, SET_INVINCIBLE_RVA, &mut args, 0);
     true
-}
-
-fn teleport_to_waypoint(image: usize) {
-    match waypoint(image) {
-        Some(pos) => {
-            say(format!(
-                "F12: map marker at {:.0}, {:.0}, {:.0} — warping there",
-                pos[0], pos[1], pos[2]
-            ));
-            show_panel(true);
-            set_status(format!(
-                "TP: warping to your marker {:.0}, {:.0}",
-                pos[0], pos[1]
-            ));
-            if warp(image, pos) {
-                set_status(format!(
-                    "TP: at your marker {:.0}, {:.0} — look around you",
-                    pos[0], pos[1]
-                ));
-            } else {
-                set_status("TP: no player ped yet".to_owned());
-            }
-            std::thread::sleep(Duration::from_secs(4));
-            show_panel(false);
-        }
-        None => {
-            say("F12: no map marker set".to_owned());
-            show_panel(true);
-            set_status("TP: set a marker on the map first".to_owned());
-            std::thread::sleep(Duration::from_secs(3));
-            show_panel(false);
-        }
-    }
 }
 
 /// The ped's three transform rows (`+0x40`, `+0x50`, `+0x60`): right, forward,
@@ -2092,7 +2292,7 @@ fn camera_axes(image: usize, ped_pos: [f32; 3], last: Option<[[f32; 3]; 2]>) -> 
 /// `OBJECT_POOL_RVA` = Objects) using fault-safe `ReadProcessMemory` reads.
 /// Matches `vi_ecs.h::LiveItems`: every index below capacity whose info word has
 /// all `required_mask` bits set.
-fn live_pool_items(image: usize, pool_rva: usize) -> Vec<usize> {
+pub(crate) fn live_pool_items(image: usize, pool_rva: usize) -> Vec<usize> {
     let Some(pool) = u64_at(image + pool_rva).map(|v| v as usize) else {
         return Vec::new();
     };
@@ -2171,7 +2371,7 @@ fn entity_world_pos(image: usize, entity: usize) -> Option<[f32; 3]> {
     entity_pos(image, entity).or_else(|| read_pos(entity + 0x70))
 }
 
-fn entity_model_key(image: usize, entity: usize) -> Option<u64> {
+pub(crate) fn entity_model_key(image: usize, entity: usize) -> Option<u64> {
     let guid = guid_of(image, entity)?;
     let mut args = [guid[0], guid[1]];
     let key = invoke_slots(image, GET_ENTITY_MODEL_RVA, &mut args, 1)[0];
@@ -2823,21 +3023,6 @@ pub fn hotkeys() {
     }
     std::thread::spawn(|| {
         let mut session: Option<(Vec<Track>, Vec<usize>)> = None;
-        // The camera is read four times a second and cached; the tick loop runs
-        // far faster than that and must not call into the game on every pass.
-        let mut cam_axes: Option<[[f32; 3]; 2]> = None;
-        let mut cam_at = std::time::Instant::now();
-        let mut move_at = std::time::Instant::now();
-        let mut noclip_target: Option<[f32; 3]> = None;
-        let mut noclip_writes = 0u32;
-        let mut noclip_skips = 0u32;
-        let mut setter_seen = 0u32;
-        let mut setter_at = std::time::Instant::now();
-        let mut stalled_samples = 0u32;
-        let mut engine_quiet = false;
-        let mut rate_calls = 0u32;
-        let mut rate_at = std::time::Instant::now();
-        let mut engine_rate = 0.0f32;
         // Unattended money runs: `VICTORY_MONEY_SCAN=90` scans ninety seconds
         // after start, reading the amounts from money.txt, and
         // `VICTORY_MONEY_QUIT=1` closes the game afterwards so a launcher can
@@ -2849,21 +3034,6 @@ pub fn hotkeys() {
             .filter(|seconds| *seconds > 0)
             .map(|seconds| std::time::Instant::now() + Duration::from_secs(seconds));
         let mut auto_scan_done = false;
-        let mut warp_at = std::time::Instant::now();
-        let mut noclip_log_at = std::time::Instant::now();
-        // Where the ped itself was on the previous tick. The jump check uses
-        // this, never the target: at 50 m/s the ped is legitimately metres
-        // behind the target, and comparing against the target made the check
-        // drop the move mid-air (the falls at speed).
-        let mut last_seen: Option<[f32; 3]> = None;
-        // When the ped stops moving while a move is held, the engine is busy
-        // or stalled; warps are paused instead of piling onto it.
-        let mut stalled_since: Option<std::time::Instant> = None;
-        let mut warps_issued = 0u32;
-        let mut noclip_origin: Option<[f32; 3]> = None;
-        let mut noclip_dir = [0f32; 3];
-        let mut noclip_origin_at = std::time::Instant::now();
-        let mut no_warp_until = std::time::Instant::now();
         let mut last_sample = std::time::Instant::now();
         let mut f9_was = false;
         let mut f10_was = false;
@@ -3011,15 +3181,7 @@ pub fn hotkeys() {
                 }
             }
             if f12 && !f12_was {
-                let image = crate::scan::image_base();
-                teleport_to_waypoint(image);
-                // Let the world load around the new spot before no-clip moves
-                // again; warping into ground that is not streamed in yet is
-                // what takes the game down.
-                no_warp_until = std::time::Instant::now() + Duration::from_secs(2);
-                noclip_target = None;
-                noclip_origin = None;
-                NOCLIP_AT_ON.store(false, Ordering::Relaxed);
+                PENDING_WAYPOINT_TP.store(true, Ordering::Release);
             }
             if f7 && !f7_was && !crate::menu::visible() {
                 let on = !crate::menu::toggle("overlay.fps");
@@ -3034,14 +3196,7 @@ pub fn hotkeys() {
             // While the menu is open F5 belongs to the panel: it toggles
             // whether the menu keeps the mouse and input or hands them back.
             if f5 && !f5_was && !crate::menu::visible() {
-                let image = crate::scan::image_base();
-                let on = !GOD.load(Ordering::SeqCst);
-                if set_invincible(image, on) {
-                    GOD.store(on, Ordering::SeqCst);
-                    notify(format!("GOD: {}", if on { "on" } else { "off" }));
-                } else {
-                    notify("GOD: no player ped yet");
-                }
+                PENDING_GOD_TOGGLE.store(true, Ordering::Release);
             }
             if f6 && !f6_was {
                 let on = !NOCLIP.load(Ordering::SeqCst);
@@ -3051,283 +3206,34 @@ pub fn hotkeys() {
                     if on { "on" } else { "off" },
                     noclip_speed()
                 ));
-                // A fresh target is seeded from wherever you are now, so
-                // switching no-clip back on never snaps you to an old spot.
-                noclip_target = None;
-                move_at = std::time::Instant::now();
                 notify(format!(
                     "NOCLIP {} — {}",
                     if on { "on" } else { "off" },
                     if on { "WASD to fly, Space/Shift up and down" } else { "off" }
                 ));
             }
-            if NOCLIP.load(Ordering::SeqCst) {
-                let image = crate::scan::image_base();
-                // Liveness of the engine itself: three quiet samples (~0.75 s)
-                // and warps wait for it to tick again.
-                let calls = SETTER_CALLS.load(Ordering::Relaxed);
-                if setter_at.elapsed() >= Duration::from_millis(250) {
-                    if calls == setter_seen {
-                        stalled_samples += 1;
-                        if stalled_samples >= 3 {
-                            if !engine_quiet {
-                                engine_quiet = true;
-                                say(
-                                    "noclip: the engine stopped writing transforms; warps paused until it ticks"
-                                        .to_owned(),
-                                );
-                            }
-                            no_warp_until =
-                                std::time::Instant::now() + Duration::from_millis(1200);
-                        }
-                    } else {
-                        stalled_samples = 0;
-                        if engine_quiet {
-                            engine_quiet = false;
-                            say("noclip: the engine is writing transforms again".to_owned());
-                        }
-                    }
-                    setter_seen = calls;
-                    setter_at = std::time::Instant::now();
-                }
-                if rate_at.elapsed() >= Duration::from_secs(1) {
-                    engine_rate = calls.wrapping_sub(rate_calls) as f32
-                        / rate_at.elapsed().as_secs_f32();
-                    rate_calls = calls;
-                    rate_at = std::time::Instant::now();
-                }
-                let skips = NOCLIP_WARP_SKIPS.load(Ordering::Relaxed);
-                if skips != noclip_skips {
-                    say(format!(
-                        "noclip: {} warp(s) reached the hook with no player ped",
-                        skips - noclip_skips
-                    ));
-                    noclip_skips = skips;
-                }
-                let ped_now = player_ped(image);
-                if ped_now.is_none() && noclip_log_at.elapsed() >= Duration::from_secs(2) {
-                    noclip_log_at = std::time::Instant::now();
-                    say("noclip: on, but the player ped global is empty".to_owned());
-                }
-                if let Some(ped) = ped_now {
-                    // Publish the move for the hook; never call into the game here.
-                    TP_PED.store(ped, Ordering::Relaxed);
-                    // Movement follows the gameplay camera itself, not a
-                    // matrix found by scanning the viewport.
-                    if cam_at.elapsed() >= Duration::from_millis(250) {
-                        // The engine's own position, not the stale record field:
-                        // feeding that one to the camera maths gave a fixed
-                        // world direction that ignored where you were looking.
-                        cam_axes = entity_pos(image, ped)
-                            .and_then(|pos| camera_axes(image, pos, cam_axes));
-                        cam_at = std::time::Instant::now();
-                    }
-                    let basis = cam_axes.map(|axes| [axes[0], axes[1], [0.0, 0.0, 1.0]]);
-                    if let Some(rows) = basis {
-                        let right = rows[0];
-                        let forward = rows[1];
-                        let along = f32::from(u8::from(key_w)) - f32::from(u8::from(key_s));
-                        let across = f32::from(u8::from(key_d)) - f32::from(u8::from(key_a));
-                        let rise =
-                            f32::from(u8::from(key_space)) - f32::from(u8::from(key_shift));
-                        // The move is made here, once a tick, by the time that
-                        // has passed, so speed does not depend on how often the
-                        // engine writes the transform (that made high speed
-                        // jump). The result is handed to the setter hook, which
-                        // applies it on the game's thread; a warp only covers
-                        // the moments the setter is not writing at all (in the
-                        // air), and the hook performs that too.
-                        let dt = move_at.elapsed().as_secs_f32().clamp(0.0, 0.25);
-                        move_at = std::time::Instant::now();
-                        let moving = along != 0.0 || across != 0.0 || rise != 0.0;
-                        // World space only. The warp takes world coordinates:
-                        // feeding it the ped's stored (recentred) transform put
-                        // the player at the world point those small numbers
-                        // name, which is the same spot in the city every time.
-                        // The matrix write is off for the same reason.
-                        let world_now = entity_pos(image, ped)
-                            .filter(|p| p.iter().all(|v| v.is_finite() && v.abs() < 20000.0));
-                        // The game can still move the player in one step (respawn,
-                        // cutscene). Drop the old target and carry on from the
-                        // new position instead of chasing it.
-                        if let (Some(last), Some(now)) = (last_seen, world_now) {
-                            let d = ((now[0] - last[0]).powi(2)
-                                + (now[1] - last[1]).powi(2)
-                                + (now[2] - last[2]).powi(2))
-                                .sqrt();
-                            // A warp moves at most `step`; anything well past
-                            // the distance this tick's speed allows is the game
-                            // placing the ped, not us: a respawn, a cutscene or
-                            // an F12.
-                            let allowed = (noclip_speed() * dt * 3.0).max(25.0);
-                            if d.is_finite() && d > allowed {
-                                say(format!(
-                                    "noclip: the game moved you {d:.0} m ({:.0},{:.0},{:.0} -> {:.0},{:.0},{:.0}); starting from here",
-                                    last[0], last[1], last[2], now[0], now[1], now[2]
-                                ));
-                                noclip_target = None;
-                                noclip_origin = Some(now);
-                                noclip_dir = [0.0; 3];
-                                noclip_origin_at = std::time::Instant::now();
-                                NOCLIP_AT_ON.store(false, Ordering::Relaxed);
-                                no_warp_until =
-                                    std::time::Instant::now() + Duration::from_millis(800);
-                            }
-                        }
-                        if let (Some(last), Some(now)) = (last_seen, world_now) {
-                            let moved = ((now[0] - last[0]).powi(2)
-                                + (now[1] - last[1]).powi(2)
-                                + (now[2] - last[2]).powi(2))
-                                .sqrt();
-                            if moving && moved.is_finite() && moved < 0.05 {
-                                let since = *stalled_since.get_or_insert_with(std::time::Instant::now);
-                                if since.elapsed() >= Duration::from_millis(1200) {
-                                    say(format!(
-                                        "noclip: the game stopped moving the ped at {:.0},{:.0},{:.0}; warps paused for 2 s",
-                                        now[0], now[1], now[2]
-                                    ));
-                                    no_warp_until =
-                                        std::time::Instant::now() + Duration::from_secs(2);
-                                    stalled_since = Some(std::time::Instant::now());
-                                }
-                            } else {
-                                stalled_since = None;
-                            }
-                        }
-                        if world_now.is_some() {
-                            last_seen = world_now;
-                        }
-                        if !moving {
-                            // Standing still: the next move starts from the spot
-                            // the target holds, so hovering never winds up a
-                            // distance that gets spent in one jump.
-                            if let Some(next) = noclip_target {
-                                noclip_origin = Some(next);
-                                noclip_dir = [0.0; 3];
-                                noclip_origin_at = std::time::Instant::now();
-                            }
-                        }
-                        if moving && dt > 0.0 {
-                            let speed = noclip_speed();
-                            let dir = [
-                                forward[0] * along + right[0] * across,
-                                forward[1] * along + right[1] * across,
-                                rise,
-                            ];
-                            match noclip_target {
-                                None => {
-                                    if let Some(now) = world_now {
-                                        say(format!(
-                                            "noclip: seed world {now:?} ped {ped:#x} at {speed:.0} m/s"
-                                        ));
-                                        noclip_target = Some(now);
-                                        noclip_origin = Some(now);
-                                        noclip_dir = dir;
-                                        noclip_origin_at = std::time::Instant::now();
-                                    }
-                                }
-                                Some(next) if dir != noclip_dir => {
-                                    // Turned: carry on from where the target is
-                                    // instead of replaying the old distance.
-                                    noclip_origin = Some(next);
-                                    noclip_dir = dir;
-                                    noclip_origin_at = std::time::Instant::now();
-                                }
-                                Some(_) => {
-                                    // The target is `speed` metres from the origin
-                                    // per second of real time, so the menu number
-                                    // is the speed you actually fly at, however
-                                    // often this loop happens to tick.
-                                    let t = noclip_origin_at.elapsed().as_secs_f32().min(30.0);
-                                    if let Some(origin) = noclip_origin {
-                                        noclip_target = Some([
-                                            origin[0] + dir[0] * speed * t,
-                                            origin[1] + dir[1] * speed * t,
-                                            origin[2] + dir[2] * speed * t,
-                                        ]);
-                                    }
-                                }
-                            }
-                        }
-                        if let (Some(next), Some(now)) = (noclip_target, world_now) {
-                            let delta = [next[0] - now[0], next[1] - now[1], next[2] - now[2]];
-                            let distance =
-                                (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2])
-                                    .sqrt();
-                            // At 50 and above the step is the distance the
-                            // target moved since the last tick, and warps are
-                            // asked for every frame: the ped lands exactly on
-                            // the target each time instead of chasing it, which
-                            // is what made high speeds stutter. Below 50 the
-                            // old fifth-of-a-second step is kept.
-                            let speed_now = noclip_speed();
-                            let fast = speed_now >= 50.0;
-                            let step = if fast {
-                                (speed_now * dt.max(0.016)).clamp(2.5, 400.0)
-                            } else {
-                                (speed_now * 0.2).clamp(2.5, 12.0)
-                            };
-                            let interval_ms = if fast { 16 } else { 200 };
-                            let limit = (step * 6.0).max(60.0);
-                            if distance.is_finite() && distance < limit {
-                                let asked = if distance > step {
-                                    let k = step / distance;
-                                    [
-                                        now[0] + delta[0] * k,
-                                        now[1] + delta[1] * k,
-                                        now[2] + delta[2] * k,
-                                    ]
-                                } else {
-                                    next
-                                };
-                                for (k, slot) in NOCLIP_AT.iter().enumerate() {
-                                    slot.store(asked[k].to_bits(), Ordering::Relaxed);
-                                }
-                                NOCLIP_AT_ON.store(false, Ordering::Relaxed);
-                                // The setter is not written: it takes the stored
-                                // space, and mixing the two spaces is what moved
-                                // the player. The hook only performs the warp,
-                                // and it is asked here, never called from this
-                                // thread.
-                                let writes = NOCLIP_WRITES.load(Ordering::Relaxed);
-                                let settled = std::time::Instant::now() >= no_warp_until;
-                                if writes == noclip_writes
-                                    && distance > 0.35
-                                    && settled
-                                    && warp_at.elapsed() >= Duration::from_millis(interval_ms)
-                                {
-                                    if noclip_log_at.elapsed() >= Duration::from_secs(2) {
-                                        noclip_log_at = std::time::Instant::now();
-                                        say(format!(
-                                            "noclip: ped {now:?} step {:.0},{:.0},{:.0} target {:.0},{:.0},{:.0} at {:.0} m/s, {warps_issued} warps, engine {engine_rate:.0}/s",
-                                            asked[0], asked[1], asked[2], next[0], next[1], next[2], speed_now
-                                        ));
-                                    }
-                                    NOCLIP_WANT.store(true, Ordering::Relaxed);
-                                    warps_issued += 1;
-                                    warp_at = std::time::Instant::now();
-                                }
-                                noclip_writes = writes;
-                            } else {
-                                // Far behind (a long frame at 50 m/s): start
-                                // from the ped again, keeping the direction, so
-                                // the move carries on instead of stopping in
-                                // the air and dropping you.
-                                if let Some(now) = world_now {
-                                    say(format!(
-                                        "noclip: {distance:.0} m behind the target; starting again from the ped"
-                                    ));
-                                    noclip_target = Some(now);
-                                    noclip_origin = Some(now);
-                                    noclip_origin_at = std::time::Instant::now();
-                                }
-                            }
-                        }
-                    }
-                }
-            } else {
-                NOCLIP_AT_ON.store(false, Ordering::Relaxed);
+            // Publish movement key mask atomically; the script thread executes
+            // all no-clip native calls safely without touching worker threads.
+            let mut key_bits = 0u32;
+            if key_w {
+                key_bits |= KEY_BIT_W;
             }
+            if key_s {
+                key_bits |= KEY_BIT_S;
+            }
+            if key_a {
+                key_bits |= KEY_BIT_A;
+            }
+            if key_d {
+                key_bits |= KEY_BIT_D;
+            }
+            if key_space {
+                key_bits |= KEY_BIT_SPACE;
+            }
+            if key_shift {
+                key_bits |= KEY_BIT_SHIFT;
+            }
+            NOCLIP_KEYS.store(key_bits, Ordering::Relaxed);
             if f4 && !f4_was {
                 // Do not call the closest-vehicle native from this thread: it
                 // has no script-thread context and crashes inside the title.
@@ -3672,4 +3578,46 @@ pub fn auto() {
         }
         say("pedpool: gave up after 12 minutes without both structures".to_owned());
     });
+}
+
+#[cfg(test)]
+mod noclip_tests {
+    use super::*;
+
+    #[test]
+    fn noclip_step_idle_returns_none() {
+        assert!(compute_noclip_step([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0, 50.0, 0.02).is_none());
+    }
+
+    #[test]
+    fn noclip_step_caps_extreme_speeds_to_prevent_streaming_stalls() {
+        let step = compute_noclip_step([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], KEY_BIT_W, 1000.0, 0.05)
+            .expect("moving forward");
+        assert!((step[0]).abs() < 1e-5);
+        assert!((step[1] - 35.0).abs() < 1e-3, "step must be capped at 35 m, got {}", step[1]);
+        assert!((step[2]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn noclip_step_normalizes_diagonal_and_vertical_motion() {
+        let step = compute_noclip_step(
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            KEY_BIT_W | KEY_BIT_SPACE,
+            100.0,
+            0.05,
+        )
+        .expect("moving forward + up");
+        let mag = (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt();
+        assert!((mag - 5.0).abs() < 1e-3, "expected 5 m magnitude, got {mag}");
+        assert!((step[1] - step[2]).abs() < 1e-3);
+    }
+
+    #[test]
+    fn noclip_warp_interval_paces_ultra_high_speeds() {
+        assert_eq!(noclip_warp_interval_ms(20.0), 16);
+        assert_eq!(noclip_warp_interval_ms(100.0), 16);
+        assert_eq!(noclip_warp_interval_ms(250.0), 33);
+        assert_eq!(noclip_warp_interval_ms(1000.0), 33);
+    }
 }

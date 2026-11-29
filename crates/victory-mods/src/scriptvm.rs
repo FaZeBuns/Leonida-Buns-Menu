@@ -420,8 +420,10 @@ fn maybe_tick(thread: usize) {
             ));
         }
         CURRENT_TICK_THREAD.with(|t| t.set(thread));
+        crate::pedpool::script_player_tick(image);
         step_active_spawns(image, thread, now);
         crate::vehicles::script_thread_tick(image);
+        crate::wardrobe::script_thread_tick(image);
         CURRENT_TICK_THREAD.with(|t| t.set(0));
     }
 
@@ -822,6 +824,9 @@ fn pin_object(image: usize, object: u64) -> Option<usize> {
     unsafe { pin_fn(table.holders[slot].w.as_mut_ptr(), object) };
     let handle = table.holders[slot].w[0];
     if handle == 0 || (handle & 0xF) != 2 {
+        crate::scan::log(&format!(
+            "scriptvm: pin_object rejected handle {handle:#x} for task {object:#x}"
+        ));
         if handle != 0 {
             unsafe { unpin_fn(table.holders[slot].w.as_mut_ptr()) };
         }
@@ -948,6 +953,9 @@ struct ActiveSpawn {
     /// When `task != 0`, we are polling `task + 0x28` for the entity ref.
     task: u64,
     pin: usize,
+    /// Set once a non-failed `Task<T>` has been returned by the VM so we NEVER
+    /// re-invoke `VI_CREATE_*_ASYNC` a second time for one user click.
+    dispatched: bool,
     started_ms: u64,
     attempts: u32,
     next_retry_ms: u64,
@@ -996,6 +1004,7 @@ pub fn start_spawn(
         heading_rad,
         task: 0,
         pin: 0,
+        dispatched: false,
         started_ms: now,
         attempts: 0,
         next_retry_ms: 0,
@@ -1118,35 +1127,32 @@ fn attempt_dispatch(image: usize, thread: usize, active: &mut ActiveSpawn, now: 
     if let Some(made) = read_task_result(task)
         && (made[0] != 0 || made[1] != 0)
     {
+        active.dispatched = true;
         return finish_spawn(image, active, made);
     }
 
-    match pin_object(image, task) {
-        Some(pin) => {
-            active.task = task;
-            active.pin = pin;
-            active.started_ms = now;
-            active.next_retry_ms = 0;
-            let msg = format!("spawning {} — streaming model...", active.label);
-            crate::pedpool::notify(msg.clone());
-            msg
-        }
-        None => {
-            // Borrowed thread had no current script instance at TLS +5240 for table-2 pin;
-            // retry on a later script_call tick when a story script thread arrives.
-            if active.attempts < MAX_SPAWN_RETRIES {
-                active.task = 0;
-                active.next_retry_ms = now + RETRY_DELAY_MS;
-                format!("spawning {} — waiting for script pin...", active.label)
-            } else {
-                active.task = 0;
-                active.next_retry_ms = 0;
-                let msg = format!("could not pin spawn task for {}", active.label);
-                crate::pedpool::notify(msg.clone());
-                msg
-            }
-        }
+    // The engine has already accepted this async creation task (`task` is valid
+    // and not status-5 failed). Mark `dispatched = true` and NEVER call
+    // `VI_CREATE_*_ASYNC` again for this request, even if table-2 pinning fails;
+    // otherwise retrying would queue dozens of duplicate vehicles.
+    active.dispatched = true;
+    active.task = task;
+    active.started_ms = now;
+    active.next_retry_ms = 0;
+
+    if let Some(pin) = pin_object(image, task) {
+        active.pin = pin;
+    } else {
+        active.pin = 0;
+        crate::scan::log(&format!(
+            "scriptvm: polling unpinned task {task:#x} for '{}' (no re-dispatch)",
+            active.label
+        ));
     }
+
+    let msg = format!("spawning {} — streaming model...", active.label);
+    crate::pedpool::notify(msg.clone());
+    msg
 }
 
 fn finish_spawn(image: usize, active: &mut ActiveSpawn, made: [u64; 2]) -> String {
@@ -1192,10 +1198,14 @@ fn step_active_spawns(image: usize, thread: usize, now: u64) {
         }
         // Check if task transitioned to failed/cancelled (status 5) with null ref.
         if failed_at_once(active.task) {
-            unpin_object(image, active.pin);
-            active.pin = 0;
+            if active.pin != 0 {
+                unpin_object(image, active.pin);
+                active.pin = 0;
+            }
             active.task = 0;
-            if active.attempts < MAX_SPAWN_RETRIES {
+            // Only retry if it was NOT already accepted and dispatched; otherwise stop
+            // cleanly so we never flood the world with duplicate entities.
+            if !active.dispatched && active.attempts < MAX_SPAWN_RETRIES {
                 active.next_retry_ms = now + RETRY_DELAY_MS;
             } else {
                 let msg = format!("spawn failed for {} (model not streamable here)", active.label);
