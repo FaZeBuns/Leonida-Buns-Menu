@@ -44,6 +44,10 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "original project README banner artwork (no game assets or copyrighted material)",
     ),
     (
+        "docs/banner.gif",
+        "animated version of docs/banner.jpg for the README; original artwork, no game assets",
+    ),
+    (
         "docs/progress-en.svg",
         "original PortWatch-style progress bar SVG card for English README (pure vector XML, no game assets)",
     ),

@@ -1,5 +1,11 @@
 # Quick start
 
+> **Just want to play?** Download
+> [`LeonidaBunsLauncher.exe`](https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/LeonidaBunsLauncher.exe)
+> and use the one-click launcher. It installs the runtime and Agility SDK for
+> you and needs no GitHub account, Rust or build tools. This page is the
+> source-build path.
+
 This page is the shortest path from a downloaded repository to a running game
 with the menu. It assumes Windows x64 and your own legal game files.
 

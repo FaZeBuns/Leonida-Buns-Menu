@@ -1,37 +1,108 @@
 <p align="center">
-  <b>LEONIDA BUNS MENU</b><br>
-  <i>An open-source GTA V Enhanced mod menu and Direct3D 12 PC runtime.</i>
+  <img src="docs/banner.gif" alt="Leonida Buns Menu — animated neon banner" width="100%">
 </p>
 
 <h1 align="center">Leonida Buns Menu</h1>
 
 <p align="center">
+  <i>An open-source GTA V Enhanced mod menu and Direct3D 12 PC runtime.</i>
+</p>
+
+<p align="center">
   Windows 10/11 x64 &middot; Rust (MSVC) &middot; Direct3D 12 &middot; GPL-3.0-or-later
 </p>
 
-> **Private preview.** This repository is private while the menu is finished.
-> The source is complete and buildable; when it goes public, anyone can
-> download it, build it, modify it, and share their changes under the GPL.
+<p align="center">
+  <a href="https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/LeonidaBunsLauncher.exe"><b>Download the one-click launcher</b></a>
+  &nbsp;&middot;&nbsp;
+  <a href="#requirements">Requirements</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#keybinds">Keybinds</a>
+  &nbsp;&middot;&nbsp;
+  <a href="#one-click-launcher">How to install</a>
+</p>
+
+> **The launcher is one EXE.** It installs the runtime and DirectX 12 Agility SDK
+> for you, checks GitHub for updates, and starts the game with the menu loaded.
+> You do **not** need a GitHub account, Rust, Visual Studio, Git or PowerShell
+> scripts to play.
 
 ---
 
-## Quick start: download, point at your files, play
+## Requirements
 
-1. **Get this repository.** Clone it, or use **Code -> Download ZIP** and
-   extract it somewhere outside your game folder.
-2. **Double-click `Setup-Leonida-Buns-Menu.cmd`.**
-   - It asks for the folder that contains **your own** `game_scarlett_master.exe`.
-   - It writes the git-ignored `victory.toml` with that path.
-   - It checks Rust / Visual Studio C++ Build Tools (and can install them with
-     `winget` if you say yes).
-   - It downloads the required DirectX 12 Agility SDK, builds the runtime, and
-     runs the GPU probe.
-3. **Launch it.** The setup offers to start the game; after that, double-click
-   **`Run-Leonida-Buns-Menu.cmd`**. In game, press **F1** or **F8** for the menu.
+### To play with the launcher
 
-This repository **does not contain or download game files**. You must own a
-legal copy of the game and point the setup at your own dump. The setup only
-stores that folder path in the git-ignored `victory.toml`.
+| Component | Needed for |
+| :--- | :--- |
+| Windows 10 (`19041+`) or Windows 11, x64 | Running the launcher and runtime |
+| A Direct3D 12 GPU with Shader Model 6.6 and mesh shaders | Rendering |
+| A legal game dump containing `game_scarlett_master.exe` | Running the title |
+| Internet for the first install and updates | Downloading the public runtime and Agility SDK |
+| About 200 MB of free space in `%LOCALAPPDATA%` | Runtime, DirectX 12 DLL and caches |
+
+The launcher downloads the public runtime and **DirectX 12 Agility SDK 1.620.2**
+from GitHub and stores them in `%LOCALAPPDATA%\LeonidaBuns`. It never downloads
+game files, save data or anything from your dump. The launcher is unsigned, so
+Windows SmartScreen may ask you to choose **More info → Run anyway**.
+
+### To build from source
+
+| Component | Needed for |
+| :--- | :--- |
+| Rust `1.98.1` (the pinned toolchain) | Building the runtime and launcher |
+| Visual Studio 2022 C++ Build Tools + Windows SDK | Linking on Windows |
+| DirectX 12 Agility SDK `1.620.2` (x64) | Required at runtime; setup downloads it |
+
+---
+
+## Keybinds
+
+| Key | Action |
+| :--- | :--- |
+| **F1** or **F8** | Open / close the menu |
+| **Arrow keys** | Move the cursor / change a choice |
+| **Enter** | Toggle, activate, or open a submenu |
+| **Esc**, **Backspace** | Back one page; close at the root |
+| **F5** | God mode (while the menu is closed) |
+| **F6** | No-clip (while the menu is closed) |
+| **F7** | FPS overlay |
+| **F9** | One memory scan pass |
+| **F10** | Health probe |
+| **F12** | Teleport to the map waypoint |
+| **F4** | Bring a nearby vehicle to you |
+
+The menu's own pages are **Home**, **Self / Player**, **Scan**, **Overlay**,
+**Visual / Panel**, **Render**, **Mods / Hooks**, **Session**, **Keys**,
+**Diagnostics**, **System**, and **About**. Toggles and choices are written to
+`%LOCALAPPDATA%\VIctory\menu.cfg` automatically and reload on the next launch.
+
+---
+
+## One-click launcher
+
+1. **[Download `LeonidaBunsLauncher.exe`](https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/LeonidaBunsLauncher.exe)**
+   and put it anywhere you like, such as your Desktop.
+2. Run it. The launcher shows the banner, keybinds and the current install state.
+3. Press **SETUP** once, then select the folder that directly contains
+   `game_scarlett_master.exe`. The launcher downloads the runtime and Agility SDK
+   and marks each row **READY**.
+4. Press **PLAY**. The launcher closes and the game starts with the menu loaded.
+   Press **F1** or **F8** in game.
+
+On later launches the launcher:
+
+- detects the installed runtime, game folder and DirectX 12 DLL;
+- asks for the game folder only if it is missing or has moved;
+- checks the public GitHub release feed and installs a newer runtime automatically;
+- still offers **PLAY** if the update check is offline or rate-limited.
+
+Everything the launcher installs is public: no GitHub login, token or account is
+used. A failed update never deletes a working install; close the game before
+updating if the launcher reports that the runtime file is busy.
+
+For how the launcher works and how releases are published, see
+**[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
 
@@ -54,7 +125,8 @@ stores that folder path in the git-ignored `victory.toml`.
 The menu and runtime are usable, but this is still an experimental port. The
 money tools in this snapshot are a **work in progress**: the source contains
 scan/write experiments, and the drawn HUD cash value is still being connected
-to the live wallet. Do not expect a finished money hack yet. Weapons, ammo, vehicle spawning and clothing tools are not part of this snapshot; the mod
+to the live wallet. Do not expect a finished money hack yet. Weapons, ammo,
+vehicle spawning and clothing tools are not part of this snapshot; the mod
 surface is being prepared for them.
 
 For the exact build/test status, including the wider GPU suite's pre-existing
@@ -62,48 +134,47 @@ failures, see [docs/STATUS.md](docs/STATUS.md).
 
 ---
 
-## Controls
+## Manual setup from source
 
-| Key | Action |
-| :--- | :--- |
-| **F1** or **F8** | Open / close the menu |
-| **Arrow keys** | Move the cursor / change a choice |
-| **Enter** | Toggle, activate, or open a submenu |
-| **Esc**, **Backspace** | Back one page; close at the root |
-| **F5** | God mode (while the menu is closed) |
-| **F6** | No-clip (while the menu is closed) |
-| **F12** | Teleport to the map waypoint |
-| **F4** | Bring a nearby vehicle to you |
-| **F7** | FPS overlay |
-| **F9** | One memory scan pass |
-| **F10** | Health probe |
+Use this when you want to build or modify the runtime yourself.
 
-The menu's own pages are **Home**, **Self / Player**, **Scan**, **Overlay**,
-**Visual / Panel**, **Render**, **Mods / Hooks**, **Session**, **Keys**,
-**Diagnostics**, **System**, and **About**. The panel position, theme and
-toggles are saved to `%LOCALAPPDATA%\VIctory\menu.cfg`.
+1. **Get this repository.** Clone it, or use **Code → Download ZIP** and extract
+   it somewhere outside your game folder.
+2. **Double-click `Setup-Leonida-Buns-Menu.cmd`.**
+   - It asks for the folder that contains **your own** `game_scarlett_master.exe`.
+   - It writes the git-ignored `victory.toml` with that path.
+   - It checks Rust / Visual Studio C++ Build Tools (and can install them with
+     `winget` if you say yes).
+   - It downloads the required DirectX 12 Agility SDK, builds the runtime, and
+     runs the GPU probe.
+3. **Launch it.** The setup offers to start the game; after that, double-click
+   **`Run-Leonida-Buns-Menu.cmd`**. In game, press **F1** or **F8** for the menu.
 
----
+This repository **does not contain or download game files**. You must own a
+legal copy of the game and point the setup at your own dump. The setup only
+stores that folder path in the git-ignored `victory.toml`.
 
-## Requirements
+### Build the launcher
 
-| Component | Needed for |
-| :--- | :--- |
-| Windows 10 (`19041+`) or Windows 11, x64 | Running the runtime |
-| A Direct3D 12 GPU with Shader Model 6.6 and mesh shaders | Rendering |
-| A legal game dump containing `game_scarlett_master.exe` | Running the title |
-| Rust `1.98.1` (the pinned toolchain) | Building from source |
-| Visual Studio 2022 C++ Build Tools + Windows SDK | Linking on Windows |
-| DirectX 12 Agility SDK `1.620.2` (x64) | Required at runtime |
-| NVIDIA Streamline / AMD FidelityFX SDKs | Optional DLSS / FSR frame generation |
+```powershell
+cargo build --release --locked -p leonida-launcher
+# target\release\leonida-launcher.exe
+```
 
-The setup script downloads the Agility SDK and the optional upscaler SDKs, and
-builds the release runtime. If the machine has no Rust or MSVC, it offers to
-install them with `winget`.
+### Setup switches
 
----
+```text
+Setup-Leonida-Buns-Menu.cmd -GameDir "D:\Games\MyDump"
+Setup-Leonida-Buns-Menu.cmd -InstallBuildTools
+Setup-Leonida-Buns-Menu.cmd -SkipNvidia -SkipAmd
+Setup-Leonida-Buns-Menu.cmd -NoLaunch
+Run-Leonida-Buns-Menu.cmd -FourGB
+```
 
-## Manual build
+Use `-FourGB` on a 4 GB GPU (it calls the low-VRAM play preset). Use
+`-SkipNvidia` / `-SkipAmd` to skip the optional upscaler downloads.
+
+### Manual runtime build
 
 ```powershell
 git clone https://github.com/FaZeBuns/Leonida-Buns-Menu.git
@@ -138,19 +209,6 @@ $env:VICTORY_GAME_DIR = 'D:\Games\MyDump'
 The folder you select must contain `game_scarlett_master.exe`. The title data
 (`.rpf` files) lives in the same folder or its expected subfolders.
 
-### Setup switches
-
-```text
-Setup-Leonida-Buns-Menu.cmd -GameDir "D:\Games\MyDump"
-Setup-Leonida-Buns-Menu.cmd -InstallBuildTools
-Setup-Leonida-Buns-Menu.cmd -SkipNvidia -SkipAmd
-Setup-Leonida-Buns-Menu.cmd -NoLaunch
-Run-Leonida-Buns-Menu.cmd -FourGB
-```
-
-Use `-FourGB` on a 4 GB GPU (it calls the low-VRAM play preset). Use
-`-SkipNvidia` / `-SkipAmd` to skip the optional upscaler downloads.
-
 ---
 
 ## Where are my game files?
@@ -164,8 +222,28 @@ game_scarlett_master.exe
 ...the rest of your own dump...
 ```
 
-Point the setup at that folder, not at its parent. If the setup says
-`game_scarlett_master.exe was not found`, you selected the wrong level.
+Point the launcher or setup at that folder, not at its parent. If the launcher
+says `game_scarlett_master.exe` was not found, you selected the wrong level.
+
+---
+
+## Troubleshooting
+
+| Symptom | Fix |
+| :--- | :--- |
+| SmartScreen blocks `LeonidaBunsLauncher.exe` | Choose **More info → Run anyway**. The launcher is unsigned. |
+| Launcher cannot check GitHub | Check your connection; if the runtime is installed, **PLAY** still works. Otherwise **SETUP** tries the direct release download. |
+| Launcher says the runtime file is busy | Close the game, then press **RETRY**/restart the launcher. |
+| `game_scarlett_master.exe` not found | Select the folder that directly contains the exe, not its parent. |
+| `cargo` or `link.exe` not found | Run `Setup-Leonida-Buns-Menu.cmd -InstallBuildTools`. |
+| `0x887E0003` at startup | The Agility SDK is missing or the wrong version. Press **SETUP** again or run `.\Get-Agility-SDK.cmd` for a source build. |
+| Menu does not open | Click the game window to focus it, then press **F1** or **F8**. |
+| Stutter while moving | Run `.\Warm-Shaders.cmd` after the first launch or a driver update. |
+| Low VRAM | Use `Run-Leonida-Buns-Menu.cmd -FourGB`. |
+| Build/test details | See **[docs/QUICKSTART.md](docs/QUICKSTART.md)**. |
+
+The detailed runtime, performance and rendering notes from VIctory-Hydra are
+preserved in **[docs/VIctory-Hydra.md](docs/VIctory-Hydra.md)**.
 
 ---
 
@@ -177,7 +255,7 @@ The menu is deliberately split from the renderer so it can be moved:
   helpers. It has no renderer dependency.
 - `crates/victory-gpu/src/host/modpanel.rs` and `modart.rs` draw the panel.
 - `crates/victory-gpu/src/mods.rs` calls `victory_mods::pedpool::auto()` once
-  per presented frame.
+  per presented frame and flushes menu settings.
 
 A fork that already has a present-thread tick can add the menu with one call
 and a small overlay. The full checklist, including how to adapt the game
@@ -186,34 +264,18 @@ identity and RVAs for a different dump, is in
 
 ---
 
-## Troubleshooting
-
-| Symptom | Fix |
-| :--- | :--- |
-| `game_scarlett_master.exe` not found | Select the folder that directly contains the exe, not its parent. |
-| `cargo` or `link.exe` not found | Run `Setup-Leonida-Buns-Menu.cmd -InstallBuildTools`. |
-| `0x887E0003` at startup | The Agility SDK is missing or the wrong version. Run `.\Get-Agility-SDK.cmd`. |
-| Menu does not open | Click the game window to focus it, then press **F1** or **F8**. |
-| Stutter while moving | Run `.\Warm-Shaders.cmd` after the first launch or a driver update. |
-| Low VRAM | Use `Run-Leonida-Buns-Menu.cmd -FourGB`. |
-| Build/test details | See **[docs/QUICKSTART.md](docs/QUICKSTART.md)**. |
-
-The detailed runtime, performance and rendering notes from VIctory-Hydra are
-preserved in **[docs/VIctory-Hydra.md](docs/VIctory-Hydra.md)**.
-
----
-
 ## Repository layout
 
 | Path | Purpose |
 | :--- | :--- |
+| `apps/launcher` | One-click launcher, installer and updater |
+| `apps/victory` | Command-line front end (`probe`, `run`, `config`, ...) |
 | `crates/victory-mods` | Menu state, keys, hooks, scans, player/ped helpers |
 | `crates/victory-gpu` | D3D12 renderer and the menu's drawing |
 | `crates/victory-game` | Title-specific formats, identities and patches |
 | `crates/victory-loader`, `victory-hle` | Runs the title image and its console API surface |
-| `apps/victory` | Command-line front end (`probe`, `run`, `config`, ...) |
 | `scripts` | Setup, play and SDK download helpers |
-| `docs` | Quick start, porting, controls and deep runtime notes |
+| `docs` | Quick start, launcher, porting, controls and deep runtime notes |
 | `mods` | Drop-in folder for additional mod DLLs |
 
 ---
@@ -233,7 +295,10 @@ personal paths, or other people's personal information. The repository's
 Useful commands:
 
 ```powershell
-cargo test --workspace --locked
+cargo test -p victory-mods --locked
+cargo test -p leonida-launcher --locked
+cargo build --release --locked -p victory
+cargo build --release --locked -p leonida-launcher
 cargo xtask policy
 ```
 
@@ -244,8 +309,7 @@ cargo xtask policy
 Leonida Buns Menu is a menu-focused distribution built on **VIctory-Hydra**,
 which in turn builds on **VIctory** by Marvisak and many community forks
 (fxceless, DexNom, Belobug, myokex, and others). The full credit list and the
-runtime engineering notes are in
-[docs/VIctory-Hydra.md](docs/VIctory-Hydra.md).
+runtime engineering notes are in [docs/VIctory-Hydra.md](docs/VIctory-Hydra.md).
 
 This repository contains **zero** copyrighted game code, binaries, textures,
 shaders, audio, screenshots or save data. Every runtime file comes from the

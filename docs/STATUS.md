@@ -1,6 +1,6 @@
 # Development status
 
-This repository is a private preview of the Leonida Buns Menu distribution.
+This repository is the public source of the Leonida Buns Menu distribution.
 The menu and the runtime are usable, but the port is still experimental.
 
 ## Verified from a clean clone
@@ -8,7 +8,9 @@ The menu and the runtime are usable, but the port is still experimental.
 | Check | Result |
 | :--- | :--- |
 | `cargo test -p victory-mods --locked` | **49 passed, 0 failed** |
+| `cargo test -p leonida-launcher --locked` | **9 passed, 0 failed** |
 | `cargo build --release --locked -p victory` | Builds the release runtime from a clean tree |
+| `cargo build --release --locked -p leonida-launcher` | Builds the one-click launcher from a clean tree |
 | Clean-clone banner dependency | Fixed: `victory-mods/build.rs` generates a placeholder when the optional game-derived `banner.bin` is absent |
 | Menu setup scripts | PowerShell parse check passes |
 | Asset policy | No game files, saves, screenshots, credentials or personal paths are committed |
@@ -31,14 +33,14 @@ commit.
    process-wide menu state populated.
 
 The full workspace also carries pre-existing Clippy warnings in the GPU crate.
-They do not stop `cargo build --release -p victory` or the menu tests. The new
-repository's CI deliberately gates the menu tests, the release binary and the
+They do not stop `cargo build --release -p victory` or the menu tests. CI
+deliberately gates the menu tests, launcher tests, both release binaries and the
 asset policy; the full workspace Clippy run is a local check for now and is not
 green yet.
 
 ## What this means for users
 
-- The menu crate's tests and the release runtime build are the checks that
+- The menu and launcher tests and both release builds are the checks that
   matter for downloading and running the menu.
 - The wider GPU suite has device-dependent tests that need a clean fix before
   the project can claim a fully green CI on every machine.

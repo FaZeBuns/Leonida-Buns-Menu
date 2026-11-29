@@ -1,0 +1,195 @@
+//! Where the launcher keeps itself and the runtime it installs.
+//!
+//! Everything lives under `%LOCALAPPDATA%\LeonidaBuns`, so a normal user never
+//! needs administrator rights. `LEONIDA_BUNS_HOME` is a test/portable override.
+
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+
+pub const GAME_EXE: &str = "game_scarlett_master.exe";
+pub const RUNTIME_EXE: &str = "victory.exe";
+pub const D3D12_DLL: &str = "D3D12Core.dll";
+
+#[derive(Debug, Clone)]
+pub struct Paths {
+    pub root: PathBuf,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LauncherConfig {
+    /// The folder the player selected, which must contain `game_scarlett_master.exe`.
+    #[serde(default)]
+    pub game_dir: Option<PathBuf>,
+    /// The release tag whose runtime files are installed.
+    #[serde(default)]
+    pub installed_version: Option<String>,
+}
+
+impl Paths {
+    /// Uses `LEONIDA_BUNS_HOME` when set (tests and portable installs), else
+    /// `%LOCALAPPDATA%\LeonidaBuns`.
+    pub fn discover() -> Self {
+        if let Some(root) = std::env::var_os("LEONIDA_BUNS_HOME").filter(|v| !v.is_empty()) {
+            return Self {
+                root: PathBuf::from(root),
+            };
+        }
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        Self {
+            root: base.join("LeonidaBuns"),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn at(root: impl Into<PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    pub fn runtime_dir(&self) -> PathBuf {
+        self.root.join("runtime")
+    }
+
+    pub fn runtime_exe(&self) -> PathBuf {
+        self.runtime_dir().join(RUNTIME_EXE)
+    }
+
+    pub fn d3d12_dll(&self) -> PathBuf {
+        self.runtime_dir().join("D3D12").join(D3D12_DLL)
+    }
+
+    pub fn config_path(&self) -> PathBuf {
+        self.root.join("launcher.toml")
+    }
+
+    pub fn load_config(&self) -> LauncherConfig {
+        std::fs::read_to_string(self.config_path())
+            .ok()
+            .and_then(|text| toml::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save_config(&self, config: &LauncherConfig) -> Result<()> {
+        std::fs::create_dir_all(&self.root)
+            .with_context(|| format!("creating {}", self.root.display()))?;
+        let text = toml::to_string_pretty(config).context("encoding launcher settings")?;
+        std::fs::write(self.config_path(), text)
+            .with_context(|| format!("writing {}", self.config_path().display()))
+    }
+
+    /// The configured folder, even if it no longer contains the game.
+    pub fn configured_game_dir(&self) -> Option<PathBuf> {
+        self.load_config()
+            .game_dir
+            .or_else(|| {
+                std::env::var_os("VICTORY_GAME_DIR")
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+            })
+    }
+
+    pub fn is_game_dir(dir: &Path) -> bool {
+        dir.join(GAME_EXE).is_file()
+    }
+
+    pub fn save_game_dir(&self, dir: &Path) -> Result<()> {
+        let mut config = self.load_config();
+        config.game_dir = Some(dir.to_path_buf());
+        self.save_config(&config)
+    }
+
+    pub fn runtime_ready(&self) -> bool {
+        self.runtime_exe().is_file()
+    }
+
+    pub fn d3d12_ready(&self) -> bool {
+        self.d3d12_dll().is_file()
+    }
+
+    pub fn installed_version(&self) -> Option<String> {
+        self.load_config().installed_version
+    }
+
+    pub fn set_installed_version(&self, version: &str) -> Result<()> {
+        let mut config = self.load_config();
+        config.installed_version = Some(version.to_owned());
+        self.save_config(&config)
+    }
+
+    pub fn ensure_runtime_dir(&self) -> Result<()> {
+        std::fs::create_dir_all(self.runtime_dir())
+            .with_context(|| format!("creating {}", self.runtime_dir().display()))
+    }
+
+    /// Writes the config the runtime reads from its working directory.
+    pub fn write_victory_toml(&self, game_dir: &Path) -> Result<()> {
+        #[derive(Serialize)]
+        struct RuntimeConfig {
+            paths: RuntimePaths,
+        }
+        #[derive(Serialize)]
+        struct RuntimePaths {
+            game_dir: String,
+        }
+
+        self.ensure_runtime_dir()?;
+        let config = RuntimeConfig {
+            paths: RuntimePaths {
+                game_dir: game_dir.to_string_lossy().into_owned(),
+            },
+        };
+        let text = toml::to_string(&config).context("encoding victory.toml")?;
+        let path = self.runtime_dir().join("victory.toml");
+        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_round_trips_without_extra_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        paths
+            .save_game_dir(Path::new(r"D:\Games\My Dump"))
+            .unwrap();
+        paths.set_installed_version("v0.1.0").unwrap();
+        let parsed = paths.load_config();
+        assert_eq!(
+            parsed.game_dir.as_deref(),
+            Some(Path::new(r"D:\Games\My Dump"))
+        );
+        assert_eq!(parsed.installed_version.as_deref(), Some("v0.1.0"));
+    }
+
+    #[test]
+    fn runtime_config_has_the_shape_victory_reads() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        paths.write_victory_toml(Path::new(r"D:\Games\My Dump")).unwrap();
+        let text = std::fs::read_to_string(paths.runtime_dir().join("victory.toml")).unwrap();
+        let value: toml::Value = toml::from_str(&text).unwrap();
+        assert_eq!(
+            value["paths"]["game_dir"].as_str(),
+            Some(r"D:\Games\My Dump")
+        );
+        assert!(!text.as_bytes().starts_with(&[0xEF, 0xBB, 0xBF]));
+    }
+
+    #[test]
+    fn game_folder_requires_the_executable() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        assert!(!Paths::is_game_dir(dir.path()));
+        std::fs::write(dir.path().join(GAME_EXE), b"fixture").unwrap();
+        assert!(Paths::is_game_dir(dir.path()));
+        paths.save_game_dir(dir.path()).unwrap();
+        assert_eq!(paths.configured_game_dir().as_deref(), Some(dir.path()));
+        assert!(Paths::is_game_dir(dir.path()));
+    }
+}

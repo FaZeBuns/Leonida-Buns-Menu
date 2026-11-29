@@ -10,6 +10,7 @@
 # Build output
 /target/
 /tests/fixtures/*/target/
+/dist/
 
 # Local configuration and agent notes (contain paths to YOUR files)
 /victory.toml

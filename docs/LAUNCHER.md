@@ -1,0 +1,110 @@
+# One-click launcher
+
+`LeonidaBunsLauncher.exe` is the whole player-facing installer. It has no
+scripts, no console window and no account requirement. It draws the banner and
+keybinds, detects what is installed, downloads the public runtime when needed,
+checks for updates, and hands off to the game.
+
+## What it installs
+
+Everything is under `%LOCALAPPDATA%\LeonidaBuns` (override with
+`LEONIDA_BUNS_HOME` for a portable/test install):
+
+```text
+%LOCALAPPDATA%\LeonidaBuns\
+  launcher.toml                 saved game folder + installed release
+  runtime\
+    victory.exe                 public release asset
+    victory.toml                generated, contains only the game folder
+    D3D12\
+      D3D12Core.dll             public release asset (Agility SDK 1.620.2)
+```
+
+The launcher never downloads game files. The player selects the folder that
+contains `game_scarlett_master.exe`; the path is written to `victory.toml` and
+passed to the runtime through `VICTORY_GAME_DIR`. When **PLAY** is pressed, the
+launcher writes the config, starts:
+
+```text
+victory.exe run <game folder>\game_scarlett_master.exe --console series-s --execute
+```
+
+with its working directory set to `runtime\`, then closes itself. The runtime
+loads the menu and the saved menu settings from `%LOCALAPPDATA%\VIctory\menu.cfg`.
+
+## Detection and updates
+
+On startup the launcher reads `launcher.toml` and checks four things:
+
+1. Is the game folder still valid (contains `game_scarlett_master.exe`)?
+2. Is `runtime\victory.exe` present?
+3. Is `runtime\D3D12\D3D12Core.dll` present?
+4. Is the latest public GitHub release newer than the installed tag?
+
+The single button changes with the state:
+
+| State | Button | Action |
+| :--- | :--- | :--- |
+| Runtime or DirectX DLL missing | **SETUP** | Ask for the game folder if needed, then install the release |
+| Game folder missing | **LOCATE GAME** | Open the native folder picker |
+| Everything ready and current | **PLAY** | Start the game and close the launcher |
+| Runtime installed, update available | **INSTALLING...** | Download the new runtime automatically |
+| Update/install failed | **RETRY** / **PLAY** | Retry the check, or play the installed version |
+
+Downloads use the public GitHub release API and its public
+`releases/latest/download/...` URLs. No token, personal access token or GitHub
+login is used. If the API is rate-limited or offline, the launcher keeps a
+working install playable and uses the direct download route for **SETUP**.
+
+Assets are downloaded to a temporary file in the same directory, checked for
+the Windows `MZ` header, then renamed into place. An interrupted download does
+not leave a half-written `victory.exe`. If the game is running, the old
+executable cannot be replaced; the launcher reports that the file is busy and
+keeps the old install usable.
+
+## Public release assets
+
+The release workflow uploads exactly these names, which the launcher looks up:
+
+- `victory.exe`
+- `D3D12Core.dll`
+- `LeonidaBunsLauncher.exe`
+- `D3D12-LICENSE.txt`
+
+The launcher currently updates the runtime and DirectX asset. The launcher
+binary itself is attached to releases so a fresh download always contains the
+newest UI and installer logic.
+
+## Build
+
+```powershell
+cargo build --release --locked -p leonida-launcher
+# target\release\leonida-launcher.exe
+```
+
+The banner is embedded with `include_bytes!`; there is no sidecar image to
+ship. The launcher is a normal Windows GUI executable (no console), so
+`--diagnose` writes a short report to
+`%TEMP%\leonida-buns-launcher-diagnostics.txt` instead of stdout.
+
+## Publishing a release
+
+1. Bump `version` in `apps/launcher/Cargo.toml` (and tag it with the same
+   `vX.Y.Z`).
+2. Commit and push `main`.
+3. Create and push the tag:
+
+```powershell
+git tag v0.1.0
+git push origin v0.1.0
+```
+
+The `Release` workflow builds `victory.exe` and the launcher, downloads the
+Agility SDK from NuGet, stages the assets and creates or updates the GitHub
+release. It needs only the workflow's normal `GITHUB_TOKEN` with
+`contents: write`; players do not need any token.
+
+The repository is public so the release assets and source are reachable
+without authentication. The GPL requires the corresponding source to be
+available with distributed binaries; keeping the repository public satisfies
+that directly.

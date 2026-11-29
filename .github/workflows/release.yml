@@ -1,0 +1,63 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build runtime
+        run: cargo build --release --locked -p victory
+
+      - name: Build launcher
+        run: cargo build --release --locked -p leonida-launcher
+
+      - name: Stage public assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target/release/victory.exe dist/victory.exe
+          Copy-Item target/release/leonida-launcher.exe dist/LeonidaBunsLauncher.exe
+          .\scripts\get-agility-sdk.ps1 -To dist/D3D12
+          Copy-Item dist/D3D12/D3D12Core.dll dist/D3D12Core.dll
+          if (Test-Path dist/D3D12/LICENSE.txt) {
+            Copy-Item dist/D3D12/LICENSE.txt dist/D3D12-LICENSE.txt
+          }
+
+      - name: Publish GitHub release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:GITHUB_REF_NAME
+          $assets = @(
+            'dist/victory.exe',
+            'dist/D3D12Core.dll',
+            'dist/LeonidaBunsLauncher.exe',
+            'dist/D3D12-LICENSE.txt'
+          ) | Where-Object { Test-Path $_ }
+          $existing = gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE -eq 0 -and $existing) {
+            gh release upload $tag @assets --repo $env:GITHUB_REPOSITORY --clobber
+          } else {
+            gh release create $tag @assets --repo $env:GITHUB_REPOSITORY --title "Leonida Buns Menu $tag" --generate-notes
+          }

@@ -27,8 +27,12 @@ jobs:
       # What a downloader needs: the menu crate's tests and the release binary.
       - name: Menu tests
         run: cargo test -p victory-mods --locked
+      - name: Launcher tests
+        run: cargo test -p leonida-launcher --locked
       - name: Release runtime build
         run: cargo build --release --locked -p victory
+      - name: Release launcher build
+        run: cargo build --release --locked -p leonida-launcher
       - name: Asset policy
         run: cargo run --quiet -p xtask -- policy
       # The full workspace suite (cargo test --workspace) also runs
