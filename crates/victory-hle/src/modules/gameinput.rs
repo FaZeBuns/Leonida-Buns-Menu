@@ -1622,9 +1622,14 @@ mod host {
                     if let Some(hwnd) = foreground_window() {
                         self.set_mouse_locked(true, Some(hwnd));
                     }
+                } else if self.mouse_locked {
+                    // The mouse was locked before the panel opened: keep it
+                    // locked and just stop feeding game input. Do not post an
+                    // unlock/cursor message here; that can re-enter the title's
+                    // window procedure while the world is loading and crash it.
+                    WIN_TOGGLE.store(false, Ordering::Relaxed);
+                    return PadState::default();
                 } else {
-                    // The panel owns input: release mouse look so its cursor is
-                    // visible. F5 switches back to the game above.
                     WIN_TOGGLE.store(false, Ordering::Relaxed);
                     self.disarm_mouse(foreground_window(), "settings menu open");
                     return PadState::default();

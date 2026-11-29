@@ -41,9 +41,9 @@ goes back or closes. The launch profile also sets `VICTORY_KBM_GTA=1`, so a
 keyboard and mouse can drive the GTA-style stand-in pad alongside a physical
 controller. Press the **backtick / tilde** key, **F2**, or the **Windows key**
 to lock mouse look to the right stick; press it again, or **Esc**/**P**, to
-unlock. The Windows key is swallowed while the game has focus. While the Buns
-Menu is open, **F5** shows/hides the mouse and switches input between the menu
-and the game.
+unlock. The Windows key is swallowed while the game has focus. Opening the Buns
+Menu preserves the current mouse lock state; **F5** switches input between the
+menu and the game while it is open.
 
 ## Detection and updates
 

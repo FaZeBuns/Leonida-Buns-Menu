@@ -38,7 +38,7 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 
 | Key | Action |
 | :--- | :--- |
-| F5 (menu open) | Show/hide the mouse and switch input between menu and game |
+| F5 (menu open) | Switch input between menu and game; the existing mouse lock state is preserved when the menu opens |
 | F5 (menu closed) | God mode on/off |
 | F6 | No-clip on/off (WASD to fly, Space/Shift up/down) |
 | F12 | Teleport to the map waypoint |
