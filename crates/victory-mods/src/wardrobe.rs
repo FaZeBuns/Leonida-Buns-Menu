@@ -193,6 +193,9 @@ struct PendingModelSwap {
     model_key: u64,
     requested_at: Instant,
     stage: SwapStage,
+    /// How many `SET_PLAYER_MODEL` requests have been sent; the engine can drop
+    /// a queued swap, so it is re-issued a couple of times before giving up.
+    attempts: u8,
 }
 
 struct WardrobeState {
@@ -945,30 +948,81 @@ fn handle_clean_ped(image: usize) -> String {
 // Ped spawning & async player model swapping
 // ---------------------------------------------------------------------------
 
-/// Spawns a story character synchronously via GTA VI's `PERSCHAR` natives
-/// (`_CREATE_PERSISTENT_CHARACTER` -> `_FORCE_SPAWN_PERSCHAR` ->
-/// `_GET_PERSCHAR_PED_INDEX` -> `SET_ENTITY_COORDS_NO_OFFSET`), avoiding async
-/// `Task<Ped>` failures. Falls back to async ped spawn only if not registered.
+/// Spawns a fresh story-character ped through the async ped creator.
+///
+/// The `PERSCHAR` path is deliberately not used for normal spawning: a
+/// persistent character is unique, so the first Lucia is the only one the
+/// engine will ever create — every later press returned the same ped and the
+/// button looked broken. Creating from the character's 64-bit model key makes
+/// each press a separate entity. `PERSCHAR` remains only as a fallback when the
+/// character's model is not registered in this chapter.
 fn handle_spawn_character(image: usize, ch: &'static CharacterEntry) -> String {
     let Some((pos, heading)) = player_spawn_pose(image, 4.0) else {
         return "no player ped yet".to_owned();
     };
 
+    if let Some(model_key) = perschar_model_key(image, ch.perschar_hash)
+        && crate::pedpool::model_valid_key(image, model_key)
+    {
+        crate::scan::log(&format!(
+            "wardrobe: async ped spawn '{}' (0x{:08X}) key 0x{model_key:016X}",
+            ch.label, ch.perschar_hash
+        ));
+        return start_spawn(
+            image,
+            SpawnKind::Ped,
+            ch.label.to_owned(),
+            model_key,
+            pos,
+            heading,
+        );
+    }
+
+    // Fallback: force the persistent character itself. This can only produce
+    // one instance per character, but keeps story characters usable when their
+    // model key is not exposed by this chapter.
     let mut c_args = [ch.perschar_hash as u64];
     let pc = invoke_slots(image, CREATE_PERSCHAR_RVA, &mut c_args, 2);
     if pc[0] != 0 || pc[1] != 0 {
         let mut v_args = [pc[0], pc[1]];
         let valid = (invoke_slots(image, IS_PERSCHAR_VALID_RVA, &mut v_args, 1)[0] & 0xFF) != 0;
         if valid {
+            // If this character already has a live ped, spawn a *new* copy from
+            // its model key instead of forcing the same persistent ped again.
+            // That is the difference between one Lucia and as many as you want.
+            let mut p_args = [pc[0], pc[1]];
+            let existing = invoke_slots(image, GET_PERSCHAR_PED_RVA, &mut p_args, 2);
+            if (existing[0] != 0 || existing[1] != 0)
+                && let Some(key) =
+                    crate::pedpool::entity_model_key_ref(image, [existing[0], existing[1]])
+                && crate::pedpool::model_valid_key(image, key)
+            {
+                crate::scan::log(&format!(
+                    "wardrobe: perschar copy '{}' key 0x{key:016X} from {:016x}:{:016x}",
+                    ch.label, existing[0], existing[1]
+                ));
+                return start_spawn(
+                    image,
+                    SpawnKind::Ped,
+                    ch.label.to_owned(),
+                    key,
+                    pos,
+                    heading,
+                );
+            }
+
             let mut f_args = [pc[0], pc[1]];
             invoke_slots(image, FORCE_SPAWN_PERSCHAR_RVA, &mut f_args, 2);
             let mut p_args = [pc[0], pc[1]];
             let ped_ref = invoke_slots(image, GET_PERSCHAR_PED_RVA, &mut p_args, 2);
             if ped_ref[0] != 0 || ped_ref[1] != 0 {
                 warp_entity_ref_no_offset(image, [ped_ref[0], ped_ref[1]], pos);
-                let msg = format!("spawned {} in front of you", ch.label);
+                let msg = format!(
+                    "spawned {} (persistent character — model not registered for copies)",
+                    ch.label
+                );
                 crate::scan::log(&format!(
-                    "wardrobe: perschar spawn '{}' (0x{:08X}) -> ped {:016x}:{:016x}",
+                    "wardrobe: perschar fallback '{}' (0x{:08X}) -> ped {:016x}:{:016x}",
                     ch.label, ch.perschar_hash, ped_ref[0], ped_ref[1]
                 ));
                 notify(msg.clone());
@@ -977,10 +1031,7 @@ fn handle_spawn_character(image: usize, ch: &'static CharacterEntry) -> String {
         }
     }
 
-    let Some(model_key) = perschar_model_key(image, ch.perschar_hash) else {
-        return format!("{} is not registered in this chapter/area", ch.label);
-    };
-    start_spawn(image, SpawnKind::Ped, ch.label.to_owned(), model_key, pos, heading)
+    format!("{} is not registered in this chapter/area", ch.label)
 }
 
 fn begin_model_swap(image: usize, label: String, model_key: u64) -> String {
@@ -1006,6 +1057,7 @@ fn begin_model_swap(image: usize, label: String, model_key: u64) -> String {
             model_key,
             requested_at: Instant::now(),
             stage: SwapStage::Loading,
+            attempts: 0,
         });
     }
 
@@ -1014,6 +1066,27 @@ fn begin_model_swap(image: usize, label: String, model_key: u64) -> String {
     let msg = format!("loading model {label}...");
     notify(msg.clone());
     msg
+}
+
+fn apply_player_model(image: usize, model_key: u64, attempt: u8) {
+    let mut idx_args = [];
+    let player_idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
+    // The third argument is false in every known working call; passing true
+    // queued the swap without the engine ever applying it.
+    let mut set_args = [player_idx as u64, model_key, 0];
+    invoke_slots(image, SET_PLAYER_MODEL_RVA, &mut set_args, 0);
+    crate::scan::log(&format!(
+        "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, key=0x{model_key:016X}, flag=0) attempt {}",
+        attempt.saturating_add(1)
+    ));
+}
+
+fn store_pending_swap(swap: PendingModelSwap) {
+    if let Ok(mut st) = state().lock()
+        && st.pending_swap.is_none()
+    {
+        st.pending_swap = Some(swap);
+    }
 }
 
 fn step_pending_model_swap(image: usize) {
@@ -1031,26 +1104,10 @@ fn step_pending_model_swap(image: usize) {
             let loaded =
                 (invoke_slots(image, HAS_MODEL_LOADED_RVA, &mut load_args, 1)[0] & 0xFF) != 0;
             if loaded {
-                let mut idx_args = [];
-                let player_idx =
-                    invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
-                let before_key = player_ped(image)
-                    .and_then(|p| entity_model_key(image, p))
-                    .unwrap_or(0);
-                // Enqueue into the engine's model-swap ring buffer (`0x06D31698`)
-                // and keep the model loaded until the swap actually lands!
-                let mut set_args = [player_idx as u64, swap.model_key, 1];
-                invoke_slots(image, SET_PLAYER_MODEL_RVA, &mut set_args, 0);
-                crate::scan::log(&format!(
-                    "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, key=0x{:016X}, flag=1; was 0x{before_key:016X})",
-                    swap.model_key
-                ));
+                apply_player_model(image, swap.model_key, swap.attempts);
                 swap.stage = SwapStage::WaitingApply(Instant::now());
-                if let Ok(mut st) = state().lock()
-                    && st.pending_swap.is_none()
-                {
-                    st.pending_swap = Some(swap);
-                }
+                swap.attempts = swap.attempts.saturating_add(1);
+                store_pending_swap(swap);
                 return;
             }
 
@@ -1063,18 +1120,14 @@ fn step_pending_model_swap(image: usize) {
                 return;
             }
 
-            if let Ok(mut st) = state().lock()
-                && st.pending_swap.is_none()
-            {
-                st.pending_swap = Some(swap);
-            }
+            store_pending_swap(swap);
         }
         SwapStage::WaitingApply(applied_at) => {
             let cur_key = player_ped(image)
                 .and_then(|p| entity_model_key(image, p))
                 .unwrap_or(0);
             let done = cur_key == swap.model_key;
-            if done || applied_at.elapsed() >= Duration::from_secs(2) {
+            if done || applied_at.elapsed() >= Duration::from_secs(8) {
                 let mut rel_args = [swap.model_key];
                 invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
                 if let Ok(mut st) = state().lock() {
@@ -1086,8 +1139,7 @@ fn step_pending_model_swap(image: usize) {
                     format!("changed player model to {}", swap.label)
                 } else {
                     format!(
-                        "model swap queued for {} (engine kept 0x{cur_key:016X})",
-                        swap.label
+                        "model change refused by the engine (kept 0x{cur_key:016X})",
                     )
                 };
                 crate::scan::log(&format!(
@@ -1098,11 +1150,18 @@ fn step_pending_model_swap(image: usize) {
                 notify(msg);
                 return;
             }
-            if let Ok(mut st) = state().lock()
-                && st.pending_swap.is_none()
-            {
-                st.pending_swap = Some(swap);
+
+            // A queued swap can be dropped; the reference sequence sends it
+            // once the model is resident, and re-sending is harmless.
+            if applied_at.elapsed() >= Duration::from_millis(1200) && swap.attempts < 3 {
+                apply_player_model(image, swap.model_key, swap.attempts);
+                swap.attempts = swap.attempts.saturating_add(1);
+                swap.stage = SwapStage::WaitingApply(Instant::now());
+                store_pending_swap(swap);
+                return;
             }
+
+            store_pending_swap(swap);
         }
     }
 }

@@ -55,6 +55,8 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 | :--- | :--- |
 | **Home** | Entry point to every category |
 | **Self** | Player and scan submenus |
+| **Wardrobe** | Naked/strip toggle, outfit presets, model changer and ped spawner |
+| **Weapons** | Loadouts, refill, fill clip, infinite clip and remove ammo |
 | **Vehicles** | Nearest vehicle, class groups, summon, repair/wash and enter actions |
 | **Hydra** | Hydra Visual / Output / Input / Performance / Debug settings, linked live |
 | **Player** | Player address/position readouts, mark/teleport/lift, hold, fly, no-clip speed, health, god mode |
@@ -79,8 +81,12 @@ tools are still a work in progress: the source contains scan/write experiments,
 and the drawn HUD cash text is not yet reliably rebuilt after a wallet write.
 Treat them as developer tools, not a finished money hack.
 
-Weapons, ammo, model changing and clothing pages are **not** in this snapshot
-yet. The vehicle page identifies the nearest model after **Refresh nearest**,
+The **Wardrobe** page strips clothing, cycles outfit presets, changes the local
+player model to a story character or the nearest ped, and spawns a fresh ped on
+every press. The **Weapons** page hands over a loadout (the game's own weapon
+collection system), refills or fills the current clip, holds infinite clip, and
+removes all carried ammo. The vehicle page identifies the nearest model after
+**Refresh nearest**,
 summons a matching nearby model, creates the selected model (requesting it and
 waiting for it to stream), repairs/washes one and puts the player in a driver
 seat. Creation uses the title's own `CREATE_VEHICLE` with the model-table index

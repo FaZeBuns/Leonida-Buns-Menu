@@ -440,6 +440,7 @@ fn maybe_tick(thread: usize) {
             step_active_spawns(image, thread, now);
             crate::vehicles::script_thread_tick(image);
             crate::wardrobe::script_thread_tick(image);
+            crate::weapons::script_thread_tick(image);
         }
         CURRENT_TICK_THREAD.with(|t| t.set(0));
     }

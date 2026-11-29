@@ -644,6 +644,14 @@ fn label(entry: &Entry) -> String {
         "wardrobe.model.nearest" => "Become nearest ped".to_owned(),
         "wardrobe.model.restore" => "Restore original model".to_owned(),
         "wardrobe.ped.spawn" => "Spawn selected character".to_owned(),
+        "weapons.status" => "Result".to_owned(),
+        "weapons.collection" => "Loadout".to_owned(),
+        "weapons.give.collection" => "Give selected loadout".to_owned(),
+        "weapons.give.full" => "Give full loadout".to_owned(),
+        "weapons.infinite.clip" => "Infinite clip".to_owned(),
+        "weapons.refill" => "Refill current weapon".to_owned(),
+        "weapons.fillclip" => "Fill current clip".to_owned(),
+        "weapons.removeammo" => "Remove all ammo".to_owned(),
         "render.stats" => "Frame stats".to_owned(),
         "render.scale" => "Menu scale".to_owned(),
         "frame" => "Output".to_owned(),
@@ -718,6 +726,15 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Submenu("Vehicles") => "Spawn vehicles, summon, repair and enter",
         Entry::Submenu("Spawners") => "Clone player, spawn nearby peds, cars and props",
         Entry::Submenu("Wardrobe") => "Outfits, naked/strip clothes toggle, model changer & ped spawner",
+        Entry::Submenu("Weapons") => "Loadouts, ammunition and infinite clip",
+        Entry::Readout("weapons.status") => "What the last weapon action did",
+        Entry::Choice("weapons.collection") => "Loadout the game hands over; left/right changes it",
+        Entry::Action("weapons.give.collection") => "Gives the selected loadout (replaces carried weapons)",
+        Entry::Action("weapons.give.full") => "Gives the largest loadout the scripts register",
+        Entry::Toggle("weapons.infinite.clip") => "Holds infinite ammunition in the current clip",
+        Entry::Action("weapons.refill") => "Refills ammunition for the weapon in hand",
+        Entry::Action("weapons.fillclip") => "Fills the best carried weapon's clip to its maximum",
+        Entry::Action("weapons.removeammo") => "Removes all carried ammunition",
         Entry::Readout("wardrobe.status") => "What the last wardrobe or model action did",
         Entry::Readout("wardrobe.outfit") => "Current outfit preset from the live outfit table",
         Entry::Readout("wardrobe.worn") => "Number of removable clothing items currently worn",
@@ -850,6 +867,7 @@ pub fn install_default() {
         Page::new("Home")
             .with(Entry::Submenu("Self"))
             .with(Entry::Submenu("Wardrobe"))
+            .with(Entry::Submenu("Weapons"))
             .with(Entry::Submenu("Vehicles"))
             .with(Entry::Submenu("Spawners"))
             .with(Entry::Submenu("Hydra"))
@@ -985,6 +1003,7 @@ pub fn install_default() {
     );
     crate::vehicles::install(&mut menu);
     crate::wardrobe::install(&mut menu);
+    crate::weapons::install(&mut menu);
     menu.choices.insert(
         "render.scale",
         (

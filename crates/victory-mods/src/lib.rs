@@ -32,6 +32,7 @@ pub mod scan;
 pub mod scriptvm;
 pub mod vehicles;
 pub mod wardrobe;
+pub mod weapons;
 pub mod writewatch;
 
 pub use dump::{Json, Snapshot, write_snapshot};

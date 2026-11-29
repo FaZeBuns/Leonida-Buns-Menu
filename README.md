@@ -171,6 +171,11 @@ For how the launcher works and how releases are published, see
 - **In-game menu** (`F1` / `F8`) with mouse and keyboard navigation.
 - **Player tools:** god mode, no-clip, waypoint teleport, bring nearby vehicle,
   position readouts, health probe and player scans.
+- **Wardrobe & characters:** naked/strip toggle, outfit presets, a model changer
+  for story characters or the nearest ped, and a ped spawner that creates a
+  fresh copy on every press instead of reusing one persistent character.
+- **Weapons:** loadout giver (full, melee, fists or knife, default), refill,
+  fill clip, infinite clip and remove all ammo.
 - **Vehicles:** a 313-model catalog split by class, a manual nearest-vehicle
   scan, model-key readouts, summon a matching nearby loaded model, spawn the
   selected model (the runtime requests and waits for it to stream), repair/wash
@@ -193,10 +198,11 @@ For how the launcher works and how releases are published, see
 The menu and runtime are usable, but this is still an experimental port. The
 money tools in this snapshot are a **work in progress**: the source contains
 scan/write experiments, and the drawn HUD cash value is still being connected
-to the live wallet. Do not expect a finished money hack yet. Weapons, ammo and
-clothing tools are not part of this snapshot; the vehicle catalog, summon,
-spawn, repair and enter actions are. Spawn requests the selected model and
-waits for it to stream; the action reports when it cannot be created.
+to the live wallet. Do not expect a finished money hack yet. The vehicle
+catalog, summon, spawn, repair and enter actions, the wardrobe with its
+naked/strip toggle and ped spawner, the player model changer, and the weapons
+page all ship in this build. Spawn requests the selected model and waits for it
+to stream; the action reports when it cannot be created.
 
 For the exact build/test status, including the wider GPU suite's pre-existing
 failures, see [docs/STATUS.md](docs/STATUS.md).

@@ -1934,7 +1934,13 @@ struct NoclipState {
     cam_axes: Option<[[f32; 3]; 2]>,
     last_tick: std::time::Instant,
     last_warp: std::time::Instant,
+    last_engage: std::time::Instant,
     settle_until: std::time::Instant,
+    /// Entities whose collision/gravity/freeze still needs restoring. A single
+    /// release can be undone by a cutscene, respawn or vehicle transition, so
+    /// each one is re-released for a few seconds after no-clip is switched off.
+    releases: Vec<([u64; 2], std::time::Instant)>,
+    was_on: bool,
 }
 
 impl NoclipState {
@@ -1946,7 +1952,10 @@ impl NoclipState {
             cam_axes: None,
             last_tick: now,
             last_warp: now,
+            last_engage: now,
             settle_until: now,
+            releases: Vec::new(),
+            was_on: false,
         }
     }
 }
@@ -1980,9 +1989,10 @@ pub fn compute_noclip_step(
         return None;
     }
     let dt = dt_secs.clamp(0.005, 0.05);
-    // Cap per-tick displacement to 20 m so world streaming and D3D12 shader/PSO
-    // compilation are never overwhelmed by giant single-frame jumps.
-    let dist = (speed_mps.max(1.0) * dt).min(20.0);
+    // Cap per-tick displacement to 10 m so world streaming and D3D12 shader/PSO
+    // compilation are never overwhelmed by giant single-frame jumps. Long
+    // diagonal descents at high speed were the ones that crashed.
+    let dist = (speed_mps.max(1.0) * dt).min(10.0);
     Some([(dx / len) * dist, (dy / len) * dist, (dz / len) * dist])
 }
 
@@ -2065,15 +2075,48 @@ pub fn script_player_tick(image: usize) {
         return;
     };
 
+    let now = std::time::Instant::now();
+
+    // Re-release anything no-clip froze recently. The engine can re-apply a
+    // freeze after a cutscene, respawn or vehicle transition; without this the
+    // player stayed frozen once no-clip was switched off.
+    st.releases.retain(|(guid, until)| {
+        if now < *until {
+            release_noclip_entity(image, *guid);
+            true
+        } else {
+            false
+        }
+    });
+
     let want_on = NOCLIP.load(Ordering::Acquire);
     if !want_on {
-        if let Some(prev) = st.active_ref.take() {
-            release_noclip_entity(image, prev);
-            say("noclip: restored collision, gravity and physics".to_owned());
+        if st.was_on {
+            st.was_on = false;
+            if let Some(prev) = st.active_ref.take() {
+                release_noclip_entity(image, prev);
+                st.releases.push((prev, now + Duration::from_secs(3)));
+            }
+            // Release the live player ped and its vehicle too, in case the
+            // active reference changed without a tick seeing it.
+            if let Some(ped) = player_ped(image)
+                && let Some(guid) = guid_of(image, ped)
+            {
+                release_noclip_entity(image, guid);
+                st.releases.push((guid, now + Duration::from_secs(3)));
+                if let Some(vehicle) = vehicle_ped_is_using(image, guid) {
+                    release_noclip_entity(image, vehicle);
+                    st.releases.push((vehicle, now + Duration::from_secs(3)));
+                }
+            }
+            st.pos = None;
+            st.cam_axes = None;
+            say("noclip: off — restored collision, gravity and movement".to_owned());
         }
-        st.pos = None;
         return;
     }
+
+    st.was_on = true;
 
     let Some(ped) = player_ped(image) else {
         return;
@@ -2088,12 +2131,14 @@ pub fn script_player_tick(image: usize) {
     if st.active_ref != Some(target_guid) {
         if let Some(prev) = st.active_ref.take() {
             release_noclip_entity(image, prev);
+            st.releases.push((prev, now + Duration::from_secs(3)));
         }
         engage_noclip_entity(image, target_guid);
         st.active_ref = Some(target_guid);
         st.pos = entity_coords_native(image, target_guid);
-        st.last_tick = std::time::Instant::now();
-        st.last_warp = std::time::Instant::now();
+        st.last_tick = now;
+        st.last_warp = now;
+        st.last_engage = now;
         say(format!(
             "noclip: engaged on script thread (entity {:016x}:{:016x}) at {:.0} m/s",
             target_guid[0],
@@ -2103,7 +2148,13 @@ pub fn script_player_tick(image: usize) {
         return;
     }
 
-    let now = std::time::Instant::now();
+    // Scripts re-enable collision or gravity on the player; hold the no-clip
+    // state while it is on.
+    if now.duration_since(st.last_engage) >= Duration::from_millis(600) {
+        engage_noclip_entity(image, target_guid);
+        st.last_engage = now;
+    }
+
     let dt = now.duration_since(st.last_tick).as_secs_f32();
     st.last_tick = now;
 
@@ -2151,11 +2202,19 @@ pub fn script_player_tick(image: usize) {
     };
 
     if let Some(delta) = compute_noclip_step(right, forward, keys, speed, dt.max(interval.as_secs_f32())) {
-        cur = [cur[0] + delta[0], cur[1] + delta[1], cur[2] + delta[2]];
-        warp_entity_ref_no_offset(image, target_guid, cur);
-        set_entity_velocity_ref(image, target_guid, [0.0, 0.0, 0.0]);
-        st.pos = Some(cur);
-        st.last_warp = now;
+        // Never leave the map vertically or horizontally. A long diagonal
+        // descent used to run under the world, which starved streaming and
+        // crashed the game.
+        let next = [
+            (cur[0] + delta[0]).clamp(-12_000.0, 12_000.0),
+            (cur[1] + delta[1]).clamp(-12_000.0, 12_000.0),
+            (cur[2] + delta[2]).clamp(-100.0, 8_000.0),
+        ];
+        if next.iter().all(|v| v.is_finite()) {
+            warp_entity_ref_no_offset(image, target_guid, next);
+            st.pos = Some(next);
+            st.last_warp = now;
+        }
     }
 }
 
@@ -2386,6 +2445,13 @@ pub(crate) fn entity_world_pos_raw(image: usize, entity: usize) -> Option<[f32; 
 
 fn entity_world_pos(image: usize, entity: usize) -> Option<[f32; 3]> {
     entity_world_pos_raw(image, entity)
+}
+
+/// Reads an entity's 64-bit model key from its 16-byte script reference.
+pub(crate) fn entity_model_key_ref(image: usize, guid: [u64; 2]) -> Option<u64> {
+    let mut args = [guid[0], guid[1]];
+    let key = invoke_slots(image, GET_ENTITY_MODEL_RVA, &mut args, 1)[0];
+    (key != 0).then_some(key)
 }
 
 pub(crate) fn entity_model_key(image: usize, entity: usize) -> Option<u64> {
@@ -3652,8 +3718,24 @@ mod noclip_tests {
         let step = compute_noclip_step([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], KEY_BIT_W, 1000.0, 0.05)
             .expect("moving forward");
         assert!((step[0]).abs() < 1e-5);
-        assert!((step[1] - 20.0).abs() < 1e-3, "step must be capped at 20 m, got {}", step[1]);
+        assert!((step[1] - 10.0).abs() < 1e-3, "step must be capped at 10 m, got {}", step[1]);
         assert!((step[2]).abs() < 1e-5);
+    }
+
+    #[test]
+    fn noclip_step_diagonal_descent_stays_bounded() {
+        let step = compute_noclip_step(
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            KEY_BIT_W | KEY_BIT_D | KEY_BIT_SHIFT,
+            500.0,
+            0.04,
+        )
+        .expect("forward + right + down");
+        let mag = (step[0] * step[0] + step[1] * step[1] + step[2] * step[2]).sqrt();
+        assert!(mag <= 10.0 + 1e-3, "diagonal step must stay capped, got {mag}");
+        assert!(step.iter().all(|v| v.is_finite()));
+        assert!(step[2] < 0.0, "shift must keep descending");
     }
 
     #[test]

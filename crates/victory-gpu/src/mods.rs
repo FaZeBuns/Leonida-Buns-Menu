@@ -10,6 +10,7 @@ pub(crate) fn tick() {
     victory_mods::pedpool::auto();
     victory_mods::vehicles::tick();
     victory_mods::wardrobe::tick();
+    victory_mods::weapons::tick();
     // Toggles and choices only mark the menu dirty. Writing them here, on the
     // present thread, means a normal exit or a crash cannot lose the last
     // change; `autosave` is a no-op unless something actually changed.
