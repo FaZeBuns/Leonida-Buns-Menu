@@ -3,10 +3,11 @@
 ## Opening and closing
 
 - **F1** or **F8** opens and closes the panel.
-- The panel takes the mouse while it is open. Click a row to select it, click a
-  toggle/choice to change it, or use the keyboard.
+- **LB + RB** on a controller opens and closes it too.
+- The panel takes the mouse and controller while it is open. Click a row to
+  select it, click a toggle/choice to change it, or use the keyboard/controller.
 - **Esc**, **Backspace** or **Delete** goes back one page; at the root it
-  closes the panel.
+  closes the panel. **B** does the same on a controller.
 - **F7** toggles the FPS overlay even while the panel is closed.
 
 Every toggle and choice is written to `%LOCALAPPDATA%\VIctory\menu.cfg`
@@ -20,8 +21,10 @@ and are not persisted.
 | :--- | :--- |
 | Up / Down | Move the cursor |
 | Left / Right | Change a choice, or go back / into a submenu |
-| Enter | Toggle, activate, or open a submenu |
-| Esc / Backspace / Delete | Back one page; close at the root |
+| Enter / **A** | Toggle, activate, or open a submenu |
+| Esc / Backspace / Delete / **B** | Back one page; close at the root |
+| **D-pad** | Move the cursor or change a choice |
+| **LB + RB** | Open / close the panel |
 
 ## World hotkeys
 

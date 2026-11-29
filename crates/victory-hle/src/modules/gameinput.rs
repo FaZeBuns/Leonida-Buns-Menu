@@ -234,7 +234,8 @@ impl MouseButtons {
             self.captured = [false; 3];
             return self.captured;
         }
-        for ((&is_down, prev), captured) in down.iter().zip(&mut self.prev).zip(&mut self.captured) {
+        for ((&is_down, prev), captured) in down.iter().zip(&mut self.prev).zip(&mut self.captured)
+        {
             if !is_down {
                 *captured = false;
             } else if !*prev && eligible {
@@ -1038,7 +1039,10 @@ extern "system" fn unregister_callback(this: This, token: u64, timeout: u64) -> 
             return true;
         }
         state = match deadline {
-            None => hub.returned.wait(state).unwrap_or_else(PoisonError::into_inner),
+            None => hub
+                .returned
+                .wait(state)
+                .unwrap_or_else(PoisonError::into_inner),
             Some(deadline) => {
                 let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                     return false;
@@ -1411,10 +1415,14 @@ mod host {
     /// every 2.5 s while `elapsed_ms < limit_secs * 1000` and not cancelled by
     /// real user input.
     pub(super) fn auto_a_pulse(elapsed_ms: u128, limit_secs: u64, cancelled: bool) -> bool {
-        limit_secs != 0 && !cancelled && elapsed_ms < u128::from(limit_secs) * 1000 && elapsed_ms % 2500 < 250
+        limit_secs != 0
+            && !cancelled
+            && elapsed_ms < u128::from(limit_secs) * 1000
+            && elapsed_ms % 2500 < 250
     }
 
-    static AUTO_A_CANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static AUTO_A_CANCELLED: std::sync::atomic::AtomicBool =
+        std::sync::atomic::AtomicBool::new(false);
 
     fn auto_a_limit() -> u64 {
         static AUTO_A: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
@@ -1465,11 +1473,12 @@ mod host {
         let (path, vk) = if key_path.exists() {
             let text = std::fs::read_to_string(&key_path).unwrap_or_default();
             let text = text.trim();
-            let parsed = if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
-                u8::from_str_radix(hex, 16).ok()
-            } else {
-                text.parse::<u8>().ok()
-            };
+            let parsed =
+                if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+                    u8::from_str_radix(hex, 16).ok()
+                } else {
+                    text.parse::<u8>().ok()
+                };
             (key_path, parsed)
         } else if enter_path.exists() {
             (enter_path, Some(0x0D))
@@ -1494,6 +1503,14 @@ mod host {
 
     impl Source for Host {
         fn pad(&mut self, slot: usize) -> Option<PadState> {
+            // The Buns Menu overlay reads XInput directly. Keep its navigation
+            // presses from also reaching the title while the panel is open;
+            // F5 deliberately hands input back to the game.
+            if victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed)
+                && !victory_gpu::MENU_RELEASES_INPUT.load(std::sync::atomic::Ordering::Relaxed)
+            {
+                return Some(PadState::default());
+            }
             if self.empty_until[slot].is_some_and(|until| Instant::now() < until) {
                 return None;
             }
@@ -1520,7 +1537,9 @@ mod host {
             #[cfg(feature = "diagnostics")]
             if slot == 0 {
                 for vk in scripted() {
-                    if let Some(&(_, button)) = super::FALLBACK_BUTTONS.iter().find(|(key, _)| *key == vk) {
+                    if let Some(&(_, button)) =
+                        super::FALLBACK_BUTTONS.iter().find(|(key, _)| *key == vk)
+                    {
                         pad.buttons |= button;
                     }
                 }
@@ -2198,7 +2217,11 @@ mod tests {
         assert_eq!(pad(hub).left_x, 1.0);
         // A pad is switched on, in any slot: its input arrives, beside the
         // keyboard's, and no device comes or goes.
-        host.lock().unwrap().pads[2] = Some(PadState { buttons: A, left_y: -0.5, ..Default::default() });
+        host.lock().unwrap().pads[2] = Some(PadState {
+            buttons: A,
+            left_y: -0.5,
+            ..Default::default()
+        });
         hub.poll();
         let p = pad(hub);
         assert_eq!((p.buttons, p.left_x, p.left_y), (A, 1.0, -0.5));
@@ -2269,7 +2292,16 @@ mod tests {
         let mut token = 0;
         let context = (&raw const hub.object).cast_mut().cast();
         assert_eq!(
-            register(&hub.object, std::ptr::null(), GAMEPAD_KIND, 1, 0, context, Some(slow), &mut token),
+            register(
+                &hub.object,
+                std::ptr::null(),
+                GAMEPAD_KIND,
+                1,
+                0,
+                context,
+                Some(slow),
+                &mut token
+            ),
             S_OK
         );
         host.lock().unwrap().pads[1] = Some(PadState::default());
@@ -2278,7 +2310,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         let unregister = slot::<extern "system" fn(This, u64, u64) -> bool, _>(&hub.object, 0x68);
-        assert!(!unregister(&hub.object, token, 5000), "times out while it runs");
+        assert!(
+            !unregister(&hub.object, token, 5000),
+            "times out while it runs"
+        );
         let leave = std::thread::spawn(|| {
             std::thread::sleep(Duration::from_millis(50));
             LEAVE.store(true, Ordering::SeqCst);

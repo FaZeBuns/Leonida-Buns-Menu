@@ -83,10 +83,15 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **F10** | Health probe |
 | **F12** | Teleport to the map waypoint |
 | **F4** | Bring a nearby vehicle to you |
+| **LB + RB** (controller) | Open / close the menu |
+| **D-pad** (controller) | Move the cursor or change a choice |
+| **A / B** (controller) | Accept / back or close |
 
 The menu's own pages are **Home**, **Self / Player**, **Vehicles**, **Hydra**,
 **Scan**, **Overlay**, **Visual / Panel**, **Render**, **Mods / Hooks**,
-**Session**, **Keys**, **Diagnostics**, **System**, and **About**. The Hydra
+**Session**, **Keys**, **Diagnostics**, **System**, and **About**. The menu
+works with a physical XInput controller as well as keyboard and mouse; the
+launcher also enables the GTA-style keyboard/mouse stand-in pad. The Hydra
 pages mirror Hydra's own visual, output, input, performance and debug settings
 and write them back to `victory-settings.txt`. Toggles and choices are written to
 `%LOCALAPPDATA%\VIctory\menu.cfg` automatically and reload on the next launch.

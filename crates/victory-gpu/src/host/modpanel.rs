@@ -20,12 +20,17 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::UI::WindowsAndMessaging::{GetClientRect, GetCursorPos, GetForegroundWindow};
 use windows::core::PCWSTR;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+use windows_sys::Win32::UI::Input::XboxController::{
+    XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_DPAD_DOWN, XINPUT_GAMEPAD_DPAD_LEFT,
+    XINPUT_GAMEPAD_DPAD_RIGHT, XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_LEFT_SHOULDER,
+    XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_STATE, XInputGetState,
+};
 
 use super::modart;
 use super::modsettings;
-use super::{transition, Host, HostList};
-use victory_mods::menu::Kind;
+use super::{Host, HostList, transition};
 use victory_mods::keys::Key;
+use victory_mods::menu::Kind;
 
 /// Pictures rotated through, so a buffer still being read is never rewritten.
 const SLOTS: usize = 3;
@@ -52,8 +57,88 @@ fn previous() -> &'static Mutex<[bool; 10]> {
     PREV.get_or_init(|| Mutex::new([false; 10]))
 }
 
+/// The controller buttons the panel understands. `LB + RB` is the open/close
+/// chord; the D-pad and A/B mirror the keyboard menu controls.
+const PAD_CHORD: u16 = XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER;
+const PAD_KEYS: [(u16, Key); 6] = [
+    (XINPUT_GAMEPAD_DPAD_UP, Key::Up),
+    (XINPUT_GAMEPAD_DPAD_DOWN, Key::Down),
+    (XINPUT_GAMEPAD_DPAD_LEFT, Key::Left),
+    (XINPUT_GAMEPAD_DPAD_RIGHT, Key::Right),
+    (XINPUT_GAMEPAD_A, Key::Enter),
+    (XINPUT_GAMEPAD_B, Key::Esc),
+];
+
+#[derive(Clone, Copy, Default)]
+struct PadPrevious {
+    buttons: u16,
+    chord: bool,
+}
+
+fn pad_previous() -> &'static Mutex<PadPrevious> {
+    static PREV: OnceLock<Mutex<PadPrevious>> = OnceLock::new();
+    PREV.get_or_init(|| Mutex::new(PadPrevious::default()))
+}
+
+/// Reads the first connected XInput pad, if any. Slot 0 is the normal player
+/// slot; the rest are checked because some setups enumerate there.
+fn pad_buttons() -> Option<u16> {
+    for slot in 0..4u32 {
+        let mut state = XINPUT_STATE::default();
+        // SAFETY: the API writes one XINPUT_STATE into the pointer.
+        if unsafe { XInputGetState(slot, &mut state) } == 0 {
+            return Some(state.Gamepad.wButtons);
+        }
+    }
+    None
+}
+
+/// Controller buttons that went down since the previous poll, mapped to the
+/// menu's existing keyboard actions.
+fn pad_edges(buttons: u16, previous: u16) -> Vec<Key> {
+    PAD_KEYS
+        .iter()
+        .filter(|(bit, _)| buttons & *bit != 0 && previous & *bit == 0)
+        .map(|(_, key)| *key)
+        .collect()
+}
+
+/// Controller input for the panel. The chord opens and closes it; while it is
+/// open, the D-pad and A/B drive the same actions as the keyboard. Physical
+/// pad input is muted in `victory-hle` while the panel is open so these presses
+/// do not also move the player.
+fn poll_pad() {
+    let released = crate::MENU_RELEASES_INPUT.load(Ordering::Relaxed);
+    let Some(buttons) = pad_buttons() else {
+        if let Ok(mut was) = pad_previous().lock() {
+            *was = PadPrevious::default();
+        }
+        return;
+    };
+    let Ok(mut was) = pad_previous().lock() else {
+        return;
+    };
+    let chord = buttons & PAD_CHORD == PAD_CHORD;
+    if !released {
+        if chord && !was.chord {
+            victory_mods::menu::key(Key::F8);
+            victory_mods::menu::autosave();
+        }
+        if victory_mods::menu::visible() {
+            for key in pad_edges(buttons, was.buttons) {
+                victory_mods::menu::key(key);
+                victory_mods::menu::autosave();
+            }
+        }
+    }
+    was.buttons = buttons;
+    was.chord = chord;
+}
+
 fn poll_keys() {
-    let Ok(mut was) = previous().lock() else { return };
+    let Ok(mut was) = previous().lock() else {
+        return;
+    };
     for (index, (vk, key)) in KEYS.iter().enumerate() {
         // SAFETY: GetAsyncKeyState only reads keyboard state.
         let down = unsafe { GetAsyncKeyState(*vk) } < 0;
@@ -311,10 +396,10 @@ fn gdi_rows(picture: &mut [u8], w: u32, h: u32, rows: &[modart::Row], lay: &moda
             },
             ..Default::default()
         };
-        if let Ok(dib) = CreateDIBSection(Some(screen), &local, DIB_RGB_COLORS, &mut bits, None, 0) {
+        if let Ok(dib) = CreateDIBSection(Some(screen), &local, DIB_RGB_COLORS, &mut bits, None, 0)
+        {
             if !bits.is_null() {
-                let target =
-                    std::slice::from_raw_parts_mut(bits as *mut u8, (w * h * 4) as usize);
+                let target = std::slice::from_raw_parts_mut(bits as *mut u8, (w * h * 4) as usize);
                 for i in (0..(w * h * 4) as usize).step_by(4) {
                     target[i] = picture[i + 2];
                     target[i + 1] = picture[i + 1];
@@ -581,6 +666,7 @@ impl ModPanel {
         format: DXGI_FORMAT,
     ) {
         poll_keys();
+        poll_pad();
         // F5 while the panel is open hands the mouse and keyboard to the title
         // and takes them back; the panel stays up either way, so the same key
         // can be used to look at what the menu is doing to the game.
@@ -599,9 +685,9 @@ impl ModPanel {
             crate::MENU_RELEASES_INPUT.store(false, Ordering::Relaxed);
         }
         self.release_was_down = f5;
-        // While this panel is up it owns the keyboard and the mouse, so the
-        // title sees neither arrows nor clicks (a click in the panel would
-        // otherwise be LMB = RT under `VICTORY_KBM_GTA`) nor mouse look. The
+        // While this panel is up it owns the keyboard, mouse and physical pad,
+        // so the title sees neither arrows, clicks nor controller navigation
+        // (a click would otherwise be LMB = RT under `VICTORY_KBM_GTA`). The
         // flag is Hydra's own, the one its menu used. Closed, nothing is
         // suppressed.
         crate::SETTINGS_MENU_OPEN.store(victory_mods::menu::visible(), Ordering::Relaxed);
@@ -640,7 +726,9 @@ impl ModPanel {
             return;
         }
         modsettings::sync(menu);
-        let Some(order) = swap_order(format) else { return };
+        let Some(order) = swap_order(format) else {
+            return;
+        };
         if right_clicked() {
             victory_mods::menu::key(Key::Esc);
             victory_mods::menu::autosave();
@@ -668,7 +756,10 @@ impl ModPanel {
         let unit = base * factor;
         let panel_w = ((378.0 * unit).round().max(64.0) as u32).min(width.max(64));
         let lay = modart::layout(panel_w, height, &lines, unit);
-        let panel_h = (lay.panel_h as u32).max(1).min(height.saturating_sub(24)).max(1);
+        let panel_h = (lay.panel_h as u32)
+            .max(1)
+            .min(height.saturating_sub(24))
+            .max(1);
 
         let size = (panel_w, panel_h);
         let stale = self
@@ -683,7 +774,9 @@ impl ModPanel {
             self.surface = Surface::new(host, size, format);
             self.painted = None;
         }
-        let Some(surface) = self.surface.as_mut() else { return };
+        let Some(surface) = self.surface.as_mut() else {
+            return;
+        };
 
         // The box's size, not the screen's: this rectangle is the drag handle.
         drag_box(panel_w, panel_h, width, height);
@@ -726,12 +819,7 @@ impl ModPanel {
         if self.painted.as_deref() != Some(key.as_str()) {
             // Chrome without type: GDI writes the type over it afterwards.
             let mut picture = modart::rasterise_chrome(panel_w, panel_h, &lines, unit);
-            modart::draw_header(
-                &mut picture,
-                panel_w as usize,
-                panel_h as usize,
-                frame,
-            );
+            modart::draw_header(&mut picture, panel_w as usize, panel_h as usize, frame);
             modart::draw_particles(
                 &mut picture,
                 panel_w as usize,
@@ -749,7 +837,6 @@ impl ModPanel {
     }
 }
 
-
 #[cfg(test)]
 mod dump {
     /// Renders chrome plus the GDI typeface to a raw file, without the title.
@@ -765,7 +852,12 @@ mod dump {
         let h = lay.panel_h as u32;
         let mut px = super::modart::rasterise_chrome(w, h, &lines, unit);
         super::modart::draw_header(&mut px, w as usize, h as usize, 0);
-        super::modart::draw_particles(&mut px, w as usize, h as usize, lay.header_h.max(0) as usize);
+        super::modart::draw_particles(
+            &mut px,
+            w as usize,
+            h as usize,
+            lay.header_h.max(0) as usize,
+        );
         super::modart::draw_border(&mut px, w as usize, h as usize);
         super::paint_text(&mut px, w, h, &lines, unit);
         let dir = std::env::temp_dir();
@@ -814,7 +906,9 @@ impl HudPanel {
         if toast.is_none() && (victory_mods::menu::visible() || !fps_on) {
             return;
         }
-        let Some(order) = swap_order(format) else { return };
+        let Some(order) = swap_order(format) else {
+            return;
+        };
         self.frames += 1;
         let elapsed = self.since.elapsed();
         if elapsed >= std::time::Duration::from_millis(200) {
@@ -894,7 +988,9 @@ impl HudPanel {
             self.surface = Surface::new(host, size, format);
             self.painted = None;
         }
-        let Some(surface) = self.surface.as_mut() else { return };
+        let Some(surface) = self.surface.as_mut() else {
+            return;
+        };
         let key = format!("{}/{}/{toast:?}", lay.scale, self.seq);
         if self.painted.as_deref() != Some(key.as_str()) {
             let mut picture = if toast.is_some() {
@@ -936,6 +1032,50 @@ impl HudPanel {
     }
 }
 
+#[cfg(test)]
+mod pad_input {
+    use super::*;
+
+    #[test]
+    fn dpad_and_face_buttons_map_to_menu_keys() {
+        let keys = pad_edges(
+            XINPUT_GAMEPAD_DPAD_UP
+                | XINPUT_GAMEPAD_DPAD_DOWN
+                | XINPUT_GAMEPAD_DPAD_LEFT
+                | XINPUT_GAMEPAD_DPAD_RIGHT
+                | XINPUT_GAMEPAD_A
+                | XINPUT_GAMEPAD_B,
+            0,
+        );
+        assert_eq!(
+            keys,
+            vec![
+                Key::Up,
+                Key::Down,
+                Key::Left,
+                Key::Right,
+                Key::Enter,
+                Key::Esc,
+            ]
+        );
+    }
+
+    #[test]
+    fn held_buttons_do_not_repeat() {
+        assert!(pad_edges(XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_A).is_empty());
+        assert_eq!(pad_edges(XINPUT_GAMEPAD_A, 0), vec![Key::Enter]);
+    }
+
+    #[test]
+    fn opening_chord_needs_both_shoulders() {
+        assert_eq!(
+            PAD_CHORD,
+            XINPUT_GAMEPAD_LEFT_SHOULDER | XINPUT_GAMEPAD_RIGHT_SHOULDER
+        );
+        assert_ne!(XINPUT_GAMEPAD_LEFT_SHOULDER & PAD_CHORD, PAD_CHORD);
+        assert_eq!(PAD_CHORD & PAD_CHORD, PAD_CHORD);
+    }
+}
 
 #[cfg(test)]
 mod dump_hud {
@@ -947,22 +1087,43 @@ mod dump_hud {
         }
         let scale = 3;
         let lines = vec![
-            victory_mods::menu::Line { text: "59 FPS".to_owned(), right: String::new(), kind: victory_mods::menu::Kind::Title },
-            victory_mods::menu::Line { text: "FRAME 16.9 MS".to_owned(), right: String::new(), kind: victory_mods::menu::Kind::Note },
-            victory_mods::menu::Line { text: "AVG 58  MIN 41  MAX 62".to_owned(), right: String::new(), kind: victory_mods::menu::Kind::Note },
+            victory_mods::menu::Line {
+                text: "59 FPS".to_owned(),
+                right: String::new(),
+                kind: victory_mods::menu::Kind::Title,
+            },
+            victory_mods::menu::Line {
+                text: "FRAME 16.9 MS".to_owned(),
+                right: String::new(),
+                kind: victory_mods::menu::Kind::Note,
+            },
+            victory_mods::menu::Line {
+                text: "AVG 58  MIN 41  MAX 62".to_owned(),
+                right: String::new(),
+                kind: victory_mods::menu::Kind::Note,
+            },
         ];
         let lay = super::modart::hud_layout(&lines, scale);
         let (w, h) = (lay.panel_w as u32, lay.panel_h as u32);
-        let history: Vec<f32> = (0..40).map(|i| 52.0 + (i as f32 * 0.7).sin() * 8.0).collect();
+        let history: Vec<f32> = (0..40)
+            .map(|i| 52.0 + (i as f32 * 0.7).sin() * 8.0)
+            .collect();
         let mut px = super::modart::rasterise_hud(w, h, &history, lines.len(), scale);
-        let rows: Vec<super::modart::Row> = lines.iter().map(|l| super::modart::Row { line: 0, text: l.text.clone(), right: String::new(), kind: l.kind }).collect();
+        let rows: Vec<super::modart::Row> = lines
+            .iter()
+            .map(|l| super::modart::Row {
+                line: 0,
+                text: l.text.clone(),
+                right: String::new(),
+                kind: l.kind,
+            })
+            .collect();
         super::gdi_rows(&mut px, w, h, &rows, &lay);
         let dir = std::env::temp_dir();
         std::fs::write(dir.join("modhud.rgba"), &px).unwrap();
         std::fs::write(dir.join("modhud.size"), format!("{w} {h}")).unwrap();
     }
 }
-
 
 #[cfg(test)]
 mod dump_hydra {
@@ -990,13 +1151,28 @@ mod dump_hydra {
         let h = lay.panel_h as u32;
         let mut px = super::modart::rasterise_chrome(w, h, &lines, unit);
         super::modart::draw_header(&mut px, w as usize, h as usize, 0);
-        super::modart::draw_particles(&mut px, w as usize, h as usize, lay.header_h.max(0) as usize);
+        super::modart::draw_particles(
+            &mut px,
+            w as usize,
+            h as usize,
+            lay.header_h.max(0) as usize,
+        );
         super::modart::draw_border(&mut px, w as usize, h as usize);
         super::paint_text(&mut px, w, h, &lines, unit);
         let dir = std::env::temp_dir();
         std::fs::write(dir.join("modhydra.rgba"), &px).unwrap();
         std::fs::write(dir.join("modhydra.size"), format!("{w} {h}")).unwrap();
-        std::fs::write(dir.join("modhydra.lines"), lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("
-")).unwrap();
+        std::fs::write(
+            dir.join("modhydra.lines"),
+            lines
+                .iter()
+                .map(|l| l.text.as_str())
+                .collect::<Vec<_>>()
+                .join(
+                    "
+",
+                ),
+        )
+        .unwrap();
     }
 }

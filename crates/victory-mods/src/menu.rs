@@ -376,8 +376,12 @@ impl Menu {
     /// are skipped, so a file from another version does no harm.
     pub fn apply_settings(&mut self, text: &str) {
         for line in text.lines() {
-            let Some((kind, rest)) = line.split_once(' ') else { continue };
-            let Some((name, value)) = rest.split_once('=') else { continue };
+            let Some((kind, rest)) = line.split_once(' ') else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once('=') else {
+                continue;
+            };
             match kind {
                 "toggle" => {
                     if let Some(slot) = self.toggles.get_mut(name) {
@@ -398,7 +402,9 @@ impl Menu {
 
     /// Reads the saved settings, if there are any.
     fn load(&mut self) {
-        let Ok(text) = std::fs::read_to_string(Self::settings_path()) else { return };
+        let Ok(text) = std::fs::read_to_string(Self::settings_path()) else {
+            return;
+        };
         self.apply_settings(&text);
     }
 
@@ -887,6 +893,8 @@ pub fn install_default() {
     menu.add_page(
         Page::new("Keys")
             .with(Entry::Note("F8 opens this panel, F7 the FPS box"))
+            .with(Entry::Note("controller: LB+RB opens, D-pad moves"))
+            .with(Entry::Note("controller: A accepts, B goes back"))
             .with(Entry::Note("up and down move the cursor"))
             .with(Entry::Note("enter or click opens a page"))
             .with(Entry::Note("enter or click flips a switch"))
@@ -927,7 +935,10 @@ pub fn install_default() {
     );
     menu.choices.insert(
         "overlay.corner",
-        (&["top left", "top right", "bottom left", "bottom right"][..], 0),
+        (
+            &["top left", "top right", "bottom left", "bottom right"][..],
+            0,
+        ),
     );
     menu.choices.insert(
         "overlay.size",
@@ -1082,17 +1093,17 @@ pub fn refresh_readouts() {
         },
     );
     menu.set_readout("scan", crate::scan::status());
-    menu.set_readout(
-        "build",
-        concat!("v", env!("CARGO_PKG_VERSION"), " hydra"),
-    );
+    menu.set_readout("build", concat!("v", env!("CARGO_PKG_VERSION"), " hydra"));
     menu.set_readout("uptime", uptime());
 }
 
 /// How long this process has been running, as minutes and seconds.
 fn uptime() -> String {
     static START: OnceLock<std::time::Instant> = OnceLock::new();
-    let seconds = START.get_or_init(std::time::Instant::now).elapsed().as_secs();
+    let seconds = START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs();
     format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
@@ -1315,15 +1326,25 @@ mod tests {
         fresh.apply_settings(&text);
         assert!(!fresh.toggle("one"));
         assert!(fresh.toggle("two"));
-        assert_eq!(fresh.choice("size"), Some("b"), "a choice is saved by its label");
+        assert_eq!(
+            fresh.choice("size"),
+            Some("b"),
+            "a choice is saved by its label"
+        );
 
         // A file from another build, or a damaged one, does no harm.
-        fresh.apply_settings("toggle nope=1
+        fresh.apply_settings(
+            "toggle nope=1
 choice nope=z
 bogus
 choice size=gone
-");
-        assert_eq!(fresh.choice("size"), Some("b"), "an unknown label keeps the setting");
+",
+        );
+        assert_eq!(
+            fresh.choice("size"),
+            Some("b"),
+            "an unknown label keeps the setting"
+        );
     }
 
     #[test]

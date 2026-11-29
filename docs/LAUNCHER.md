@@ -35,6 +35,12 @@ victory.exe run <game folder>\game_scarlett_master.exe --console series-x --exec
 with its working directory set to `runtime\`, then closes itself. The runtime
 loads the menu and the saved menu settings from `%LOCALAPPDATA%\VIctory\menu.cfg`.
 
+The game accepts XInput controllers directly. In the menu, **LB + RB** opens or
+closes it, the **D-pad** moves or changes a choice, **A** accepts, and **B**
+goes back or closes. The launch profile also sets `VICTORY_KBM_GTA=1`, so a
+keyboard and mouse can drive the GTA-style stand-in pad when no controller is
+connected.
+
 ## Detection and updates
 
 On startup the launcher reads `launcher.toml` and checks four things:
@@ -100,8 +106,8 @@ executable (no console), so
 3. Create and push the tag:
 
 ```powershell
-git tag v0.3.0
-git push origin v0.3.0
+git tag vX.Y.Z
+git push origin vX.Y.Z
 ```
 
 The `Release` workflow builds `victory.exe` and the launcher, downloads the

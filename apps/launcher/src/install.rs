@@ -80,6 +80,10 @@ const HYDRA_PROFILE: &[(&str, &str)] = &[
     ("VICTORY_SKIP_RT_TRACE", "1"),
     ("VICTORY_SKIP_RT_SKIN", "1"),
     ("VICTORY_FPS_LINE", "1"),
+    // GTA-style keyboard + mouse stand-in pad. A physical XInput pad is
+    // still used directly; this keeps keyboard-only players on the same
+    // controller layout as the game.
+    ("VICTORY_KBM_GTA", "1"),
     ("VICTORY_FRAME_INTERVAL_MS", "0"),
     ("VICTORY_OUTPUT", "3840x2160"),
     ("VICTORY_RENDER_SCALE", "0.667"),
@@ -324,6 +328,12 @@ mod tests {
             .find(|(name, _)| *name == "VICTORY_FRAME_INTERVAL_MS")
             .and_then(|(_, value)| value);
         assert_eq!(frame, Some(std::ffi::OsStr::new("0")));
+
+        let kbm = command
+            .get_envs()
+            .find(|(name, _)| *name == "VICTORY_KBM_GTA")
+            .and_then(|(_, value)| value);
+        assert_eq!(kbm, Some(std::ffi::OsStr::new("1")));
 
         let output = command
             .get_envs()

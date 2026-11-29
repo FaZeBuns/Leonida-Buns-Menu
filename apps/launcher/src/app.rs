@@ -543,6 +543,9 @@ impl LauncherApp {
                         keybind(ui, "F1 / F8", "Open / close menu");
                         keybind(ui, "Arrows + Enter", "Move and accept");
                         keybind(ui, "Esc / Backspace", "Back / close menu");
+                        keybind(ui, "LB + RB", "Open / close menu (controller)");
+                        keybind(ui, "D-pad + A", "Move and accept (controller)");
+                        keybind(ui, "B", "Back / close menu (controller)");
                         keybind(ui, "F5", "God mode");
                         keybind(ui, "F6", "No-clip");
                         keybind(ui, "F7", "FPS overlay");
