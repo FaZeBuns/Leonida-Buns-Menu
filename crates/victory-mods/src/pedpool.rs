@@ -2364,16 +2364,34 @@ struct VehicleHit {
     distance: f32,
 }
 
-fn entity_world_pos(image: usize, entity: usize) -> Option<[f32; 3]> {
-    if let Some(guid) = guid_of(image, entity)
-        && let Some(pos) = entity_coords_native(image, guid)
-    {
-        return Some(pos);
+/// Reads an entity's 64-bit model key directly from `CEntity->CBaseModelInfo + 0x60`
+/// with **zero** `fwScriptGuid` pool allocation (safe to call in pool loops).
+pub(crate) fn entity_model_key_raw(entity: usize) -> Option<u64> {
+    if entity < 0x1_0000 {
+        return None;
     }
+    let model_info = u64_at(entity + 0x20)? as usize;
+    if model_info < 0x1_0000 {
+        return None;
+    }
+    let key = u64_at(model_info + 0x60)?;
+    (key != 0).then_some(key)
+}
+
+/// Reads an entity's world position directly from `CEntity` without allocating
+/// a `fwScriptGuid` slot (safe to call across 500+ pool entries).
+pub(crate) fn entity_world_pos_raw(image: usize, entity: usize) -> Option<[f32; 3]> {
     entity_pos(image, entity).or_else(|| read_pos(entity + 0x70))
 }
 
+fn entity_world_pos(image: usize, entity: usize) -> Option<[f32; 3]> {
+    entity_world_pos_raw(image, entity)
+}
+
 pub(crate) fn entity_model_key(image: usize, entity: usize) -> Option<u64> {
+    if let Some(key) = entity_model_key_raw(entity) {
+        return Some(key);
+    }
     let guid = guid_of(image, entity)?;
     let mut args = [guid[0], guid[1]];
     let key = invoke_slots(image, GET_ENTITY_MODEL_RVA, &mut args, 1)[0];
@@ -2431,15 +2449,18 @@ fn nearby_vehicle_hits(image: usize) -> Vec<VehicleHit> {
     let Some(ped) = player_ped(image) else {
         return Vec::new();
     };
-    let Some(origin) = entity_world_pos(image, ped) else {
+    let Some(origin) = entity_world_pos_raw(image, ped) else {
         return Vec::new();
     };
     let mut hits = Vec::new();
     for vehicle in nearby_vehicles(image) {
-        if vehicle == ped || !is_entity_vehicle(image, vehicle) {
+        if vehicle == ped {
             continue;
         }
-        let Some(pos) = entity_world_pos(image, vehicle) else {
+        // Never call `guid_of` / `is_entity_vehicle` inside this pool loop:
+        // `entity_make_ref` (`0x2A6520`) allocates in the `fwScriptGuid` pool
+        // (`0x098F84A0`), and scanning 400+ vehicles exhausted it (`0xD3BBEF` int3).
+        let Some(pos) = entity_world_pos_raw(image, vehicle) else {
             continue;
         };
         let dx = pos[0] - origin[0];
@@ -2451,7 +2472,7 @@ fn nearby_vehicle_hits(image: usize) -> Vec<VehicleHit> {
         }
         hits.push(VehicleHit {
             entity: vehicle,
-            model: entity_model_key(image, vehicle),
+            model: entity_model_key_raw(vehicle),
             distance,
         });
     }

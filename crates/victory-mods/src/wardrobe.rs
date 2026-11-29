@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use crate::menu::{self, Entry, Page};
 use crate::pedpool::{
-    POOL_RVA, entity_model_key, guid_of, invoke_slots, live_pool_items, notify, player_ped,
-    player_spawn_pose, warp_entity_ref_no_offset,
+    POOL_RVA, entity_model_key, entity_model_key_raw, entity_world_pos_raw, guid_of, invoke_slots,
+    live_pool_items, notify, player_ped, player_spawn_pose, warp_entity_ref_no_offset,
 };
 use crate::player;
 use crate::scriptvm::{SpawnKind, start_spawn};
@@ -65,6 +65,10 @@ const REMOVE_PED_CLOTHING_ITEM_RVA: usize = 0x03E8_F1D0;
 const RESET_PED_OUTFIT_RVA: usize = 0x03E8_F280;
 /// `_0x96E960A6566F49B5(ped, outfitHash)` -> `[3 -> 1]` (applies outfit hash).
 const APPLY_PED_OUTFIT_RVA: usize = 0x03E8_3DB0;
+/// `_0x0D705C30D6E46F42(ped, outfitHash, p2, flags)` -> `[5 -> 1]` (resolves
+/// model outfit via `0x027946F0` and applies directly to live `CPed` wardrobe
+/// via `0x03997E50` + `0x03E987A0`).
+const EQUIP_PED_OUTFIT_LIVE_RVA: usize = 0x03E8_F640;
 
 /// `KNOCK_OFF_PED_PROP(ped, b1, b2, b3, b4)` -> `[6 -> 0]`.
 const KNOCK_OFF_PED_PROP_RVA: usize = 0x04BD_25E0;
@@ -443,17 +447,24 @@ fn read_worn_items(image: usize, ped: usize) -> Vec<u32> {
             if chunk_ptr < 0x1_0000 {
                 continue;
             }
-            let Some(entry_ptr) = read_usize(chunk_ptr + in_chunk * 0x28) else {
-                continue;
-            };
-            if entry_ptr < 0x1_0000 {
-                continue;
-            }
-            if let Some(cat_hash) = read_u32(entry_ptr + 0x50)
+            let slot_base = chunk_ptr + in_chunk * 0x28;
+            if let Some(entry_ptr) = read_usize(slot_base)
+                && entry_ptr >= 0x1_0000
+                && let Some(cat_hash) = read_u32(entry_ptr + 0x50)
                 && cat_hash != 0
                 && !items.contains(&cat_hash)
             {
                 items.push(cat_hash);
+            }
+            // Specific equipped garment/shirt item hash at `*(usize*)(slot + 8) + 0`
+            // (reversed from `0x027A9C86`).
+            if let Some(item_info_ptr) = read_usize(slot_base + 8)
+                && item_info_ptr >= 0x1_0000
+                && let Some(item_hash) = read_u32(item_info_ptr)
+                && item_hash != 0
+                && !items.contains(&item_hash)
+            {
+                items.push(item_hash);
             }
         }
     }
@@ -582,11 +593,18 @@ fn perschar_model_key(image: usize, char_hash: u32) -> Option<u64> {
 
 fn apply_outfit_hash(image: usize, ped_guid: [u64; 2], outfit_hash: u32) -> bool {
     let mut ok = false;
+    // 1. Apply directly to the live `CPed` wardrobe via `0x03E8F640` (`0x03E986C0`).
+    let mut live_args = [ped_guid[0], ped_guid[1], outfit_hash as u64, 0, 0];
+    let live_res = invoke_slots(image, EQUIP_PED_OUTFIT_LIVE_RVA, &mut live_args, 1)[0];
+    if live_res != 0 {
+        ok = true;
+    }
+    // 2. Also update the persistent character outfit & fallback applier.
     if let Some(char_hash) = player_perschar_hash(image, ped_guid) {
         let mut args = [char_hash as u64, outfit_hash as u64];
         invoke_slots(image, SET_PERSCHAR_OUTFIT_RVA, &mut args, 0);
         crate::scan::log(&format!(
-            "wardrobe: _SET_PERSCHAR_OUTFIT(char=0x{char_hash:08X}, outfit=0x{outfit_hash:08X})"
+            "wardrobe: applied outfit 0x{outfit_hash:08X} (live={live_res:#x}, perschar=0x{char_hash:08X})"
         ));
         ok = true;
     }
@@ -745,17 +763,25 @@ fn handle_strip_toggle(image: usize, strip: bool) -> String {
         }
     }
 
-    let worn = read_worn_items(image, ped);
-    for &item_hash in &worn {
-        remove_clothing_item(image, ped_guid, item_hash);
+    // Run two passes: removing an outer garment/category can expose an inner
+    // layer (such as Jason's shirt) on the second read.
+    let mut total_removed = 0usize;
+    for _pass in 0..2 {
+        let worn = read_worn_items(image, ped);
+        if worn.is_empty() {
+            break;
+        }
+        total_removed += worn.len();
+        for &hash in &worn {
+            remove_clothing_item(image, ped_guid, hash);
+        }
     }
     knock_off_props(image, ped_guid);
     st.stripped = true;
     refresh_readouts(image, ped, &mut st);
 
     let msg = format!(
-        "stripped {} clothing item(s) + props (toggle OFF to restore)",
-        worn.len()
+        "stripped {total_removed} clothing slot(s)/item(s) + props (toggle OFF to restore)"
     );
     crate::scan::log(&format!("wardrobe: {msg}"));
     notify(msg.clone());
@@ -995,25 +1021,21 @@ fn handle_swap_nearest_ped(image: usize) -> String {
     let Some(player) = player_ped(image) else {
         return "no player ped yet".to_owned();
     };
-    let Some(p_guid) = guid_of(image, player) else {
-        return "could not resolve player ref".to_owned();
-    };
-    let Some(p_pos) = crate::pedpool::entity_coords_native(image, p_guid) else {
+    let Some(p_pos) = entity_world_pos_raw(image, player) else {
         return "could not read player position".to_owned();
     };
 
+    // Never call `guid_of` inside the ped pool loop (avoids exhausting the
+    // `fwScriptGuid` pool at `0x098F84A0`).
     let mut best: Option<(f32, u64)> = None;
     for ped in live_pool_items(image, POOL_RVA) {
         if ped == player {
             continue;
         }
-        let Some(key) = entity_model_key(image, ped) else {
+        let Some(key) = entity_model_key_raw(ped) else {
             continue;
         };
-        let Some(g) = guid_of(image, ped) else {
-            continue;
-        };
-        let Some(pos) = crate::pedpool::entity_coords_native(image, g) else {
+        let Some(pos) = entity_world_pos_raw(image, ped) else {
             continue;
         };
         let d = ((pos[0] - p_pos[0]).powi(2)
