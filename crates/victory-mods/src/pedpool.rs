@@ -1802,15 +1802,27 @@ const GET_WAYPOINT_RVA: usize = 0x44_F6450;
 const SET_COORDS_RVA: usize = 0x3C1_3760;
 /// `nat_SET_ENTITY_INVINCIBLE(ctx)`.
 const SET_INVINCIBLE_RVA: usize = 0x3C1_4370;
-/// `nat_GET_CLOSEST_VEHICLE(ctx)`: coords, radius, model, flags -> GUID.
-const CLOSEST_VEHICLE_RVA: usize = 0x4A8_24C0;
-/// `nat_CREATE_VEHICLE(ctx)`: model, x, y, z, heading, isNetwork -> handle.
+/// `nat_CREATE_VEHICLE(ctx)`: model **index**, x, y, z, heading, isNetwork
+/// -> handle. The title's factory indexes its model table with this value, so a
+/// 32-bit name hash must be resolved to the table index first.
 const CREATE_VEHICLE_RVA: usize = 0x3C1_0090;
-/// Wide enough to cover the whole loaded map instead of only the nearby block.
-const VEHICLE_SEARCH_RADIUS: f32 = 10_000.0;
-/// `GET_CLOSEST_VEHICLE` flags: cars and motorbikes only. Passing zero made
-/// the engine accept non-vehicle entities whose physical component is null.
-const VEHICLE_ONLY_FLAGS: u32 = 70;
+/// `nat_GET_PED_NEARBY_VEHICLES(ctx)`: ped GUID, vector out. The wrapper fills
+/// a vector of vehicle GUIDs; it is safer than `GET_CLOSEST_VEHICLE`, whose
+/// internal filter dereferences a null entity for some ambient proxies.
+const NEARBY_VEHICLES_RVA: usize = 0x4BC_B6A0;
+/// `nat_IS_ENTITY_A_VEHICLE(ctx)`: entity GUID -> bool.
+const IS_ENTITY_VEHICLE_RVA: usize = 0x3C0_D8E0;
+/// `GetModelInfoByHash(hash, &index, 0)` -> the model-info entry, or null.
+const MODEL_INFO_BY_HASH_RVA: usize = 0x039C_CC50;
+/// The model-info array's base and count, read from `GetModelInfoByHash`.
+const MODEL_INFO_RVA: usize = 0x0916_5B98;
+const MODEL_INFO_COUNT_RVA: usize = 0x0918_7418;
+const MODEL_INFO_STRIDE: usize = 0x940;
+const MODEL_INFO_HASH: usize = 0x4C8;
+/// `nat_REQUEST_MODEL(ctx)`: model key in the first argument.
+const REQUEST_MODEL_RVA: usize = 0x446_1060;
+/// `nat_IS_MODEL_VALID(ctx)`: model key -> bool.
+const IS_MODEL_VALID_RVA: usize = 0x445_F9B0;
 /// `nat_GET_ENTITY_MODEL(ctx)`: entity -> the 64-bit model key.
 const GET_ENTITY_MODEL_RVA: usize = 0x3C0_A460;
 /// `nat_SET_VEHICLE_FIXED(ctx)`: vehicle.
@@ -1895,8 +1907,62 @@ fn warp_entity(image: usize, entity: usize, pos: [f32; 3]) -> bool {
     true
 }
 
+/// Resolves a catalog name hash to the title's model-table index. The factory
+/// behind `CREATE_VEHICLE` indexes that table directly, so passing the name
+/// hash (as older GTA titles accept) walks off the table and crashes.
+fn model_index(image: usize, hash: u32, key: Option<u64>) -> Option<u32> {
+    let count = u32_at(image + MODEL_INFO_COUNT_RVA)?;
+    if count == 0 || count > 200_000 {
+        say(format!("car: implausible model count {count}"));
+        return None;
+    }
+    // SAFETY: the address is the title's own model-info lookup; it writes only
+    // the single index we hand it.
+    let lookup: unsafe extern "system" fn(u32, *mut u32, u8) -> usize =
+        unsafe { std::mem::transmute(image + MODEL_INFO_BY_HASH_RVA) };
+    let base = image + MODEL_INFO_RVA;
+    let candidates = [
+        Some(hash),
+        key.map(|value| value as u32),
+        key.map(|value| (value >> 32) as u32),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        if candidate == 0 {
+            continue;
+        }
+        let mut index = 0u32;
+        // SAFETY: model lookup takes the hash, an out-index and a flag.
+        let entry = unsafe { lookup(candidate, &mut index, 0) };
+        let expected = base + index as usize * MODEL_INFO_STRIDE;
+        if entry == expected
+            && (index as usize) < count as usize
+            && u32_at(entry + MODEL_INFO_HASH) == Some(candidate)
+        {
+            say(format!(
+                "car: {candidate:#010X} is model index {index} of {count}"
+            ));
+            return Some(index);
+        }
+    }
+    say(format!("car: {hash:#010X} has no model-table index"));
+    None
+}
+
+fn model_valid(image: usize, key: u64) -> bool {
+    let mut args = [0u8; 0x20];
+    args[..8].copy_from_slice(&key.to_le_bytes());
+    invoke(image, IS_MODEL_VALID_RVA, &mut args, 1)[0] != 0
+}
+
+fn request_model(image: usize, key: u64) {
+    let mut args = [0u8; 0x20];
+    args[..8].copy_from_slice(&key.to_le_bytes());
+    invoke(image, REQUEST_MODEL_RVA, &mut args, 1);
+}
+
 /// Creates a vehicle at `pos` with the engine's own `CREATE_VEHICLE` wrapper.
-/// The model has to be streamed already; a zero return means it was not.
+/// `model` is a model-table index, not a name hash. A zero return means the
+/// model has not finished streaming yet.
 fn create_vehicle(image: usize, model: u32, pos: [f32; 3], heading: f32) -> u64 {
     let mut args = [0u8; 0x40];
     args[..4].copy_from_slice(&model.to_le_bytes());
@@ -2042,48 +2108,6 @@ fn camera_axes(image: usize, ped_pos: [f32; 3], last: Option<[[f32; 3]; 2]>) -> 
     Some([right, forward])
 }
 
-/// Brings the closest vehicle to the player, through the engine's own lookup and
-/// then the same warp that moves the player.
-fn bring_vehicle(image: usize) -> bool {
-    let Some(ped) = player_ped(image) else { return false };
-    let Some(pos) = read_pos(ped + 0x70) else { return false };
-    let Some(rows) = ped_basis(ped) else { return false };
-    let mut args = [0u8; 0x40];
-    args[..12].copy_from_slice(&[
-        pos[0].to_le_bytes(),
-        pos[1].to_le_bytes(),
-        pos[2].to_le_bytes(),
-    ]
-    .concat());
-    args[0x10..0x14].copy_from_slice(&VEHICLE_SEARCH_RADIUS.to_le_bytes());
-    // 0x18 stays zero: any model.
-    args[0x20..0x24].copy_from_slice(&VEHICLE_ONLY_FLAGS.to_le_bytes());
-    let guid = invoke(image, CLOSEST_VEHICLE_RVA, &mut args, 6);
-    if guid == [0u8; 16] {
-        say("car: the engine found no vehicle in the loaded world".to_owned());
-        return false;
-    }
-    // SAFETY: the resolver takes a GUID and returns the entity, or null.
-    let resolve: unsafe extern "system" fn(*const u8) -> usize =
-        unsafe { std::mem::transmute(image + ENTITY_FROM_GUID_RVA) };
-    let vehicle = unsafe { resolve(guid.as_ptr()) };
-    if vehicle == 0 {
-        say("car: the GUID did not resolve to an entity".to_owned());
-        return false;
-    }
-    if vehicle == ped {
-        say("car: the lookup returned your own ped, not a vehicle".to_owned());
-        return false;
-    }
-    let forward = rows[1];
-    let target = [
-        pos[0] + forward[0] * 6.0,
-        pos[1] + forward[1] * 6.0,
-        pos[2] + 0.5,
-    ];
-    warp_entity(image, vehicle, target)
-}
-
 /// Resolves the engine's 16-byte script GUID to an entity pointer.
 fn entity_from_guid(image: usize, guid: &[u8; 16]) -> Option<usize> {
     if *guid == [0u8; 16] {
@@ -2096,51 +2120,120 @@ fn entity_from_guid(image: usize, guid: &[u8; 16]) -> Option<usize> {
     (entity != 0 && entity > 0x1_0000).then_some(entity)
 }
 
-/// The engine's nearest vehicle lookup, optionally filtered to a model hash.
-fn lookup_vehicle(image: usize, radius: f32, model: u32) -> Option<usize> {
-    let ped = player_ped(image)?;
-    let pos = entity_pos(image, ped).or_else(|| read_pos(ped + 0x70))?;
-    let mut args = [0u8; 0x40];
-    args[..12].copy_from_slice(
-        &[
-            pos[0].to_le_bytes(),
-            pos[1].to_le_bytes(),
-            pos[2].to_le_bytes(),
-        ]
-        .concat(),
-    );
-    args[0x10..0x14].copy_from_slice(&radius.to_le_bytes());
-    args[0x18..0x1C].copy_from_slice(&model.to_le_bytes());
-    args[0x20..0x24].copy_from_slice(&VEHICLE_ONLY_FLAGS.to_le_bytes());
-    let guid = invoke(image, CLOSEST_VEHICLE_RVA, &mut args, 6);
-    let vehicle = entity_from_guid(image, &guid)?;
-    (vehicle != ped).then_some(vehicle)
+/// Whether an entity is a vehicle, through the title's own type check. This is
+/// the guard that was missing before Enter: a stale GUID resolved to a null
+/// entity and `SET_PED_INTO_VEHICLE` dereferenced it.
+fn is_entity_vehicle(image: usize, entity: usize) -> bool {
+    let Some(guid) = guid_of(image, entity) else {
+        return false;
+    };
+    let mut args = [0u8; 0x20];
+    args[..16].copy_from_slice(&guid);
+    invoke(image, IS_ENTITY_VEHICLE_RVA, &mut args, 1)[0] != 0
+}
+
+/// The vehicle GUIDs the title says are near the player's ped. Unlike
+/// `GET_CLOSEST_VEHICLE`, this path does not run the filter that dereferenced a
+/// null ambient entity and took the game down.
+fn nearby_vehicles(image: usize) -> Vec<usize> {
+    let Some(ped) = player_ped(image) else {
+        return Vec::new();
+    };
+    let Some(guid) = guid_of(image, ped) else {
+        return Vec::new();
+    };
+    // The native takes a pointer to its output vector object.
+    let mut out: usize = 0;
+    let mut args = [0u8; 0x20];
+    args[..16].copy_from_slice(&guid);
+    args[0x10..0x18].copy_from_slice(&((&mut out as *mut usize) as u64).to_le_bytes());
+    invoke(image, NEARBY_VEHICLES_RVA, &mut args, 2);
+    if out < 0x1_0000 {
+        return Vec::new();
+    }
+    let count = u32_at(out + 0x08).unwrap_or(0).min(512) as usize;
+    let data = u64_at(out + 0x20).unwrap_or(0) as usize;
+    say(format!("car: nearby scan returned {count} vehicle GUID(s)"));
+    if count == 0 || data < 0x1_0000 {
+        return Vec::new();
+    }
+    let mut vehicles = Vec::with_capacity(count);
+    for index in 0..count {
+        let mut guid = [0u8; 16];
+        if !player::read_raw(data + index * 16, &mut guid) {
+            continue;
+        }
+        if let Some(vehicle) = entity_from_guid(image, &guid) {
+            vehicles.push(vehicle);
+        }
+    }
+    vehicles
+}
+
+#[derive(Clone, Copy)]
+struct VehicleHit {
+    entity: usize,
+    model: Option<u64>,
+    distance: f32,
+}
+
+fn nearby_vehicle_hits(image: usize) -> Vec<VehicleHit> {
+    let Some(ped) = player_ped(image) else {
+        return Vec::new();
+    };
+    let Some(origin) = entity_pos(image, ped).or_else(|| read_pos(ped + 0x70)) else {
+        return Vec::new();
+    };
+    let mut hits = Vec::new();
+    for vehicle in nearby_vehicles(image) {
+        if vehicle == ped || !is_entity_vehicle(image, vehicle) {
+            continue;
+        }
+        let Some(pos) = entity_pos(image, vehicle) else {
+            continue;
+        };
+        let dx = pos[0] - origin[0];
+        let dy = pos[1] - origin[1];
+        let dz = pos[2] - origin[2];
+        let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+        if !distance.is_finite() {
+            continue;
+        }
+        hits.push(VehicleHit {
+            entity: vehicle,
+            model: vehicle_model(image, vehicle),
+            distance,
+        });
+    }
+    hits.sort_by(|a, b| {
+        a.distance
+            .partial_cmp(&b.distance)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    say(format!("car: {} live vehicle(s) nearby", hits.len()));
+    hits
+}
+
+fn nearest_hit(image: usize, max_distance: f32) -> Option<VehicleHit> {
+    nearby_vehicle_hits(image)
+        .into_iter()
+        .find(|hit| hit.distance <= max_distance)
 }
 
 /// The nearest vehicle as one menu readout line.
 pub fn vehicle_nearest(image: usize) -> String {
-    let Some(vehicle) = lookup_vehicle(image, VEHICLE_SEARCH_RADIUS, 0) else {
-        return "none in the loaded world".to_owned();
+    let Some(hit) = nearest_hit(image, f32::INFINITY) else {
+        return "none nearby".to_owned();
     };
-    let distance = match (entity_pos(image, vehicle), player_ped(image).and_then(|ped| entity_pos(image, ped))) {
-        (Some(a), Some(b)) => {
-            let dx = a[0] - b[0];
-            let dy = a[1] - b[1];
-            Some((dx * dx + dy * dy).sqrt())
-        }
-        _ => None,
-    };
-    let model = vehicle_model(image, vehicle);
-    let named = model.and_then(crate::vehicles::key)
-        .map(|(class, model)| format!("{} · {}", model.name, class.name));
-    let what = named.unwrap_or_else(|| match model {
-        Some(key) => format!("model {key:#018X}"),
-        None => "unreadable model".to_owned(),
-    });
-    match distance {
-        Some(m) => format!("{what} · {m:.0} m"),
-        None => what,
-    }
+    let what = hit
+        .model
+        .and_then(crate::vehicles::key)
+        .map(|(class, model)| format!("{} · {}", model.name, class.name))
+        .unwrap_or_else(|| match hit.model {
+            Some(key) => format!("model {key:#018X}"),
+            None => "unreadable model".to_owned(),
+        });
+    format!("{what} · {:.0} m", hit.distance)
 }
 
 fn vehicle_model(image: usize, vehicle: usize) -> Option<u64> {
@@ -2157,8 +2250,8 @@ pub fn vehicle_bring(image: usize) -> String {
     let Some(ped) = player_ped(image) else {
         return "no player ped yet".to_owned();
     };
-    let Some(vehicle) = lookup_vehicle(image, VEHICLE_SEARCH_RADIUS, 0) else {
-        return "no vehicle in the loaded world".to_owned();
+    let Some(hit) = nearest_hit(image, f32::INFINITY) else {
+        return "no vehicle nearby".to_owned();
     };
     let Some(pos) = entity_pos(image, ped).or_else(|| read_pos(ped + 0x70)) else {
         return "the player position is not readable".to_owned();
@@ -2171,7 +2264,7 @@ pub fn vehicle_bring(image: usize) -> String {
         pos[1] + forward[1] * 6.0,
         pos[2] + 0.5,
     ];
-    let line = if warp_entity(image, vehicle, target) {
+    let line = if warp_entity(image, hit.entity, target) {
         "brought the nearest vehicle to your feet".to_owned()
     } else {
         "found the vehicle, but the warp was refused".to_owned()
@@ -2180,12 +2273,25 @@ pub fn vehicle_bring(image: usize) -> String {
     line
 }
 
-/// Finds the selected model anywhere in the loaded world and brings it to the
-/// player. If the model is not loaded, Spawn can create one.
-pub fn vehicle_summon(image: usize, class: &str, name: &str, hash: u32) -> String {
-    let Some(vehicle) = lookup_vehicle(image, VEHICLE_SEARCH_RADIUS, hash) else {
+/// Finds a nearby vehicle of the selected model and brings it to the player.
+/// If it is not nearby, Spawn can create one.
+pub fn vehicle_summon(
+    image: usize,
+    class: &str,
+    name: &str,
+    key: Option<u64>,
+) -> String {
+    let Some(key) = key else {
+        let line = format!("{class} {name} has no 64-bit model key; use Spawn selected");
+        notify(line.clone());
+        return line;
+    };
+    let Some(hit) = nearby_vehicle_hits(image)
+        .into_iter()
+        .find(|hit| hit.model == Some(key))
+    else {
         let line = format!(
-            "no loaded {class} {name} in the world; try Spawn selected to create one"
+            "no nearby {class} {name}; try Spawn selected to create one"
         );
         notify(line.clone());
         return line;
@@ -2204,7 +2310,7 @@ pub fn vehicle_summon(image: usize, class: &str, name: &str, hash: u32) -> Strin
         pos[1] + forward[1] * 6.0,
         pos[2] + 0.5,
     ];
-    let line = if warp_entity(image, vehicle, target) {
+    let line = if warp_entity(image, hit.entity, target) {
         format!("summoned {class} {name}")
     } else {
         format!("found {class} {name}, but the warp was refused")
@@ -2213,10 +2319,16 @@ pub fn vehicle_summon(image: usize, class: &str, name: &str, hash: u32) -> Strin
     line
 }
 
-/// Creates the selected model in front of the player. Models that have not
-/// been streamed are rejected by the engine, so fall back to a model that is
-/// already loaded and still put a brand new vehicle in the world.
-pub fn vehicle_spawn(image: usize, class: &str, name: &str, hash: u32) -> String {
+/// Creates the selected model in front of the player. The name hash is mapped
+/// to the model-table index the factory needs; the model is requested first and
+/// the game thread keeps retrying until it has streamed.
+pub fn vehicle_spawn(
+    image: usize,
+    class: &'static str,
+    name: &'static str,
+    hash: u32,
+    key: Option<u64>,
+) -> String {
     let Some(ped) = player_ped(image) else {
         return "no player ped yet".to_owned();
     };
@@ -2232,40 +2344,80 @@ pub fn vehicle_spawn(image: usize, class: &str, name: &str, hash: u32) -> String
         pos[2] + 0.5,
     ];
     let heading = forward[1].atan2(forward[0]).to_degrees();
-    let mut handle = create_vehicle(image, hash, target, heading);
-    let mut fallback = false;
-    if handle == 0 {
-        if let Some(vehicle) = lookup_vehicle(image, 500.0, 0) {
-            if let Some(key) = vehicle_model(image, vehicle) {
-                let model = crate::vehicles::key(key)
-                    .map(|(_, model)| model.hash)
-                    .unwrap_or(key as u32);
-                if model != hash {
-                    handle = create_vehicle(image, model, target, heading);
-                    fallback = handle != 0;
-                }
-            }
-        }
-    }
-    let line = if handle != 0 {
-        if fallback {
-            format!("spawned a new vehicle in front of you ({class} {name} was not streamed)")
-        } else {
-            format!("spawned {class} {name} in front of you")
-        }
-    } else {
-        format!("could not spawn {class} {name}; no loaded model was available")
+    let Some(index) = model_index(image, hash, key) else {
+        let line = format!("{class} {name} is not in this build's model table");
+        notify(line.clone());
+        return line;
     };
+    if let Some(key) = key {
+        let valid = model_valid(image, key);
+        say(format!(
+            "car: requesting {class} {name} key {key:#018X} (valid {valid}) as index {index}"
+        ));
+        request_model(image, key);
+    }
+    if create_vehicle(image, index, target, heading) != 0 {
+        let line = format!("spawned {class} {name} in front of you");
+        notify(line.clone());
+        return line;
+    }
+    if let Ok(mut slot) = SPAWN_RETRY.lock() {
+        *slot = Some(SpawnRetry {
+            index,
+            class,
+            name,
+            pos: target,
+            heading,
+            key,
+            attempts: 0,
+        });
+    }
+    let line = format!("spawning {class} {name} — waiting for the model to stream");
     notify(line.clone());
     line
 }
 
+/// Advances a pending spawn once per game frame. The model is requested again
+/// periodically in case streaming evicted it, and the factory is only called
+/// with the model-table index that `model_index` validated.
+pub fn retry_spawn(image: usize) {
+    let mut slot = match SPAWN_RETRY.lock() {
+        Ok(slot) => slot,
+        Err(_) => return,
+    };
+    let Some(retry) = slot.as_mut() else {
+        return;
+    };
+    retry.attempts = retry.attempts.saturating_add(1);
+    if retry.attempts == 1 || retry.attempts % 120 == 0 {
+        if let Some(key) = retry.key {
+            request_model(image, key);
+        }
+    }
+    if create_vehicle(image, retry.index, retry.pos, retry.heading) != 0 {
+        let line = format!("spawned {} {} in front of you", retry.class, retry.name);
+        *slot = None;
+        drop(slot);
+        crate::menu::set_readout("vehicle.status", line.clone());
+        notify(line);
+    } else if retry.attempts >= 900 {
+        let line = format!(
+            "could not spawn {} {}; its model did not finish streaming",
+            retry.class, retry.name
+        );
+        *slot = None;
+        drop(slot);
+        crate::menu::set_readout("vehicle.status", line.clone());
+        notify(line);
+    }
+}
+
 /// Repairs and washes the nearest vehicle through the title's own setters.
 pub fn vehicle_repair(image: usize) -> String {
-    let Some(vehicle) = lookup_vehicle(image, 120.0, 0) else {
+    let Some(hit) = nearest_hit(image, 120.0) else {
         return "no vehicle within 120 m to repair".to_owned();
     };
-    let Some(guid) = guid_of(image, vehicle) else {
+    let Some(guid) = guid_of(image, hit.entity) else {
         return "the nearest vehicle has no script GUID".to_owned();
     };
     let mut fixed = [0u8; 0x20];
@@ -2290,17 +2442,26 @@ pub fn vehicle_repair(image: usize) -> String {
     line
 }
 
-/// Puts the player in the nearest vehicle's driver seat.
+/// Puts the player in the nearest vehicle's driver seat. The entity is checked
+/// to be a live vehicle before the seat native is called; the old path passed a
+/// stale GUID that resolved to null inside the native and crashed.
 pub fn vehicle_enter(image: usize) -> String {
     let Some(ped) = player_ped(image) else {
         return "no player ped yet".to_owned();
     };
-    let Some(vehicle) = lookup_vehicle(image, 120.0, 0) else {
+    let Some(hit) = nearest_hit(image, 120.0) else {
         return "no vehicle within 120 m".to_owned();
     };
-    let (Some(ped_guid), Some(vehicle_guid)) = (guid_of(image, ped), guid_of(image, vehicle)) else {
+    if !is_entity_vehicle(image, hit.entity) {
+        return "the nearest vehicle is no longer a live vehicle".to_owned();
+    }
+    let (Some(ped_guid), Some(vehicle_guid)) = (guid_of(image, ped), guid_of(image, hit.entity)) else {
         return "the ped or vehicle has no script GUID".to_owned();
     };
+    say(format!(
+        "car: entering vehicle {:#x} at {:.0} m",
+        hit.entity, hit.distance
+    ));
     let mut args = [0u8; 0x40];
     args[..16].copy_from_slice(&ped_guid);
     args[16..32].copy_from_slice(&vehicle_guid);
@@ -2310,6 +2471,20 @@ pub fn vehicle_enter(image: usize) -> String {
     notify(line.clone());
     line
 }
+
+/// A spawn waiting for its model to finish streaming. The game thread advances
+/// it once per frame, so a load never blocks the game and never calls the
+/// factory with an unstreamed model.
+struct SpawnRetry {
+    index: u32,
+    class: &'static str,
+    name: &'static str,
+    pos: [f32; 3],
+    heading: f32,
+    key: Option<u64>,
+    attempts: u32,
+}
+static SPAWN_RETRY: Mutex<Option<SpawnRetry>> = Mutex::new(None);
 
 fn find_by_id(image: usize, id: u32) -> Option<(usize, usize)> {
     let pool = u64_at(image + POOL_RVA)? as usize;

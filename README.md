@@ -162,8 +162,8 @@ For how the launcher works and how releases are published, see
 - **Player tools:** god mode, no-clip, waypoint teleport, bring nearby vehicle,
   position readouts, health probe and player scans.
 - **Vehicles:** a 313-model catalog split by class, a manual nearest-vehicle
-  scan, model-key readouts, summon a matching loaded model from anywhere in
-  the world (10 km), spawn a new vehicle from a streamed model, repair/wash
+  scan, model-key readouts, summon a matching nearby loaded model, spawn the
+  selected model (the runtime requests and waits for it to stream), repair/wash
   and enter the nearest vehicle.
 - **Custom Buns Menu artwork:** the animated banner in the launcher, README and
   in-game header, plus the launcher and runtime icons.
@@ -185,8 +185,8 @@ money tools in this snapshot are a **work in progress**: the source contains
 scan/write experiments, and the drawn HUD cash value is still being connected
 to the live wallet. Do not expect a finished money hack yet. Weapons, ammo and
 clothing tools are not part of this snapshot; the vehicle catalog, summon,
-spawn, repair and enter actions are. Spawn can only create a model the game has
-already streamed; it falls back to a loaded model otherwise.
+spawn, repair and enter actions are. Spawn requests the selected model and
+waits for it to stream; the action reports when it cannot be created.
 
 For the exact build/test status, including the wider GPU suite's pre-existing
 failures, see [docs/STATUS.md](docs/STATUS.md).

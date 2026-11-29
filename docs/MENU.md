@@ -81,10 +81,10 @@ Treat them as developer tools, not a finished money hack.
 
 Weapons, ammo, model changing and clothing pages are **not** in this snapshot
 yet. The vehicle page identifies the nearest model after **Refresh nearest**,
-summons a matching model from anywhere in the loaded world (10 km), creates a
-new vehicle from a streamed model, repairs/washes one and puts the player in a
-driver seat. Creation uses the title's own `CREATE_VEHICLE`; a model that has
-not been streamed cannot be created.
+summons a matching nearby model, creates the selected model (requesting it and
+waiting for it to stream), repairs/washes one and puts the player in a driver
+seat. Creation uses the title's own `CREATE_VEHICLE` with the model-table index
+the factory expects.
 
 ### Vehicles
 
@@ -97,12 +97,12 @@ not been streamed cannot be created.
   a Summon action and a Spawn action.
 - The **Selected** readout shows the model name, the 32-bit name hash used by
   the lookup, and the 64-bit model key when the local model table has it.
-- **Summon** searches the loaded world (10 km) for the chosen model and warps
-  the first match to you. If no match is in range, the result line says so.
-- **Spawn selected** creates a new vehicle six metres in front of the player
-  using the chosen model. The model must already be streamed; if it is not, the
-  action falls back to a model the world has loaded and still creates a new car.
-  **F4** still brings the nearest vehicle regardless of model.
+- **Summon** searches the nearby loaded vehicles for the chosen model and warps
+  the first match to you. If no match is nearby, the result line says so.
+- **Spawn selected** requests the chosen model and creates it six metres in
+  front of the player once it has streamed. The status line reports when the
+  model is loading or could not be created. **F4** still brings the nearest
+  vehicle regardless of model.
 
 ## Custom banner
 

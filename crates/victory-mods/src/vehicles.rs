@@ -283,6 +283,12 @@ pub fn tick() {
 /// Runs queued vehicle work on the game thread. Called from the transform
 /// setter callback, which already owns the title's script-thread context.
 pub fn game_thread_tick() {
+    let image = crate::scan::image_base();
+    if image != 0 {
+        // A spawn whose model was still streaming when the action ran is
+        // advanced here, on the game thread, once per frame.
+        crate::pedpool::retry_spawn(image);
+    }
     if !PENDING_FLAG.load(std::sync::atomic::Ordering::Relaxed) {
         return;
     }
@@ -295,7 +301,6 @@ pub fn game_thread_tick() {
         IN_ACTION.store(false, std::sync::atomic::Ordering::SeqCst);
         return;
     };
-    let image = crate::scan::image_base();
     if image != 0 {
         match request {
             Request::Nearest => {
@@ -307,12 +312,19 @@ pub fn game_thread_tick() {
                     Action::Bring => crate::pedpool::vehicle_bring(image),
                     Action::Repair => crate::pedpool::vehicle_repair(image),
                     Action::Enter => crate::pedpool::vehicle_enter(image),
-                    Action::Summon(class, model) => {
-                        crate::pedpool::vehicle_summon(image, class.name, model.name, model.hash)
-                    }
-                    Action::Spawn(class, model) => {
-                        crate::pedpool::vehicle_spawn(image, class.name, model.name, model.hash)
-                    }
+                    Action::Summon(class, model) => crate::pedpool::vehicle_summon(
+                        image,
+                        class.name,
+                        model.name,
+                        model.key,
+                    ),
+                    Action::Spawn(class, model) => crate::pedpool::vehicle_spawn(
+                        image,
+                        class.name,
+                        model.name,
+                        model.hash,
+                        model.key,
+                    ),
                 };
                 menu::set_readout("vehicle.status", result);
                 menu::set_readout(

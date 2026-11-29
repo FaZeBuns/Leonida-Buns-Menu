@@ -697,10 +697,10 @@ fn hint(entry: &Entry) -> &'static str {
             "Model to summon; left and right change it"
         }
         Entry::Action(name) if name.starts_with("vehicle.summon.") => {
-            "Finds that model anywhere in the loaded world and brings it to you"
+            "Finds that model nearby and brings it to you"
         }
         Entry::Action("vehicle.spawn") => {
-            "Creates a new vehicle in front of you from the selected or a loaded model"
+            "Creates the selected model in front of you once it has streamed"
         }
         Entry::Readout("vehicle.nearest") => "The nearest vehicle, its class and distance",
         Entry::Readout("vehicle.status") => "What the last vehicle action did",
