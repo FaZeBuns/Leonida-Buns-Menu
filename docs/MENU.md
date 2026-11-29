@@ -29,7 +29,8 @@ and are not persisted.
 With keyboard-to-pad enabled (`VICTORY_KBM_GTA=1`, set by the launcher and
 Hydra scripts), the **backtick / tilde** key, **F2**, or the **Windows key**
 locks mouse look to the right stick. Press it again, or press **Esc**/**P**, to
-unlock. The Windows key will not open Start while the game is focused.
+unlock. The Windows key will not open Start while the game is focused. Opening
+the menu keeps the current mouse-lock state.
 
 ## World hotkeys
 
