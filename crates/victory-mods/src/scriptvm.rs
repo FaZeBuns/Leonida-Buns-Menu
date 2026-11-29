@@ -166,6 +166,12 @@ static SCRIPT_TICKS: AtomicU64 = AtomicU64::new(0);
 static LAST_TICK_MS: AtomicU64 = AtomicU64::new(0);
 static TICK_BUSY: AtomicBool = AtomicBool::new(false);
 static INSTALLED: AtomicBool = AtomicBool::new(false);
+/// True while an async spawn is waiting to retry on a *different* script thread
+/// (e.g. a world/story script thread instead of a UI/HUD thread).
+static SPAWN_RETRY_NEEDED: AtomicBool = AtomicBool::new(false);
+/// Thread pointer of the last script thread whose `VI_CREATE_*_ASYNC` returned
+/// status 5 (`failed_at_once`), so we skip it and catch a different thread.
+static LAST_REJECTED_THREAD: AtomicUsize = AtomicUsize::new(0);
 
 static EPOCH: OnceLock<Instant> = OnceLock::new();
 /// Keep installed hooks alive for the lifetime of the process.
@@ -398,19 +404,26 @@ fn maybe_tick(thread: usize) {
     }
     let now = now_ms();
     let last = LAST_TICK_MS.load(Ordering::Relaxed);
-    if now.saturating_sub(last) < TICK_INTERVAL_MS {
+    // Fast-path: if an async spawn is waiting to retry and we just landed on a
+    // *different* script thread than the one that rejected it, bypass the 15 ms
+    // interval so we catch an entity-owning story thread instead of always
+    // hitting the first UI/HUD thread every frame!
+    let fast_retry = SPAWN_RETRY_NEEDED.load(Ordering::Acquire)
+        && thread != LAST_REJECTED_THREAD.load(Ordering::Relaxed);
+    if !fast_retry && now.saturating_sub(last) < TICK_INTERVAL_MS {
         return;
     }
     if TICK_BUSY.swap(true, Ordering::Acquire) {
         return;
     }
-    // Re-check timestamp under the busy guard to prevent simultaneous bursts.
     let now = now_ms();
-    if now.saturating_sub(LAST_TICK_MS.load(Ordering::Relaxed)) < TICK_INTERVAL_MS {
+    if !fast_retry && now.saturating_sub(LAST_TICK_MS.load(Ordering::Relaxed)) < TICK_INTERVAL_MS {
         TICK_BUSY.store(false, Ordering::Release);
         return;
     }
-    LAST_TICK_MS.store(now, Ordering::Relaxed);
+    if !fast_retry {
+        LAST_TICK_MS.store(now, Ordering::Relaxed);
+    }
 
     if thread_looks_valid(thread) {
         let tick = SCRIPT_TICKS.fetch_add(1, Ordering::Relaxed);
@@ -420,10 +433,14 @@ fn maybe_tick(thread: usize) {
             ));
         }
         CURRENT_TICK_THREAD.with(|t| t.set(thread));
-        crate::pedpool::script_player_tick(image);
-        step_active_spawns(image, thread, now);
-        crate::vehicles::script_thread_tick(image);
-        crate::wardrobe::script_thread_tick(image);
+        if fast_retry {
+            step_active_spawns(image, thread, now);
+        } else {
+            crate::pedpool::script_player_tick(image);
+            step_active_spawns(image, thread, now);
+            crate::vehicles::script_thread_tick(image);
+            crate::wardrobe::script_thread_tick(image);
+        }
         CURRENT_TICK_THREAD.with(|t| t.set(0));
     }
 
@@ -1102,9 +1119,11 @@ fn attempt_dispatch(image: usize, thread: usize, active: &mut ActiveSpawn, now: 
     ));
 
     if task < 0x1_0000 || failed_at_once(task) {
+        LAST_REJECTED_THREAD.store(thread, Ordering::Relaxed);
         if active.attempts < MAX_SPAWN_RETRIES {
             active.task = 0;
             active.next_retry_ms = now + RETRY_DELAY_MS;
+            SPAWN_RETRY_NEEDED.store(true, Ordering::Release);
             if active.attempts == 1 {
                 return format!("spawning {} — waiting for script owner...", active.label);
             }
@@ -1115,6 +1134,7 @@ fn attempt_dispatch(image: usize, thread: usize, active: &mut ActiveSpawn, now: 
         }
         active.task = 0;
         active.next_retry_ms = 0;
+        SPAWN_RETRY_NEEDED.store(false, Ordering::Release);
         let msg = format!(
             "engine refused {} (model unavailable here or pool full)",
             active.label
@@ -1122,6 +1142,8 @@ fn attempt_dispatch(image: usize, thread: usize, active: &mut ActiveSpawn, now: 
         crate::pedpool::notify(msg.clone());
         return msg;
     }
+
+    SPAWN_RETRY_NEEDED.store(false, Ordering::Release);
 
     // Check if the task already completed synchronously before even pinning.
     if let Some(made) = read_task_result(task)
@@ -1223,8 +1245,10 @@ fn step_active_spawns(image: usize, thread: usize, now: u64) {
             crate::pedpool::notify(msg);
             return;
         }
-    } else if active.next_retry_ms != 0 && now >= active.next_retry_ms {
-        // Refresh player spawn pose before retry so the vehicle lands in front of where the
+    } else if active.next_retry_ms != 0
+        && (now >= active.next_retry_ms || thread != LAST_REJECTED_THREAD.load(Ordering::Relaxed))
+    {
+        // Refresh player spawn pose before retry so the entity lands in front of where the
         // player currently stands if they moved during retry.
         if let Some((pos, heading)) = crate::pedpool::player_spawn_pose(image, 6.0) {
             active.pos = pos;

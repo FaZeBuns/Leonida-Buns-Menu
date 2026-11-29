@@ -420,19 +420,81 @@ fn ped_cloth_ptr(image: usize, ped: usize) -> Option<usize> {
     base.checked_add((slot as usize).checked_mul(elem_size)?)
 }
 
-/// Reads all 32-bit clothing category & item hashes currently equipped on `ped`:
-/// 1. Individual clothing slot categories from `ped_cloth + 0xC8 + 0x98 / +0xA0`
-///    (chunked 3 entries per chunk, stride `0x28`, category hash at `entry + 0x50`,
-///    reversed from `0x027A9BC0`).
-/// 2. Worn outfit/item hashes from `ped_cloth + 0xC8 + 0x1FC / +0x200`
-///    (`ped_cloth + 0x2C4 / +0x2C8`, reversed from `0x027A9D10`).
-fn read_worn_items(image: usize, ped: usize) -> Vec<u32> {
+/// Standard GTA/RAGE Jenkins one-at-a-time 32-bit hash (lowercase ASCII).
+pub fn joaat(name: &str) -> u32 {
+    let mut hash = 0u32;
+    for b in name.bytes() {
+        hash = hash.wrapping_add(b.to_ascii_lowercase() as u32);
+        hash = hash.wrapping_add(hash << 10);
+        hash ^= hash >> 6;
+    }
+    hash = hash.wrapping_add(hash << 3);
+    hash ^= hash >> 11;
+    hash = hash.wrapping_add(hash << 15);
+    hash
+}
+
+/// Core metaped body-part category names that must NEVER be stripped (removing
+/// them makes the player's head, torso, arms, or legs invisible while leaving
+/// floating clothes behind).
+const PROTECTED_BODY_CATEGORIES: &[&str] = &[
+    "heads",
+    "head",
+    "face",
+    "bodies_upper",
+    "bodies_lower",
+    "body_upper",
+    "body_lower",
+    "upper_body",
+    "lower_body",
+    "body",
+    "torso",
+    "arms",
+    "hands",
+    "legs",
+    "feet",
+    "skin",
+    "hair",
+    "head_hair",
+    "facial_hair",
+    "beards_complete",
+    "beards",
+    "beard",
+    "mustaches",
+    "mustache",
+    "eyes",
+    "teeth",
+    "eyebrows",
+    "eyelashes",
+    "nails",
+    "body_hair",
+    "chest_hair",
+    "pubic_hair",
+    "skeleton",
+    "ped_head",
+    "ped_body",
+    "ped_upper",
+    "ped_lower",
+];
+
+/// Returns `true` if `hash` matches a known body-part category that should
+/// never be removed when stripping clothing.
+pub fn is_protected_body_category(hash: u32) -> bool {
+    PROTECTED_BODY_CATEGORIES.iter().any(|&name| joaat(name) == hash)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct EquippedSlot {
+    cat_hash: u32,
+    item_hash: u32,
+}
+
+/// Reads equipped `(category_hash, item_hash)` pairs from `ped_cloth + 0xC8 + 0x98 / +0xA0`.
+fn read_equipped_slots(image: usize, ped: usize) -> Vec<EquippedSlot> {
     let Some(cloth) = ped_cloth_ptr(image, ped) else {
         return Vec::new();
     };
-    let mut items = Vec::new();
-
-    // 1. Equipped clothing slot categories (`ped_cloth + 0xC8 + 0x98 / +0xA0`).
+    let mut slots = Vec::new();
     let mgr = cloth + 0xC8;
     if let Some(slot_count) = read_u32(mgr + 0x98)
         && slot_count > 0
@@ -448,29 +510,45 @@ fn read_worn_items(image: usize, ped: usize) -> Vec<u32> {
                 continue;
             }
             let slot_base = chunk_ptr + in_chunk * 0x28;
-            if let Some(entry_ptr) = read_usize(slot_base)
-                && entry_ptr >= 0x1_0000
-                && let Some(cat_hash) = read_u32(entry_ptr + 0x50)
-                && cat_hash != 0
-                && !items.contains(&cat_hash)
-            {
-                items.push(cat_hash);
-            }
-            // Specific equipped garment/shirt item hash at `*(usize*)(slot + 8) + 0`
-            // (reversed from `0x027A9C86`).
-            if let Some(item_info_ptr) = read_usize(slot_base + 8)
-                && item_info_ptr >= 0x1_0000
-                && let Some(item_hash) = read_u32(item_info_ptr)
-                && item_hash != 0
-                && !items.contains(&item_hash)
-            {
-                items.push(item_hash);
+            let cat_hash = read_usize(slot_base)
+                .filter(|&p| p >= 0x1_0000)
+                .and_then(|p| read_u32(p + 0x50))
+                .unwrap_or(0);
+            let item_hash = read_usize(slot_base + 8)
+                .filter(|&p| p >= 0x1_0000)
+                .and_then(|p| read_u32(p))
+                .unwrap_or(0);
+            if cat_hash != 0 || item_hash != 0 {
+                slots.push(EquippedSlot { cat_hash, item_hash });
             }
         }
     }
+    slots
+}
 
-    // 2. Worn item/outfit hashes (`ped_cloth + 0x2C4 / +0x2C8`).
-    if let Some(count) = read_u32(cloth + 0x2C4)
+/// Reads all removable 32-bit clothing category & item hashes currently equipped
+/// on `ped`, automatically skipping protected body-part categories so the ped's
+/// head, torso, arms, and legs stay visible!
+fn read_worn_items(image: usize, ped: usize) -> Vec<u32> {
+    let mut items = Vec::new();
+    for slot in read_equipped_slots(image, ped) {
+        if slot.cat_hash != 0 && is_protected_body_category(slot.cat_hash) {
+            continue;
+        }
+        if slot.cat_hash != 0 && !items.contains(&slot.cat_hash) {
+            items.push(slot.cat_hash);
+        }
+        if slot.item_hash != 0
+            && !is_protected_body_category(slot.item_hash)
+            && !items.contains(&slot.item_hash)
+        {
+            items.push(slot.item_hash);
+        }
+    }
+
+    // Also include outfit/garment hashes at `ped_cloth + 0x2C4 / +0x2C8`.
+    if let Some(cloth) = ped_cloth_ptr(image, ped)
+        && let Some(count) = read_u32(cloth + 0x2C4)
         && count > 0
         && count <= 256
         && let Some(ptrs_base) = read_usize(cloth + 0x2C8)
@@ -485,6 +563,7 @@ fn read_worn_items(image: usize, ped: usize) -> Vec<u32> {
             }
             if let Some(hash) = read_u32(item_ptr)
                 && hash != 0
+                && !is_protected_body_category(hash)
                 && !items.contains(&hash)
             {
                 items.push(hash);
@@ -673,10 +752,23 @@ fn handle_scan(image: usize) -> String {
     };
     st.last_model_key = 0;
     refresh_readouts(image, ped, &mut st);
+    let slots = read_equipped_slots(image, ped);
+    for (idx, s) in slots.iter().enumerate() {
+        let prot = if is_protected_body_category(s.cat_hash) {
+            " [BODY-PROTECTED]"
+        } else {
+            ""
+        };
+        crate::scan::log(&format!(
+            "wardrobe: slot[{idx:02}] cat=0x{:08X} item=0x{:08X}{prot}",
+            s.cat_hash, s.item_hash
+        ));
+    }
     let worn = read_worn_items(image, ped);
     let msg = format!(
-        "found {} outfit(s) and {} worn item(s)",
+        "found {} outfit(s), {} slot(s), {} removable",
         st.outfits.len(),
+        slots.len(),
         worn.len()
     );
     crate::scan::log(&format!("wardrobe: {msg}"));
@@ -726,9 +818,14 @@ fn handle_reset_outfit(image: usize) -> String {
     invoke_slots(image, RESET_PED_OUTFIT_RVA, &mut args, 1);
 
     if let Ok(mut st) = state().lock() {
-        if let (Some(ch), Some(outfit)) = (st.saved_perschar_hash, st.saved_outfit_hash) {
-            let mut s_args = [ch as u64, outfit as u64];
-            invoke_slots(image, SET_PERSCHAR_OUTFIT_RVA, &mut s_args, 0);
+        refresh_readouts(image, ped, &mut st);
+        // Re-apply saved outfit (or the ped's first valid preset outfit) via all
+        // known appliers to actively rebuild body + clothing slots.
+        let restore_hash = st
+            .saved_outfit_hash
+            .or_else(|| st.outfits.first().copied());
+        if let Some(outfit) = restore_hash {
+            apply_outfit_hash(image, ped_guid, outfit);
         }
         st.stripped = false;
         st.remove_cursor = 0;
@@ -1080,5 +1177,15 @@ mod tests {
         assert_eq!(step_index(4, 5, 1), 0);
         assert_eq!(step_index(0, 5, -1), 4);
         assert_eq!(step_index(2, 5, 0), 2);
+    }
+
+    #[test]
+    fn body_part_categories_are_protected_from_stripping() {
+        assert!(is_protected_body_category(joaat("heads")));
+        assert!(is_protected_body_category(joaat("bodies_upper")));
+        assert!(is_protected_body_category(joaat("bodies_lower")));
+        assert!(is_protected_body_category(joaat("hair")));
+        assert!(!is_protected_body_category(joaat("shirts_full")));
+        assert!(!is_protected_body_category(joaat("pants")));
     }
 }
