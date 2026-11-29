@@ -195,7 +195,10 @@ impl Menu {
     pub fn set_choice(&mut self, name: &'static str, label: &str) {
         if let Some((options, index)) = self.choices.get_mut(name) {
             if let Some(at) = options.iter().position(|option| *option == label) {
-                *index = at;
+                if *index != at {
+                    *index = at;
+                    self.dirty = true;
+                }
             }
         }
     }
@@ -446,8 +449,13 @@ impl Menu {
     }
 
     /// Sets a toggle from code.
+    ///
+    /// A real change marks the settings dirty so the next `autosave` writes it;
+    /// setting the value it already has does not need a disk write.
     pub fn set_toggle(&mut self, name: &'static str, value: bool) {
-        self.toggles.insert(name, value);
+        if self.toggles.insert(name, value) != Some(value) {
+            self.dirty = true;
+        }
     }
 
     /// The selected option of a choice, or its first one.
@@ -1235,6 +1243,28 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("VIctory").join("menu.cfg")).unwrap();
         assert!(text.contains("toggle one=1"), "written: {text:?}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_changed_toggle_marks_the_menu_dirty() {
+        let mut menu = Menu::new();
+        assert!(!menu.dirty);
+        menu.set_toggle("one", true);
+        assert!(menu.dirty);
+        menu.dirty = false;
+        menu.set_toggle("one", true);
+        assert!(!menu.dirty, "the same value does not need a write");
+    }
+
+    #[test]
+    fn a_changed_choice_marks_the_menu_dirty() {
+        let mut menu = Menu::new();
+        menu.choices.insert("size", (&["a", "b"][..], 0));
+        menu.set_choice("size", "b");
+        assert!(menu.dirty);
+        menu.dirty = false;
+        menu.set_choice("size", "b");
+        assert!(!menu.dirty, "the same option does not need a write");
     }
 
     #[test]

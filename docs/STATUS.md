@@ -7,7 +7,7 @@ The menu and the runtime are usable, but the port is still experimental.
 
 | Check | Result |
 | :--- | :--- |
-| `cargo test -p victory-mods --locked` | **47 passed, 0 failed** |
+| `cargo test -p victory-mods --locked` | **49 passed, 0 failed** |
 | `cargo build --release --locked -p victory` | Builds the release runtime from a clean tree |
 | Clean-clone banner dependency | Fixed: `victory-mods/build.rs` generates a placeholder when the optional game-derived `banner.bin` is absent |
 | Menu setup scripts | PowerShell parse check passes |

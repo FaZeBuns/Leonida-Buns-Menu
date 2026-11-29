@@ -8,4 +8,8 @@
 /// Called once per presented frame.
 pub(crate) fn tick() {
     victory_mods::pedpool::auto();
+    // Toggles and choices only mark the menu dirty. Writing them here, on the
+    // present thread, means a normal exit or a crash cannot lose the last
+    // change; `autosave` is a no-op unless something actually changed.
+    victory_mods::menu::autosave();
 }

@@ -59,6 +59,8 @@ fn poll_keys() {
         let down = unsafe { GetAsyncKeyState(*vk) } < 0;
         if down && !was[index] {
             victory_mods::menu::key(*key);
+            // Keyboard changes are saved on the same frame, not the next one.
+            victory_mods::menu::autosave();
         }
         was[index] = down;
     }
@@ -641,6 +643,7 @@ impl ModPanel {
         let Some(order) = swap_order(format) else { return };
         if right_clicked() {
             victory_mods::menu::key(Key::Esc);
+            victory_mods::menu::autosave();
         }
         let lines = victory_mods::menu::lines();
         if lines.is_empty() {
@@ -700,6 +703,7 @@ impl ModPanel {
         if let Some((_, cy)) = take_click() {
             if let Some(entry) = entry_at(cy) {
                 victory_mods::menu::click(entry);
+                victory_mods::menu::autosave();
             }
         }
         if let Some((_, hy)) = hover_point(panel_w, panel_h, width, height) {

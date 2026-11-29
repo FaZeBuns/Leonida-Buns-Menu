@@ -9,8 +9,10 @@
   closes the panel.
 - **F7** toggles the FPS overlay even while the panel is closed.
 
-The panel remembers its last page, cursor, toggle and choice state in
-`%LOCALAPPDATA%\VIctory\menu.cfg`.
+Every toggle and choice is written to `%LOCALAPPDATA%\VIctory\menu.cfg`
+automatically on the presented frame where it changes, so closing the game and
+opening it again keeps your settings. The open page and cursor are runtime-only
+and are not persisted.
 
 ## Navigation
 
