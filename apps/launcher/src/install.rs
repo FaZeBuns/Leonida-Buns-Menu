@@ -218,6 +218,9 @@ fn looks_like_pe(path: &Path) -> Result<bool> {
 /// Writes the runtime config and starts the game. The launcher closes after
 /// this returns successfully; the child keeps running.
 pub fn launch(paths: &Paths, game_dir: &Path) -> Result<()> {
+    // Repair a pre-controller settings file before the runtime reads it; a
+    // saved 0 would otherwise override the launch profile's KBM_GTA=1.
+    let _ = paths.migrate_keyboard_pad();
     let mut command = runtime_command(paths, game_dir)?;
     #[cfg(windows)]
     {

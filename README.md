@@ -76,7 +76,8 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **Arrow keys** | Move the cursor / change a choice |
 | **Enter** | Toggle, activate, or open a submenu |
 | **Esc**, **Backspace** | Back one page; close at the root |
-| **F5** | God mode (while the menu is closed) |
+| **F5** | God mode (menu closed) |
+| **F5** (Buns Menu open) | Show/hide cursor and switch input between menu and game |
 | **F6** | No-clip (while the menu is closed) |
 | **F7** | FPS overlay |
 | **F9** | One memory scan pass |
@@ -120,6 +121,8 @@ keyboard and mouse drive the same XInput pad as a physical controller:
 Mouse look is locked with the **backtick / tilde** key, **F2**, or the
 **Windows key**; press the same key again to unlock. **Esc** or **P** also unlocks. The
 Windows key is swallowed while the game is focused, so it will not open Start.
+While the Buns Menu is open, **F5** shows/hides the mouse and switches input
+between the menu and the game.
 This is the GTA-style gameplay map, not a binding for every keyboard key; the
 menu has its own keyboard and controller navigation.
 

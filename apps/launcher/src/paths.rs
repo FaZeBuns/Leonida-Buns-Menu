@@ -25,6 +25,10 @@ pub struct LauncherConfig {
     /// The release tag whose runtime files are installed.
     #[serde(default)]
     pub installed_version: Option<String>,
+    /// One-time repair for settings saved before the keyboard-to-pad profile
+    /// existed. New menu choices after this migration are left alone.
+    #[serde(default)]
+    pub keyboard_pad_migrated: bool,
 }
 
 impl Paths {
@@ -130,6 +134,37 @@ impl Paths {
             .with_context(|| format!("creating {}", self.runtime_dir().display()))
     }
 
+    /// Older launcher builds saved `VICTORY_KBM_GTA=0` before the GTA-style
+    /// pad existed. That saved value overrides the launcher profile and leaves
+    /// mouse look and the menu's F5 cursor toggle dead. Repair it once; after
+    /// this the player's own menu choice is authoritative again.
+    pub fn migrate_keyboard_pad(&self) -> Result<()> {
+        let mut config = self.load_config();
+        if config.keyboard_pad_migrated {
+            return Ok(());
+        }
+        let path = self.hydra_settings_path();
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let mut changed = false;
+            let mut lines = Vec::new();
+            for line in text.lines() {
+                if line.trim() == "VICTORY_KBM_GTA=0" {
+                    lines.push("VICTORY_KBM_GTA=1".to_owned());
+                    changed = true;
+                } else {
+                    lines.push(line.to_owned());
+                }
+            }
+            if changed {
+                std::fs::write(&path, lines.join("\r\n") + "\r\n").with_context(|| {
+                    format!("repairing the keyboard-pad setting in {}", path.display())
+                })?;
+            }
+        }
+        config.keyboard_pad_migrated = true;
+        self.save_config(&config)
+    }
+
     /// Writes the config the runtime reads from its working directory.
     pub fn write_victory_toml(&self, game_dir: &Path) -> Result<()> {
         #[derive(Serialize)]
@@ -171,6 +206,31 @@ mod tests {
             Some(Path::new(r"D:\Games\My Dump"))
         );
         assert_eq!(parsed.installed_version.as_deref(), Some("v0.1.0"));
+        assert!(!parsed.keyboard_pad_migrated);
+    }
+
+    #[test]
+    fn stale_keyboard_pad_is_repaired_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        paths.ensure_runtime_dir().unwrap();
+        std::fs::write(
+            paths.hydra_settings_path(),
+            "# saved\r\nVICTORY_KBM_GTA=0\r\nVICTORY_MOUSE_SENS=0.5\r\n",
+        )
+        .unwrap();
+
+        paths.migrate_keyboard_pad().unwrap();
+        let text = std::fs::read_to_string(paths.hydra_settings_path()).unwrap();
+        assert!(text.contains("VICTORY_KBM_GTA=1"));
+        assert!(text.contains("VICTORY_MOUSE_SENS=0.5"));
+        assert!(paths.load_config().keyboard_pad_migrated);
+
+        // A later explicit OFF choice must survive a second launch.
+        std::fs::write(paths.hydra_settings_path(), "VICTORY_KBM_GTA=0\r\n").unwrap();
+        paths.migrate_keyboard_pad().unwrap();
+        let text = std::fs::read_to_string(paths.hydra_settings_path()).unwrap();
+        assert!(text.contains("VICTORY_KBM_GTA=0"));
     }
 
     #[test]

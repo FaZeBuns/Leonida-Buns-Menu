@@ -37,7 +37,8 @@ These work while the menu is **closed** so the panel can use F5/F6 itself:
 
 | Key | Action |
 | :--- | :--- |
-| F5 | God mode on/off |
+| F5 (menu open) | Show/hide the mouse and switch input between menu and game |
+| F5 (menu closed) | God mode on/off |
 | F6 | No-clip on/off (WASD to fly, Space/Shift up/down) |
 | F12 | Teleport to the map waypoint |
 | F4 | Bring a nearby vehicle to you |

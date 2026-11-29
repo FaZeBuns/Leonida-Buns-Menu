@@ -676,9 +676,9 @@ impl ModPanel {
                 let next = !crate::MENU_RELEASES_INPUT.load(Ordering::Relaxed);
                 crate::MENU_RELEASES_INPUT.store(next, Ordering::Relaxed);
                 victory_mods::pedpool::notify(if next {
-                    "Input: game — F5 gives it back to the menu"
+                    "Input: game — F5 switches to the menu"
                 } else {
-                    "Input: menu — F5 hands it to the game"
+                    "Input: menu — F5 switches to the game"
                 });
             }
         } else {

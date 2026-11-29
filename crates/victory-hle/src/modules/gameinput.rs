@@ -1622,13 +1622,9 @@ mod host {
                     if let Some(hwnd) = foreground_window() {
                         self.set_mouse_locked(true, Some(hwnd));
                     }
-                } else if self.mouse_locked {
-                    // The mouse was captured when the panel opened, so it stays
-                    // captured: no free cursor and no mouse input to the game;
-                    // the panel is driven by arrows and the pad.
-                    WIN_TOGGLE.store(false, Ordering::Relaxed);
-                    return PadState::default();
                 } else {
+                    // The panel owns input: release mouse look so its cursor is
+                    // visible. F5 switches back to the game above.
                     WIN_TOGGLE.store(false, Ordering::Relaxed);
                     self.disarm_mouse(foreground_window(), "settings menu open");
                     return PadState::default();
