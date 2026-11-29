@@ -11,6 +11,7 @@
 //! The keys are kept for the readout and for a future entity-creator path.
 
 use std::sync::OnceLock;
+use std::sync::Mutex;
 
 use crate::menu::{self, Entry, Page};
 
@@ -45,6 +46,10 @@ pub struct VehicleClass {
 }
 
 static CLASSES: OnceLock<Vec<VehicleClass>> = OnceLock::new();
+/// Menu actions only queue work; the game-thread hook runs it. Calling the
+/// script natives from the present thread has no valid thread-local script
+/// state and crashes inside the title.
+static PENDING: Mutex<Option<Request>> = Mutex::new(None);
 
 /// All classes, parsed once from the embedded table.
 pub fn classes() -> &'static [VehicleClass] {
@@ -257,28 +262,74 @@ pub fn tick() {
     }
 
     if let Some(action) = requested {
-        let result = match action {
-            Action::Bring => crate::pedpool::vehicle_bring(image),
-            Action::Repair => crate::pedpool::vehicle_repair(image),
-            Action::Enter => crate::pedpool::vehicle_enter(image),
-            Action::Summon(class, model) => {
-                crate::pedpool::vehicle_summon(image, class.name, model.name, model.hash)
-            }
-        };
-        menu::set_readout("vehicle.status", result);
-        menu::set_readout(
-            "vehicle.nearest",
-            "action done — press Refresh nearest".to_owned(),
-        );
+        menu::set_readout("vehicle.status", "queued for the game thread".to_owned());
+        queue(Request::Action(action));
+    } else if refresh {
+        queue(Request::Nearest);
     }
+    // The actual lookup and warp happen in `game_thread_tick`, called from the
+    // transform-setter hook. Doing them here would run the script natives on the
+    // present thread, which has no script-thread state.
+}
 
-    // Only the explicit Refresh action scans the world. The old timer called
-    // GET_CLOSEST_VEHICLE every 1.5 s merely because the panel was open, which
-    // could crash or freeze while a world was loaded.
-    if refresh {
-        let nearest = crate::pedpool::vehicle_nearest(image);
-        menu::set_readout("vehicle.nearest", nearest);
+/// Runs queued vehicle work on the game thread. Called from the transform
+/// setter callback, which already owns the title's script-thread context.
+pub fn game_thread_tick() {
+    if !PENDING_FLAG.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
     }
+    if IN_ACTION.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    PENDING_FLAG.store(false, std::sync::atomic::Ordering::Relaxed);
+    let request = PENDING.lock().unwrap_or_else(|e| e.into_inner()).take();
+    let Some(request) = request else {
+        IN_ACTION.store(false, std::sync::atomic::Ordering::SeqCst);
+        return;
+    };
+    let image = crate::scan::image_base();
+    if image != 0 {
+        match request {
+            Request::Nearest => {
+                let nearest = crate::pedpool::vehicle_nearest(image);
+                menu::set_readout("vehicle.nearest", nearest);
+            }
+            Request::Action(action) => {
+                let result = match action {
+                    Action::Bring => crate::pedpool::vehicle_bring(image),
+                    Action::Repair => crate::pedpool::vehicle_repair(image),
+                    Action::Enter => crate::pedpool::vehicle_enter(image),
+                    Action::Summon(class, model) => {
+                        crate::pedpool::vehicle_summon(image, class.name, model.name, model.hash)
+                    }
+                };
+                menu::set_readout("vehicle.status", result);
+                menu::set_readout(
+                    "vehicle.nearest",
+                    "action done — press Refresh nearest".to_owned(),
+                );
+            }
+        }
+    }
+    IN_ACTION.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn queue(request: Request) {
+    if let Ok(mut pending) = PENDING.lock() {
+        *pending = Some(request);
+        PENDING_FLAG.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// F4's nearest-vehicle action also goes through the game thread.
+pub fn request_bring() {
+    menu::set_readout("vehicle.status", "queued for the game thread".to_owned());
+    queue(Request::Action(Action::Bring));
+}
+
+enum Request {
+    Nearest,
+    Action(Action),
 }
 
 enum Action {
@@ -287,6 +338,9 @@ enum Action {
     Enter,
     Summon(&'static VehicleClass, &'static Vehicle),
 }
+
+static PENDING_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static IN_ACTION: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[cfg(test)]
 mod tests {

@@ -1561,6 +1561,11 @@ extern "system" fn teleport_write(entity: u64, source: u64, _tag: u32) {
     if source == 0 {
         return;
     }
+    // Vehicle scans and warps need the title's script-thread context. The
+    // present thread and the hotkey thread do not have it, which is why the
+    // closest-vehicle native crashed there. This callback is on the game
+    // thread, so use it to drain the vehicle queue.
+    crate::vehicles::game_thread_tick();
     // Remember where the engine is putting this ped: the matrix it is writing
     // is the live transform, unlike the copy in the ped's own record.
     let image = crate::scan::image_base();
@@ -3005,12 +3010,10 @@ pub fn hotkeys() {
                 NOCLIP_AT_ON.store(false, Ordering::Relaxed);
             }
             if f4 && !f4_was {
-                let image = crate::scan::image_base();
-                let moved = bring_vehicle(image);
-                notify(format!(
-                    "CAR: {}",
-                    if moved { "brought it to you — look in front" } else { "nothing found nearby" }
-                ));
+                // Do not call the closest-vehicle native from this thread: it
+                // has no script-thread context and crashes inside the title.
+                crate::vehicles::request_bring();
+                notify("CAR: queued for the game thread".to_owned());
             }
             f9_was = f9;
             f10_was = f10;
