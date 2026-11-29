@@ -81,7 +81,8 @@ Treat them as developer tools, not a finished money hack.
 
 Weapons, ammo, vehicle **creation**, model changing and clothing pages are
 **not** in this snapshot yet. The vehicle page identifies the nearest model
-after **Refresh nearest**, summons a matching model from within 500 m,
+after **Refresh nearest**, summons a matching model from anywhere in the
+loaded world (10 km),
 repairs/washes it and puts the player in its driver seat; the runtime has no
 script VM, so it cannot create a new entity.
 The mod surface, hook helpers and menu pages are being prepared for that path.
@@ -97,7 +98,8 @@ The mod surface, hook helpers and menu pages are being prepared for that path.
   and a Summon action.
 - The **Selected** readout shows the model name, the 32-bit name hash used by
   the lookup, and the 64-bit model key when the local model table has it.
-- **Summon** searches 500 m for the chosen model and warps the first match to
+- **Summon** searches the loaded world (10 km) for the chosen model and warps
+  the first match to
   you. If no match is in range, the result line says so; this build cannot
   create one. **F4** still brings the nearest vehicle regardless of model.
 

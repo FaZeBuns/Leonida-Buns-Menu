@@ -162,7 +162,8 @@ For how the launcher works and how releases are published, see
 - **Player tools:** god mode, no-clip, waypoint teleport, bring nearby vehicle,
   position readouts, health probe and player scans.
 - **Vehicles:** a 313-model catalog split by class, a manual nearest-vehicle
-  scan, model-key readouts, summon a matching model within 500 m, repair/wash
+  scan, model-key readouts, summon a matching loaded model from anywhere in
+  the world (10 km), repair/wash
   and enter the nearest vehicle. The current runtime does not have a script VM,
   so it moves existing entities rather than creating new ones.
 - **Custom Buns Menu artwork:** the animated banner in the launcher, README and

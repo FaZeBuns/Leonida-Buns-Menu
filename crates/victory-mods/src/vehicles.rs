@@ -7,7 +7,8 @@
 //!
 //! The runtime can move entities and call the game's vehicle getters. It has no
 //! script VM, so *creating* an entity is not something this build can do; the
-//! Spawn action finds the chosen model within 500 m and brings it to the player.
+//! Summon action finds the chosen model anywhere in the loaded world and brings
+//! it to the player.
 //! The keys are kept for the readout and for a future entity-creator path.
 
 use std::sync::OnceLock;
@@ -193,7 +194,7 @@ pub fn install(menu: &mut menu::Menu) {
             .with(Entry::Action("vehicle.bring"))
             .with(Entry::Action("vehicle.repair"))
             .with(Entry::Action("vehicle.enter"))
-            .with(Entry::Note("summon moves a matching model within 500 m"));
+            .with(Entry::Note("summon moves a matching model from anywhere in the loaded world"));
         menu.add_page(page);
         menu.set_options(class.choice, class.options);
     }

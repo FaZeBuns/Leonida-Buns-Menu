@@ -1804,6 +1804,8 @@ const SET_COORDS_RVA: usize = 0x3C1_3760;
 const SET_INVINCIBLE_RVA: usize = 0x3C1_4370;
 /// `nat_GET_CLOSEST_VEHICLE(ctx)`: coords, radius, model, flags -> GUID.
 const CLOSEST_VEHICLE_RVA: usize = 0x4A8_24C0;
+/// Wide enough to cover the whole loaded map instead of only the nearby block.
+const VEHICLE_SEARCH_RADIUS: f32 = 10_000.0;
 /// `nat_GET_ENTITY_MODEL(ctx)`: entity -> the 64-bit model key.
 const GET_ENTITY_MODEL_RVA: usize = 0x3C0_A460;
 /// `nat_SET_VEHICLE_FIXED(ctx)`: vehicle.
@@ -2032,11 +2034,11 @@ fn bring_vehicle(image: usize) -> bool {
         pos[2].to_le_bytes(),
     ]
     .concat());
-    args[0x10..0x14].copy_from_slice(&120.0f32.to_le_bytes());
+    args[0x10..0x14].copy_from_slice(&VEHICLE_SEARCH_RADIUS.to_le_bytes());
     // 0x18 stays zero: any model. 0x20 stays zero: no flags.
     let guid = invoke(image, CLOSEST_VEHICLE_RVA, &mut args, 4);
     if guid == [0u8; 16] {
-        say("car: the engine found no vehicle within 120 m".to_owned());
+        say("car: the engine found no vehicle in the loaded world".to_owned());
         return false;
     }
     // SAFETY: the resolver takes a GUID and returns the entity, or null.
@@ -2095,8 +2097,8 @@ fn lookup_vehicle(image: usize, radius: f32, model: u32) -> Option<usize> {
 
 /// The nearest vehicle as one menu readout line.
 pub fn vehicle_nearest(image: usize) -> String {
-    let Some(vehicle) = lookup_vehicle(image, 120.0, 0) else {
-        return "none within 120 m".to_owned();
+    let Some(vehicle) = lookup_vehicle(image, VEHICLE_SEARCH_RADIUS, 0) else {
+        return "none in the loaded world".to_owned();
     };
     let distance = match (entity_pos(image, vehicle), player_ped(image).and_then(|ped| entity_pos(image, ped))) {
         (Some(a), Some(b)) => {
@@ -2133,8 +2135,8 @@ pub fn vehicle_bring(image: usize) -> String {
     let Some(ped) = player_ped(image) else {
         return "no player ped yet".to_owned();
     };
-    let Some(vehicle) = lookup_vehicle(image, 120.0, 0) else {
-        return "no vehicle within 120 m".to_owned();
+    let Some(vehicle) = lookup_vehicle(image, VEHICLE_SEARCH_RADIUS, 0) else {
+        return "no vehicle in the loaded world".to_owned();
     };
     let Some(pos) = entity_pos(image, ped).or_else(|| read_pos(ped + 0x70)) else {
         return "the player position is not readable".to_owned();
@@ -2156,10 +2158,13 @@ pub fn vehicle_bring(image: usize) -> String {
     line
 }
 
-/// Finds the selected model within 500 m and brings it to the player.
+/// Finds the selected model anywhere in the loaded world and brings it to the
+/// player. This build cannot create an entity, so the model must already exist.
 pub fn vehicle_summon(image: usize, class: &str, name: &str, hash: u32) -> String {
-    let Some(vehicle) = lookup_vehicle(image, 500.0, hash) else {
-        let line = format!("no {class} {name} within 500 m; this build cannot create a new one");
+    let Some(vehicle) = lookup_vehicle(image, VEHICLE_SEARCH_RADIUS, hash) else {
+        let line = format!(
+            "no loaded {class} {name} in the world; this build cannot create a new one"
+        );
         notify(line.clone());
         return line;
     };
