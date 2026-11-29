@@ -1,0 +1,1369 @@
+//! The in-game menu: state, navigation and the lines a renderer draws.
+//!
+//! The menu is shared process-wide ([`global`]) so code anywhere can register a
+//! page or set a readout, and the present thread can draw the result without
+//! knowing who wrote it.
+//!
+//! Pages nest the way the GTA menus do: one list at a time, a breadcrumb strip
+//! above it and a description bar below, and submenus that open onto submenus.
+//! The root page is the list of categories.
+//!
+//! Every item is addressed by name, so a feature can read its own switch
+//! ([`bool_of`], [`choice_of`]) without holding a cursor or knowing the layout.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+
+use crate::hooks;
+use crate::keys::Key;
+
+/// What an item is, for navigation and for the renderer's colours.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Entry {
+    /// A switch: Enter flips it.
+    Toggle(&'static str),
+    /// One of a short list: Left and Right move through it.
+    Choice(&'static str),
+    /// A value someone else sets; the cursor skips it.
+    Readout(&'static str),
+    /// A line of explanation; the cursor skips it.
+    Note(&'static str),
+    /// Something done once: Enter runs it.
+    Action(&'static str),
+    /// Another page, opened by name: Enter goes into it.
+    Submenu(&'static str),
+}
+
+impl Entry {
+    /// The name the entry is about, if it has one.
+    fn name(&self) -> Option<&'static str> {
+        match self {
+            Entry::Toggle(name)
+            | Entry::Choice(name)
+            | Entry::Readout(name)
+            | Entry::Action(name)
+            | Entry::Submenu(name) => Some(name),
+            Entry::Note(_) => None,
+        }
+    }
+}
+
+/// One page: a name and the items on it, top to bottom.
+#[derive(Debug)]
+pub struct Page {
+    /// Shown in the breadcrumb and used by [`Entry::Submenu`].
+    pub name: &'static str,
+    /// Items in display order.
+    pub entries: Vec<Entry>,
+}
+
+impl Page {
+    /// A page with no items.
+    pub fn new(name: &'static str) -> Self {
+        Page {
+            name,
+            entries: Vec::new(),
+        }
+    }
+
+    /// Adds an item and returns the page, for chaining.
+    #[must_use]
+    pub fn with(mut self, entry: Entry) -> Self {
+        self.entries.push(entry);
+        self
+    }
+
+    /// Whether the cursor can rest on an item.
+    fn selectable(entry: &Entry) -> bool {
+        matches!(
+            entry,
+            Entry::Toggle(_) | Entry::Choice(_) | Entry::Action(_) | Entry::Submenu(_)
+        )
+    }
+}
+
+/// How a drawn line should look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// The menu's own title.
+    Title,
+    /// The breadcrumb strip above the list.
+    Header,
+    /// An unselected item.
+    Item,
+    /// The item under the cursor.
+    Selected,
+    /// A readout's name and value.
+    Readout,
+    /// Explanation text.
+    Note,
+    /// The strip below the items, with the build and the frame rate.
+    Footer,
+}
+
+/// One line for the renderer: text and how to colour it.
+///
+/// `right` is the value column, drawn against the panel's right edge: a switch's
+/// state, a choice's current option, a readout's value, or the chevron that
+/// says a row opens another page.
+#[derive(Debug, Clone)]
+pub struct Line {
+    /// The characters to draw, already laid out.
+    pub text: String,
+    /// The value drawn against the right edge, or empty.
+    pub right: String,
+    /// How to colour it.
+    pub kind: Kind,
+}
+
+impl Line {
+    fn left(text: impl Into<String>, kind: Kind) -> Line {
+        Line {
+            text: text.into(),
+            right: String::new(),
+            kind,
+        }
+    }
+
+    fn both(text: impl Into<String>, right: impl Into<String>, kind: Kind) -> Line {
+        Line {
+            text: text.into(),
+            right: right.into(),
+            kind,
+        }
+    }
+}
+
+/// The menu itself.
+#[derive(Debug)]
+pub struct Menu {
+    /// Drawn at the top of the panel.
+    pub title: &'static str,
+    /// Every page, root first.
+    pub pages: Vec<Page>,
+    /// The pages open now: the first is always the root.
+    pub stack: Vec<usize>,
+    /// Index of the item under the cursor, over the current page's entries.
+    pub cursor: usize,
+    /// Whether the panel is drawn and the keys are taken.
+    pub open: bool,
+    toggles: BTreeMap<&'static str, bool>,
+    choices: BTreeMap<&'static str, (&'static [&'static str], usize)>,
+    readouts: BTreeMap<&'static str, String>,
+    actions: BTreeMap<&'static str, bool>,
+    /// Set by anything a player changed, cleared by a write.
+    dirty: bool,
+}
+
+/// The menu every part of the runtime shares.
+static MENU: OnceLock<Mutex<Menu>> = OnceLock::new();
+
+/// The shared menu, built on first use.
+pub fn global() -> MutexGuard<'static, Menu> {
+    let menu = MENU.get_or_init(|| Mutex::new(Menu::new()));
+    menu.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Menu {
+    /// An empty menu titled `victory`.
+    pub fn new() -> Self {
+        Menu {
+            title: "VICTORY",
+            pages: Vec::new(),
+            stack: vec![0],
+            cursor: 0,
+            open: false,
+            toggles: BTreeMap::new(),
+            choices: BTreeMap::new(),
+            readouts: BTreeMap::new(),
+            actions: BTreeMap::new(),
+            dirty: false,
+        }
+    }
+
+    /// Adds a page. The first one added is the root.
+    pub fn add_page(&mut self, page: Page) {
+        self.pages.push(page);
+    }
+
+    /// Registers a choice's options, for pages built outside this module.
+    pub fn set_options(&mut self, name: &'static str, options: &'static [&'static str]) {
+        self.choices.entry(name).or_insert((options, 0));
+    }
+
+    /// Points a choice at the option with this label.
+    pub fn set_choice(&mut self, name: &'static str, label: &str) {
+        if let Some((options, index)) = self.choices.get_mut(name) {
+            if let Some(at) = options.iter().position(|option| *option == label) {
+                *index = at;
+            }
+        }
+    }
+
+    /// Adds an entry to the root page.
+    pub fn add_root(&mut self, entry: Entry) {
+        if let Some(page) = self.pages.first_mut() {
+            page.entries.push(entry);
+        }
+    }
+
+    /// Adds a page and returns its index, for callers that build a tree.
+    pub fn push_page(&mut self, page: Page) -> usize {
+        self.pages.push(page);
+        self.pages.len() - 1
+    }
+
+    /// The page being shown, if the menu has any.
+    pub fn current(&self) -> Option<&Page> {
+        self.pages.get(*self.stack.last()?)
+    }
+
+    /// How deep the open page is; the root is 1.
+    pub fn depth(&self) -> usize {
+        self.stack.len()
+    }
+
+    /// The breadcrumb: every open page's name.
+    pub fn path(&self) -> String {
+        self.stack
+            .iter()
+            .filter_map(|i| self.pages.get(*i))
+            .map(|p| p.name)
+            .collect::<Vec<_>>()
+            .join(" > ")
+    }
+
+    /// Whether the cursor can rest on the entry at `index`.
+    fn selectable_at(&self, index: usize) -> bool {
+        self.current()
+            .and_then(|p| p.entries.get(index))
+            .is_some_and(Page::selectable)
+    }
+
+    /// Moves the cursor onto the first selectable item of the page.
+    fn settle(&mut self) {
+        self.cursor = 0;
+        if !self.selectable_at(0) {
+            self.move_cursor(1);
+        }
+    }
+
+    /// Moves the cursor by `step`, staying on selectable items and wrapping.
+    pub fn move_cursor(&mut self, step: isize) {
+        let Some(page) = self.current() else { return };
+        let count = page.entries.len();
+        if count == 0 {
+            return;
+        }
+        let mut index = self.cursor;
+        for _ in 0..count {
+            index = (index as isize + step).rem_euclid(count as isize) as usize;
+            if self.selectable_at(index) {
+                self.cursor = index;
+                return;
+            }
+        }
+    }
+
+    /// Opens the submenu under the cursor, if it is one.
+    pub fn enter(&mut self) {
+        let Some(Entry::Submenu(name)) = self
+            .current()
+            .and_then(|p| p.entries.get(self.cursor))
+            .copied()
+        else {
+            return;
+        };
+        let Some(index) = self.pages.iter().position(|p| p.name == name) else {
+            tracing::warn!(page = name, "menu submenu has no page");
+            return;
+        };
+        self.stack.push(index);
+        self.settle();
+    }
+
+    /// Closes the open submenu; at the root it does nothing.
+    pub fn back(&mut self) {
+        if self.stack.len() > 1 {
+            self.stack.pop();
+            self.settle();
+        }
+    }
+
+    /// Puts the cursor on `index`, if that item can take it.
+    pub fn point_at(&mut self, index: usize) -> bool {
+        if !self.selectable_at(index) {
+            return false;
+        }
+        self.cursor = index;
+        true
+    }
+
+    /// A click on the item at `index`: selects it, then opens the page, flips
+    /// the switch, runs the action or steps the choice.
+    pub fn click(&mut self, index: usize) -> bool {
+        if !self.point_at(index) {
+            return false;
+        }
+        if matches!(
+            self.current().and_then(|p| p.entries.get(index)),
+            Some(Entry::Choice(_))
+        ) {
+            self.turn(1);
+        } else {
+            self.activate();
+        }
+        true
+    }
+
+    /// Flips the toggle at the cursor, runs the action there, or opens the
+    /// submenu there.
+    pub fn activate(&mut self) {
+        let Some(entry) = self
+            .current()
+            .and_then(|p| p.entries.get(self.cursor))
+            .copied()
+        else {
+            return;
+        };
+        match entry {
+            Entry::Toggle(name) => {
+                let value = self.toggles.entry(name).or_insert(false);
+                *value = !*value;
+                self.dirty = true;
+                tracing::info!(feature = name, on = *value, "menu toggle");
+            }
+            Entry::Action(name) => {
+                if name == "menu.close" {
+                    self.open = false;
+                    return;
+                }
+                self.actions.insert(name, true);
+                tracing::info!(action = name, "menu action");
+            }
+            Entry::Submenu(_) => self.enter(),
+            _ => {}
+        }
+    }
+
+    /// Where the settings are kept, beside the panel's box position: outside
+    /// the build, so a new exe opens with the settings the player left.
+    fn settings_path() -> std::path::PathBuf {
+        let base = std::env::var_os("LOCALAPPDATA")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(std::env::temp_dir);
+        base.join("VIctory").join("menu.cfg")
+    }
+
+    /// Every toggle and choice as text, one per line.
+    pub fn settings_text(&self) -> String {
+        let mut out = String::new();
+        for (name, value) in &self.toggles {
+            out.push_str(&format!("toggle {name}={}\n", u8::from(*value)));
+        }
+        for (name, (options, index)) in &self.choices {
+            if let Some(label) = options.get(*index) {
+                out.push_str(&format!("choice {name}={label}\n"));
+            }
+        }
+        out
+    }
+
+    /// Applies text written by `settings_text`. Names this build does not know
+    /// are skipped, so a file from another version does no harm.
+    pub fn apply_settings(&mut self, text: &str) {
+        for line in text.lines() {
+            let Some((kind, rest)) = line.split_once(' ') else { continue };
+            let Some((name, value)) = rest.split_once('=') else { continue };
+            match kind {
+                "toggle" => {
+                    if let Some(slot) = self.toggles.get_mut(name) {
+                        *slot = value == "1";
+                    }
+                }
+                "choice" => {
+                    if let Some((options, index)) = self.choices.get_mut(name) {
+                        if let Some(at) = options.iter().position(|option| *option == value) {
+                            *index = at;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Reads the saved settings, if there are any.
+    fn load(&mut self) {
+        let Ok(text) = std::fs::read_to_string(Self::settings_path()) else { return };
+        self.apply_settings(&text);
+    }
+
+    /// Writes the settings if anything changed since the last write.
+    pub fn autosave(&mut self) {
+        if !self.dirty {
+            return;
+        }
+        self.dirty = false;
+        let path = Self::settings_path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let text = self.settings_text();
+        match std::fs::write(&path, text) {
+            Ok(()) => tracing::debug!(path = %path.display(), "menu settings saved"),
+            Err(e) => tracing::warn!(error = %e, path = %path.display(), "menu settings not saved"),
+        }
+    }
+
+    /// Takes a pending action, so it runs exactly once.
+    pub fn take_action(&mut self, name: &str) -> bool {
+        self.actions.remove_entry(name).is_some_and(|(_, ran)| ran)
+    }
+
+    /// Moves the choice at the cursor, wrapping; does nothing elsewhere.
+    pub fn turn(&mut self, step: isize) {
+        let Some(Entry::Choice(name)) = self
+            .current()
+            .and_then(|p| p.entries.get(self.cursor))
+            .copied()
+        else {
+            return;
+        };
+        if let Some((options, index)) = self.choices.get_mut(name) {
+            let count = options.len();
+            if count > 0 {
+                *index = (*index as isize + step).rem_euclid(count as isize) as usize;
+                self.dirty = true;
+                tracing::info!(feature = name, option = options[*index], "menu choice");
+            }
+        }
+    }
+
+    /// Whether the toggle `name` is on (off until something turns it on).
+    pub fn toggle(&self, name: &str) -> bool {
+        self.toggles.get(name).copied().unwrap_or(false)
+    }
+
+    /// Sets a toggle from code.
+    pub fn set_toggle(&mut self, name: &'static str, value: bool) {
+        self.toggles.insert(name, value);
+    }
+
+    /// The selected option of a choice, or its first one.
+    pub fn choice(&self, name: &str) -> Option<&'static str> {
+        let (options, index) = self.choices.get(name)?;
+        options.get(*index).copied()
+    }
+
+    /// A readout's current text, or empty.
+    pub fn readout(&self, name: &str) -> &str {
+        self.readouts.get(name).map(String::as_str).unwrap_or("")
+    }
+
+    /// Sets a readout from code; `""` clears it.
+    pub fn set_readout(&mut self, name: &'static str, value: impl Into<String>) {
+        self.readouts.insert(name, value.into());
+    }
+
+    /// Takes one key, returning whether the menu used it. F8 always toggles the
+    /// panel; while it is open, the arrows and Enter are consumed.
+    pub fn key(&mut self, key: Key) -> bool {
+        if key == Key::F7 {
+            let on = !self.toggle("overlay.fps");
+            self.set_toggle("overlay.fps", on);
+            self.dirty = true;
+            tracing::info!(feature = "overlay.fps", on, "key");
+            return true;
+        }
+        if key == Key::F8 {
+            self.open = !self.open;
+            return true;
+        }
+        if !self.open {
+            return false;
+        }
+        match key {
+            // Handled by the overlay, not the panel: they act on the player
+            // whether the panel is open or not.
+            Key::F5 | Key::F6 => {}
+            Key::Up => self.move_cursor(-1),
+            Key::Down => self.move_cursor(1),
+            Key::Left => {
+                if self.on_choice() {
+                    self.turn(-1);
+                } else {
+                    self.back();
+                }
+            }
+            Key::Right => {
+                if self.on_choice() {
+                    self.turn(1);
+                } else {
+                    self.enter();
+                }
+            }
+            Key::Enter => self.activate(),
+            Key::Esc | Key::Delete => {
+                if self.depth() > 1 {
+                    self.back();
+                } else {
+                    self.open = false;
+                }
+            }
+            Key::F7 | Key::F8 => unreachable!("handled above"),
+            // The scans are the overlay's; they never reach the menu.
+            Key::F9 | Key::F10 => return false,
+        }
+        true
+    }
+
+    /// Whether the cursor is on a choice.
+    fn on_choice(&self) -> bool {
+        matches!(
+            self.current().and_then(|p| p.entries.get(self.cursor)),
+            Some(Entry::Choice(_))
+        )
+    }
+
+    /// The panel, line by line, as the renderer draws it.
+    ///
+    /// The shape follows X-Force: a breadcrumb strip with the count, the list of
+    /// rows with the chevron or the value against the right edge, a footer with
+    /// the build and the frame rate, and one line about the item under the
+    /// cursor.
+    pub fn lines(&self) -> Vec<Line> {
+        let mut out = Vec::new();
+        let page = self.current();
+        let total = page.map_or(0, |p| p.entries.len());
+        let count = if total == 0 {
+            "0/0".to_owned()
+        } else {
+            format!("{}/{}", (self.cursor + 1).min(total), total)
+        };
+        out.push(Line::both(self.path(), count, Kind::Header));
+        if let Some(page) = page {
+            for (i, entry) in page.entries.iter().enumerate() {
+                let selected = i == self.cursor;
+                let kind = if selected { Kind::Selected } else { Kind::Item };
+                let line = match entry {
+                    Entry::Toggle(name) => Line::both(
+                        label(entry),
+                        if self.toggle(name) { "ON" } else { "OFF" },
+                        kind,
+                    ),
+                    Entry::Choice(name) => {
+                        let option = self
+                            .choices
+                            .get(name)
+                            .and_then(|(options, index)| options.get(*index).copied())
+                            .unwrap_or("?");
+                        Line::both(label(entry), format!("< {option} >"), kind)
+                    }
+                    Entry::Readout(name) => {
+                        Line::both(label(entry), fit(self.readout(name), 24), Kind::Readout)
+                    }
+                    Entry::Note(text) => Line::left(*text, Kind::Note),
+                    Entry::Action(_) | Entry::Submenu(_) => Line::both(label(entry), ">", kind),
+                };
+                out.push(line);
+            }
+        }
+        let fps = fit(self.readout("fps"), 18);
+        out.push(Line::both("v8.0", fps, Kind::Footer));
+        let hint = page
+            .and_then(|p| p.entries.get(self.cursor))
+            .map_or("", hint);
+        out.push(Line::left(hint, Kind::Note));
+        out
+    }
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        Menu::new()
+    }
+}
+
+/// A feature's name as a person reads it.
+fn label(entry: &Entry) -> String {
+    let Some(name) = entry.name() else {
+        return String::new();
+    };
+    match name {
+        // A submenu is shown as its own page name, which is already a title.
+        _ if matches!(entry, Entry::Submenu(_)) => name.to_owned(),
+        "render.stats" => "Frame stats".to_owned(),
+        "render.scale" => "Menu scale".to_owned(),
+        "frame" => "Output".to_owned(),
+        "overlay.fps" => "FPS overlay".to_owned(),
+        "overlay.corner" => "Corner".to_owned(),
+        "overlay.size" => "Size".to_owned(),
+        "overlay.toast.scale" => "Notification size".to_owned(),
+        "overlay.toast.seconds" => "Notification time".to_owned(),
+        "overlay.frame" => "Frame time".to_owned(),
+        "menu.banner" => "Banner".to_owned(),
+        "menu.border" => "Border".to_owned(),
+        "menu.particles" => "Particles".to_owned(),
+        "menu.theme" => "Theme".to_owned(),
+        "menu.opacity" => "Opacity".to_owned(),
+        "menu.close" => "Close panel".to_owned(),
+        "box.reset" => "Reset position".to_owned(),
+        "aim" => "Model table".to_owned(),
+        "aim.swap.hash" => "Player id -> monalisa".to_owned(),
+        "aim.restore.hash" => "Restore player id".to_owned(),
+        "aim.swap.mona" => "Player model -> monalisa".to_owned(),
+        "aim.swap.restore" => "Restore player model".to_owned(),
+        "scan.step" => "Take a scan step".to_owned(),
+        "player.spot" => "Spot".to_owned(),
+        "player.mark" => "Mark spot".to_owned(),
+        "player.teleport" => "Teleport to spot".to_owned(),
+        "player.lift" => "Lift 5 m".to_owned(),
+        "player.hold" => "Hold position".to_owned(),
+        "player.fly" => "Fly (hover)".to_owned(),
+        "player.noclip.speed" => "No-clip speed".to_owned(),
+        "player.fly.up" => "Fly: up 2 m".to_owned(),
+        "player.fly.down" => "Fly: down 2 m".to_owned(),
+        "player.health" => "Health".to_owned(),
+        "player.health.scan" => "Health scan".to_owned(),
+        "player.god" => "God mode".to_owned(),
+        "fps" => "Frame rate".to_owned(),
+        "frame" => "Frame time".to_owned(),
+        "player" => "Position".to_owned(),
+        "player.address" => "Address".to_owned(),
+        "player.next" => "Next candidate".to_owned(),
+        "player.probe" => "Test all candidates".to_owned(),
+        "player.check" => "Teleport check".to_owned(),
+        "player.holdup" => "Hold 20 m up (test)".to_owned(),
+        "player.pin" => "Pin all copies 20 m up".to_owned(),
+        "scan" => "Status".to_owned(),
+        "hooks" => "Installed".to_owned(),
+        "build" => "Build".to_owned(),
+        "uptime" => "Uptime".to_owned(),
+        _ => {
+            let mut out = String::new();
+            for (i, word) in name.split(['.', '-', '_']).enumerate() {
+                if word.is_empty() {
+                    continue;
+                }
+                if i > 0 {
+                    out.push(' ');
+                }
+                let mut chars = word.chars();
+                if let Some(first) = chars.next() {
+                    out.extend(first.to_uppercase());
+                    out.push_str(chars.as_str());
+                }
+            }
+            out
+        }
+    }
+}
+
+/// One line about what the entry under the cursor does.
+fn hint(entry: &Entry) -> &'static str {
+    match entry {
+        Entry::Submenu("Self") => "The player, and where the title keeps them",
+        Entry::Submenu("Overlay") => "The FPS box drawn over the frame",
+        Entry::Submenu("Visual") => "How the panel itself is drawn",
+        Entry::Submenu("Render") => "The frame meter and this panel's scale",
+        Entry::Submenu("Mods") => "What the mod layer has taken over",
+        Entry::Submenu("Session") => "The numbers for this run",
+        Entry::Submenu("Keys") => "What each key does",
+        Entry::Submenu("Diagnostics") => "Everything the runtime knows",
+        Entry::Submenu("System") => "Build, files and the remembered position",
+        Entry::Submenu("Menu") => "The panel's own switches",
+        Entry::Submenu("About") => "What this runtime is",
+        Entry::Submenu(_) => "Opens another page",
+        Entry::Toggle("overlay.fps") => "A small stats box drawn over the frame",
+        Entry::Toggle("overlay.frame") => "The frame time under the frame rate",
+        Entry::Choice("overlay.corner") => "Which corner the FPS box sits in",
+        Entry::Choice("overlay.size") => "How large the FPS box is drawn",
+        Entry::Choice("overlay.toast.scale") => "How large a notification is drawn",
+        Entry::Choice("overlay.toast.seconds") => "How long a notification stays on screen",
+        Entry::Choice("menu.opacity") => "How solid the panel's backdrop is",
+        Entry::Toggle("render.stats") => "The full diagnostics panel (also F3)",
+        Entry::Choice("render.scale") => "How large this panel is drawn",
+        Entry::Readout("frame") => "The size the title presents",
+        Entry::Toggle("menu.banner") => "The looping header over the panel",
+        Entry::Toggle("menu.border") => "The animated sunset frame",
+        Entry::Toggle("menu.particles") => "The drifting specks over the header",
+        Entry::Choice("menu.theme") => "The palette the chrome and the highlight use",
+        Entry::Action("box.reset") => "Puts the panel back in the top left corner",
+        Entry::Readout("aim") => "The archetype table the scan decoded",
+        Entry::Action("aim.swap.hash") => "Rewrites the player's table entry to Monalisa's id",
+        Entry::Action("aim.restore.hash") => "Puts the player's own id back",
+        Entry::Action("aim.swap.mona") => "Points the player's model at Monalisa's; reversible",
+        Entry::Action("aim.swap.restore") => "Puts the player's model handle back",
+        Entry::Action("scan.step") => "One press of the scan: stand still, then walk",
+        Entry::Action("player.mark") => "Remembers where you stand now",
+        Entry::Action("player.teleport") => "Puts you back on the marked spot",
+        Entry::Action("player.lift") => "Five metres straight up, if you are stuck",
+        Entry::Toggle("player.hold") => "Pins you to the marked spot until switched off",
+        Entry::Toggle("player.fly") => "Hovers where you are; no falling, no gravity",
+        Entry::Choice("player.noclip.speed") => "Metres per second while no-clip (F6) is on",
+        Entry::Action("player.fly.up") => "Raises the hover two metres",
+        Entry::Action("player.fly.down") => "Lowers the hover two metres",
+        Entry::Readout("player.spot") => "The spot the last mark remembered",
+        Entry::Readout("player.health") => "F10 at full health, then after a hit",
+        Entry::Action("player.health.scan") => "One press of the health probe (also F10)",
+        Entry::Toggle("player.god") => "Holds the found health at its full value",
+        Entry::Action("menu.close") => "Closes this panel",
+        Entry::Readout("fps") => "Frames presented each second",
+        Entry::Readout("frame") => "Milliseconds for the last frame",
+        Entry::Readout("player") => "Where the title keeps the player, once found",
+        Entry::Readout("player.address") => "The address a scan or VICTORY_PLAYER_ADDR gave",
+        Entry::Action("player.next") => "Tries the next address the scan narrowed to",
+        Entry::Action("player.probe") => "Pushes each 5 m up; the body drags its copies",
+        Entry::Readout("player.check") => "Whether the title kept the last move",
+        Entry::Action("player.holdup") => "Twenty metres up for two seconds; the proof it took",
+        Entry::Action("player.pin") => "Holds every copy 20 m up; safe, writes only",
+        Entry::Readout("scan") => "F9: stand still, press, walk, press again",
+        Entry::Readout("hooks") => "Functions of the title we have taken over",
+        Entry::Readout("build") => "This runtime's own version",
+        Entry::Readout("uptime") => "How long this run has lasted",
+        Entry::Note(_) => "A note, not an item",
+        _ => "",
+    }
+}
+
+/// `text` cut to `max` characters with a trailing mark, so a value never runs
+/// into the name beside it.
+fn fit(text: &str, max: usize) -> String {
+    if text.chars().count() <= max {
+        return text.to_owned();
+    }
+    let mut out: String = text.chars().take(max.saturating_sub(2)).collect();
+    out.push_str("..");
+    out
+}
+
+/// Builds the menu this runtime ships with: the categories on the root page,
+/// then a page for each of them.
+///
+/// Call once, before the title presents its first frame. Calling it again
+/// replaces the pages but keeps the switches as they were.
+pub fn install_default() {
+    let mut menu = global();
+    if !menu.pages.is_empty() {
+        return;
+    }
+    // The root: twelve categories, the way the GTA menus open.
+    menu.add_page(
+        Page::new("Home")
+            .with(Entry::Submenu("Self"))
+            .with(Entry::Submenu("Overlay"))
+            .with(Entry::Submenu("Visual"))
+            .with(Entry::Submenu("Render"))
+            .with(Entry::Submenu("Mods"))
+            .with(Entry::Submenu("Session"))
+            .with(Entry::Submenu("Keys"))
+            .with(Entry::Submenu("Diagnostics"))
+            .with(Entry::Submenu("System"))
+            .with(Entry::Submenu("Menu"))
+            .with(Entry::Submenu("About"))
+            .with(Entry::Action("menu.close")),
+    );
+    menu.add_page(
+        Page::new("Self")
+            .with(Entry::Submenu("Player"))
+            .with(Entry::Submenu("Scan"))
+            .with(Entry::Action("box.reset")),
+    );
+    menu.add_page(
+        Page::new("Player")
+            .with(Entry::Readout("player"))
+            .with(Entry::Readout("player.address"))
+            .with(Entry::Action("player.next"))
+            .with(Entry::Action("player.probe"))
+            .with(Entry::Readout("player.check"))
+            .with(Entry::Action("player.holdup"))
+            .with(Entry::Action("player.pin"))
+            .with(Entry::Readout("player.spot"))
+            .with(Entry::Action("player.mark"))
+            .with(Entry::Action("player.teleport"))
+            .with(Entry::Action("player.lift"))
+            .with(Entry::Toggle("player.hold"))
+            .with(Entry::Toggle("player.fly"))
+            .with(Entry::Action("player.fly.up"))
+            .with(Entry::Action("player.fly.down"))
+            .with(Entry::Choice("player.noclip.speed"))
+            .with(Entry::Readout("player.health"))
+            .with(Entry::Action("player.health.scan"))
+            .with(Entry::Toggle("player.god"))
+            .with(Entry::Note("set VICTORY_PLAYER_ADDR, or scan with F9")),
+    );
+    menu.add_page(
+        Page::new("Scan")
+            .with(Entry::Readout("scan"))
+            .with(Entry::Action("scan.step"))
+            .with(Entry::Note("stand still, press, walk, press again")),
+    );
+    menu.add_page(
+        Page::new("Overlay")
+            .with(Entry::Toggle("overlay.fps"))
+            .with(Entry::Choice("overlay.corner"))
+            .with(Entry::Choice("overlay.size"))
+            .with(Entry::Choice("overlay.toast.scale"))
+            .with(Entry::Choice("overlay.toast.seconds"))
+            .with(Entry::Toggle("overlay.frame")),
+    );
+    menu.add_page(
+        Page::new("Visual")
+            .with(Entry::Submenu("Panel"))
+            .with(Entry::Choice("menu.theme")),
+    );
+    menu.add_page(
+        Page::new("Panel")
+            .with(Entry::Toggle("menu.banner"))
+            .with(Entry::Toggle("menu.border"))
+            .with(Entry::Toggle("menu.particles"))
+            .with(Entry::Choice("menu.opacity")),
+    );
+    menu.add_page(
+        Page::new("Render")
+            .with(Entry::Toggle("render.stats"))
+            .with(Entry::Choice("render.scale")),
+    );
+    menu.add_page(
+        Page::new("Mods")
+            .with(Entry::Submenu("Hooks"))
+            .with(Entry::Readout("aim"))
+            .with(Entry::Action("aim.swap.hash"))
+            .with(Entry::Action("aim.restore.hash"))
+            .with(Entry::Action("aim.swap.mona"))
+            .with(Entry::Action("aim.swap.restore"))
+            .with(Entry::Readout("scan")),
+    );
+    menu.add_page(
+        Page::new("Hooks")
+            .with(Entry::Readout("hooks"))
+            .with(Entry::Note("no mods loaded: see victory-mods crate")),
+    );
+    menu.add_page(
+        Page::new("Session")
+            .with(Entry::Readout("fps"))
+            .with(Entry::Readout("frame"))
+            .with(Entry::Readout("uptime"))
+            .with(Entry::Readout("hooks")),
+    );
+    menu.add_page(
+        Page::new("Keys")
+            .with(Entry::Note("F8 opens this panel, F7 the FPS box"))
+            .with(Entry::Note("up and down move the cursor"))
+            .with(Entry::Note("enter or click opens a page"))
+            .with(Entry::Note("enter or click flips a switch"))
+            .with(Entry::Note("left and right change a choice"))
+            .with(Entry::Note("escape, delete or right click goes back")),
+    );
+    menu.add_page(
+        Page::new("Diagnostics")
+            .with(Entry::Toggle("render.stats"))
+            .with(Entry::Readout("player"))
+            .with(Entry::Readout("scan"))
+            .with(Entry::Readout("hooks")),
+    );
+    menu.add_page(
+        Page::new("System")
+            .with(Entry::Readout("build"))
+            .with(Entry::Readout("uptime"))
+            .with(Entry::Action("box.reset")),
+    );
+    menu.add_page(
+        Page::new("Menu")
+            .with(Entry::Choice("menu.opacity"))
+            .with(Entry::Action("box.reset"))
+            .with(Entry::Action("menu.close")),
+    );
+    menu.add_page(
+        Page::new("About")
+            .with(Entry::Readout("build"))
+            .with(Entry::Note("VIctory recomp: in-engine menu panel")),
+    );
+    menu.choices.insert(
+        "render.scale",
+        (
+            &["0.25x", "0.5x", "0.75x", "1x", "1.5x", "2x", "2.5x", "3x"][..],
+            3,
+        ),
+    );
+    menu.choices.insert(
+        "overlay.corner",
+        (&["top left", "top right", "bottom left", "bottom right"][..], 0),
+    );
+    menu.choices.insert(
+        "overlay.size",
+        (&["small", "normal", "large", "extra large"][..], 1),
+    );
+    menu.choices.insert(
+        "overlay.toast.scale",
+        (&["small", "medium", "large"][..], 1),
+    );
+    menu.choices.insert(
+        "overlay.toast.seconds",
+        (&["0.5", "1", "1.5", "2", "3"][..], 1),
+    );
+    menu.choices
+        .insert("menu.theme", (&["sunset", "vice", "mono"][..], 0));
+    menu.choices
+        .insert("menu.opacity", (&["solid", "glass", "clear"][..], 1));
+    menu.set_options(
+        "player.noclip.speed",
+        &["5", "10", "20", "35", "50", "100", "500", "1000"],
+    );
+    menu.set_choice("player.noclip.speed", "10");
+    for (name, on) in [
+        ("overlay.fps", true),
+        ("overlay.frame", true),
+        ("render.stats", false),
+        ("menu.banner", true),
+        ("menu.border", true),
+        ("menu.particles", true),
+        ("player.hold", false),
+        ("player.god", false),
+    ] {
+        menu.set_toggle(name, on);
+    }
+    menu.load();
+    menu.dirty = false;
+    crate::player::load_saved_address();
+}
+
+/// Saves the settings if anything changed; safe to call every frame.
+pub fn autosave() {
+    global().autosave();
+}
+
+/// Sets the readouts that come from the runtime rather than from a feature.
+///
+/// Called by whoever knows them; cheap enough to call every frame.
+pub fn refresh_readouts() {
+    let mut menu = global();
+    if menu.take_action("scan.step") {
+        let line = crate::scan::step();
+        menu.set_readout("scan", line.clone());
+        tracing::info!(target: "scan", "{line}");
+    }
+    if menu.take_action("player.mark") {
+        match crate::player::mark_spot() {
+            Some([x, y, z]) => {
+                tracing::info!(target: "player", "spot marked: {x:.1}, {y:.1}, {z:.1}")
+            }
+            None => tracing::info!(target: "player", "nothing located to mark"),
+        }
+    }
+    if menu.take_action("player.teleport") {
+        let moved = crate::player::to_spot();
+        tracing::info!(target: "player", moved, "teleport to spot");
+    }
+    if menu.take_action("player.pin") {
+        let count = crate::player::pin_all(20.0);
+        let line = if count == 0 {
+            "pin: nothing to pin; run the scan first".to_owned()
+        } else {
+            format!("pin: holding {count} copies 20 m up for 2 s")
+        };
+        crate::scan::log(&line);
+        menu.set_readout("scan", line);
+    }
+    if menu.take_action("aim.swap.hash") {
+        let line = crate::aim::swap_hash();
+        crate::scan::log(&line);
+        menu.set_readout("aim", line);
+    }
+    if menu.take_action("aim.restore.hash") {
+        let line = crate::aim::restore_hash();
+        crate::scan::log(&line);
+        menu.set_readout("aim", line);
+    }
+    if menu.take_action("aim.swap.mona") {
+        let line = crate::aim::swap_monalisa();
+        crate::scan::log(&line);
+        menu.set_readout("aim", line);
+    }
+    if menu.take_action("aim.swap.restore") {
+        let line = crate::aim::restore();
+        crate::scan::log(&line);
+        menu.set_readout("aim", line);
+    }
+    if menu.take_action("player.holdup") {
+        let held = crate::player::hold_up(20.0);
+        tracing::info!(target: "player", held, "hold up test");
+        menu.set_readout("scan", format!("hold 20 m up: {held}"));
+    }
+    if menu.take_action("player.probe") {
+        let line = crate::scan::probe_start();
+        tracing::info!(target: "scan", "{line}");
+        menu.set_readout("scan", line);
+    }
+    if menu.take_action("player.next") {
+        match crate::scan::next_candidate() {
+            Some(candidate) => {
+                crate::player::set_address(Some(candidate.address));
+                crate::player::remember_address(candidate.address);
+                let line = format!(
+                    "trying {:#x} = {:.1}, {:.1}, {:.1}",
+                    candidate.address, candidate.value[0], candidate.value[1], candidate.value[2]
+                );
+                tracing::info!(target: "player", "{line}");
+                menu.set_readout("scan", line);
+            }
+            None => tracing::info!(target: "player", "no candidates to choose from"),
+        }
+    }
+    if menu.take_action("player.health.scan") {
+        let line = crate::scan::health_step();
+        tracing::info!(target: "scan", "{line}");
+    }
+    if menu.take_action("player.lift") {
+        let lifted = crate::player::lift(5.0);
+        tracing::info!(target: "player", lifted, "lift");
+    }
+
+    let installed = hooks::installed();
+    let hooks = if installed.is_empty() {
+        "none".to_owned()
+    } else {
+        installed
+            .iter()
+            .map(|h| format!("{}@{:#x}", h.name, h.target))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    menu.set_readout("hooks", hooks);
+    menu.set_readout("player", crate::player::describe());
+    menu.set_readout("player.spot", crate::player::describe_spot());
+    menu.set_readout("player.check", crate::player::last_check());
+    menu.set_readout("aim", crate::aim::status());
+    menu.set_readout("player.health", crate::scan::health_status());
+    menu.set_readout(
+        "player.address",
+        match crate::player::address() {
+            Some(at) => format!("{at:#x}"),
+            None => "not set".to_owned(),
+        },
+    );
+    menu.set_readout("scan", crate::scan::status());
+    menu.set_readout("build", "v8.0 pavl");
+    menu.set_readout("uptime", uptime());
+}
+
+/// How long this process has been running, as minutes and seconds.
+fn uptime() -> String {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let seconds = START.get_or_init(std::time::Instant::now).elapsed().as_secs();
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+/// The panel, line by line, as the shared menu has it.
+pub fn lines() -> Vec<Line> {
+    let mut out = global().lines();
+    // The mod's own state, drawn with the panel so a test can be judged on screen.
+    if let Some(status) = crate::pedpool::status() {
+        out.push(Line::left(status, Kind::Note));
+    }
+    out
+}
+
+/// Whether the panel is being shown.
+pub fn visible() -> bool {
+    global().open
+}
+
+/// The toggle `name`, as the shared menu has it.
+pub fn toggle(name: &str) -> bool {
+    global().toggle(name)
+}
+
+/// The option `name` is set to, as the shared menu has it.
+pub fn choice(name: &str) -> Option<&'static str> {
+    global().choice(name)
+}
+
+/// The readout `name`, as the shared menu has it.
+pub fn readout(name: &str) -> String {
+    global().readout(name).to_owned()
+}
+
+/// Sets the readout `name` on the shared menu, from code that draws it.
+pub fn set_readout(name: &'static str, value: impl Into<String>) {
+    global().set_readout(name, value);
+}
+
+/// Takes a pending action, so it runs exactly once.
+pub fn take_action(name: &str) -> bool {
+    global().take_action(name)
+}
+
+/// A click on the item at `index`, as the shared menu has it.
+pub fn click(index: usize) -> bool {
+    global().click(index)
+}
+
+/// Puts the cursor on the item at `index`, if it can take it: what a hover does.
+pub fn point_at(index: usize) -> bool {
+    global().point_at(index)
+}
+
+/// Offers one key to the shared menu.
+pub fn key(key: Key) -> bool {
+    global().key(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn menu() -> Menu {
+        let mut m = Menu::new();
+        m.add_page(
+            Page::new("Home")
+                .with(Entry::Submenu("A"))
+                .with(Entry::Submenu("B")),
+        );
+        m.add_page(
+            Page::new("A")
+                .with(Entry::Readout("r"))
+                .with(Entry::Toggle("one"))
+                .with(Entry::Choice("two"))
+                .with(Entry::Note("n")),
+        );
+        m.add_page(Page::new("B").with(Entry::Submenu("Deep")));
+        m.add_page(Page::new("Deep").with(Entry::Toggle("three")));
+        m.choices.insert("two", (&["x", "y"][..], 0));
+        m
+    }
+
+    #[test]
+    fn the_root_is_a_list_of_categories() {
+        let m = menu();
+        assert_eq!(m.path(), "Home");
+        let lines = m.lines();
+        assert_eq!(lines[0].text, "Home");
+        assert_eq!(lines[0].right, "1/2");
+        assert!(lines.iter().any(|l| l.text == "A" && l.right == ">"));
+    }
+
+    #[test]
+    fn a_submenu_opens_and_goes_back() {
+        let mut m = menu();
+        m.open = true;
+        assert_eq!(m.cursor, 0, "the first category");
+        m.enter();
+        assert_eq!(m.path(), "Home > A");
+        assert_eq!(m.cursor, 1, "skipped the readout");
+        m.back();
+        assert_eq!(m.path(), "Home");
+        assert_eq!(m.cursor, 0, "back on the category that was opened");
+    }
+
+    #[test]
+    fn submenus_nest_two_deep() {
+        let mut m = menu();
+        m.open = true;
+        m.cursor = 1;
+        m.key(Key::Enter);
+        assert_eq!(m.path(), "Home > B");
+        m.key(Key::Enter);
+        assert_eq!(m.path(), "Home > B > Deep");
+        assert_eq!(m.depth(), 3);
+        m.key(Key::Esc);
+        assert_eq!(m.path(), "Home > B", "escape goes back one page");
+        m.key(Key::Esc);
+        assert_eq!(m.path(), "Home");
+        m.key(Key::Esc);
+        assert!(!m.open, "at the root it closes");
+    }
+
+    #[test]
+    fn left_and_right_change_a_choice_and_page_elsewhere() {
+        let mut m = menu();
+        m.open = true;
+        m.enter();
+        assert_eq!(m.cursor, 1, "the toggle");
+        m.key(Key::Right);
+        assert_eq!(m.path(), "Home > A", "on a toggle, right does nothing");
+        m.move_cursor(1);
+        assert_eq!(m.choice("two"), Some("x"));
+        m.key(Key::Right);
+        assert_eq!(m.choice("two"), Some("y"));
+        m.key(Key::Right);
+        assert_eq!(m.choice("two"), Some("x"), "wraps");
+        m.key(Key::Left);
+        assert_eq!(m.choice("two"), Some("y"), "left turns back");
+        assert_eq!(m.path(), "Home > A", "and stays on the page");
+    }
+
+    #[test]
+    fn the_cursor_skips_readouts_and_notes() {
+        let mut m = menu();
+        m.enter();
+        assert_eq!(m.cursor, 1, "the toggle, past the readout");
+        m.move_cursor(1);
+        assert_eq!(m.cursor, 2, "the choice, skipping the note");
+        m.move_cursor(1);
+        assert_eq!(m.cursor, 1, "wraps back over the readout");
+    }
+
+    #[test]
+    fn enter_flips_only_toggles() {
+        let mut m = menu();
+        m.open = true;
+        m.enter();
+        m.cursor = 0;
+        m.activate();
+        assert!(!m.toggle("one"), "the cursor is on a readout");
+        m.cursor = 1;
+        m.activate();
+        assert!(m.toggle("one"));
+        m.activate();
+        assert!(!m.toggle("one"));
+    }
+
+    #[test]
+    fn settings_reach_the_disk() {
+        let dir = std::env::temp_dir().join(format!("victory-settings-{}", std::process::id()));
+        // This is the only test that reads or writes the variable.
+        // SAFETY: no other test touches LOCALAPPDATA, and it is set before
+        // the directory is used.
+        unsafe { std::env::set_var("LOCALAPPDATA", &dir) };
+        let mut menu = Menu::new();
+        menu.toggles.insert("one", false);
+        menu.set_toggle("one", true);
+        menu.dirty = true;
+        menu.autosave();
+        let text = std::fs::read_to_string(dir.join("VIctory").join("menu.cfg")).unwrap();
+        assert!(text.contains("toggle one=1"), "written: {text:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn settings_round_trip() {
+        let mut saved = Menu::new();
+        saved.toggles.insert("one", false);
+        saved.toggles.insert("two", true);
+        saved.choices.insert("size", (&["a", "b", "c"][..], 1));
+        let text = saved.settings_text();
+
+        let mut fresh = Menu::new();
+        fresh.toggles.insert("one", true);
+        fresh.toggles.insert("two", false);
+        fresh.choices.insert("size", (&["a", "b", "c"][..], 2));
+        fresh.apply_settings(&text);
+        assert!(!fresh.toggle("one"));
+        assert!(fresh.toggle("two"));
+        assert_eq!(fresh.choice("size"), Some("b"), "a choice is saved by its label");
+
+        // A file from another build, or a damaged one, does no harm.
+        fresh.apply_settings("toggle nope=1
+choice nope=z
+bogus
+choice size=gone
+");
+        assert_eq!(fresh.choice("size"), Some("b"), "an unknown label keeps the setting");
+    }
+
+    #[test]
+    fn f8_toggles_the_panel_from_closed_and_escape_closes_it() {
+        let mut m = menu();
+        assert!(!m.open);
+        assert!(m.key(Key::F8));
+        assert!(m.open);
+        assert!(m.key(Key::Esc));
+        assert!(!m.open);
+    }
+
+    #[test]
+    fn a_closed_menu_ignores_navigation() {
+        let mut m = menu();
+        assert!(!m.key(Key::Down));
+        assert_eq!(m.path(), "Home");
+    }
+
+    #[test]
+    fn lines_are_a_header_rows_a_footer_and_a_hint() {
+        let mut m = menu();
+        m.open = true;
+        m.enter();
+        m.cursor = 2;
+        m.set_readout("fps", "60.0 fps");
+        let lines = m.lines();
+        assert_eq!(lines[0].kind, Kind::Header);
+        assert_eq!(lines[0].right, "3/4", "the item's place in the page");
+        assert!(lines.iter().any(|l| l.text == "Two" && l.right == "< x >"));
+        assert!(lines.iter().any(|l| l.text == "One" && l.right == "OFF"));
+        assert_eq!(lines[lines.len() - 2].kind, Kind::Footer);
+        assert_eq!(lines[lines.len() - 2].right, "60.0 fps");
+        assert_eq!(lines.last().unwrap().kind, Kind::Note);
+    }
+
+    #[test]
+    fn a_switch_shows_its_state_in_the_value_column() {
+        let mut m = menu();
+        m.set_toggle("one", true);
+        m.enter();
+        m.cursor = 1;
+        let lines = m.lines();
+        let row = lines.iter().find(|l| l.text == "One").unwrap();
+        assert_eq!(row.right, "ON");
+        assert_eq!(row.kind, Kind::Selected);
+    }
+
+    #[test]
+    fn an_action_runs_once() {
+        let mut m = Menu::new();
+        m.add_page(Page::new("S").with(Entry::Action("box.reset")));
+        m.cursor = 0;
+        m.activate();
+        assert!(m.take_action("box.reset"));
+        assert!(!m.take_action("box.reset"), "taken once");
+    }
+
+    #[test]
+    fn closing_from_an_action_shuts_the_panel() {
+        let mut m = Menu::new();
+        m.add_page(Page::new("Home").with(Entry::Action("menu.close")));
+        m.open = true;
+        m.activate();
+        assert!(!m.open);
+    }
+
+    #[test]
+    fn a_click_opens_the_row_it_landed_on() {
+        let mut m = menu();
+        m.open = true;
+        assert!(m.click(1), "the second category");
+        assert_eq!(m.path(), "Home > B");
+        assert_eq!(m.cursor, 0, "on the only item of B");
+    }
+
+    #[test]
+    fn a_click_flips_a_switch_and_steps_a_choice() {
+        let mut m = menu();
+        m.open = true;
+        m.enter();
+        assert!(m.click(1), "the toggle");
+        assert!(m.toggle("one"));
+        assert!(m.click(2), "the choice");
+        assert_eq!(m.choice("two"), Some("y"), "a click steps it on");
+        assert!(!m.click(0), "a readout takes no click");
+    }
+
+    #[test]
+    fn delete_goes_back_a_page_like_a_back_button() {
+        let mut m = menu();
+        m.open = true;
+        m.enter();
+        assert_eq!(m.path(), "Home > A");
+        assert!(m.key(Key::Delete));
+        assert_eq!(m.path(), "Home");
+        m.key(Key::Delete);
+        assert!(!m.open, "at the root it closes");
+    }
+
+    #[test]
+    fn long_values_are_cut_before_they_reach_the_name() {
+        assert_eq!(fit("short", 10), "short");
+        assert_eq!(fit("0123456789abcdef", 6), "0123..");
+    }
+}

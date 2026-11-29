@@ -1,0 +1,815 @@
+//! The menu panel's painter: the same sunset chrome, banner, bands and type the
+//! pavl build draws, ported here unchanged.
+//!
+//! Pure pixels: it takes the menu's lines and returns RGBA. The panel uploads
+//! the picture to the back buffer itself, so none of this depends on either
+//! host's compositor.
+
+use victory_mods::menu::{Kind, Line};
+
+const PINK: [u8; 3] = [255, 45, 149];
+
+const ORANGE: [u8; 3] = [255, 138, 61];
+
+const CYAN: [u8; 3] = [59, 232, 213];
+
+const CREAM: [u8; 3] = [255, 243, 214];
+
+const MUTED: [u8; 3] = [178, 160, 205];
+
+const INK: [u8; 3] = [14, 6, 24];
+
+pub(crate) struct Layout {
+    /// Left and top of the panel inside the picture.
+    pub x0: i32,
+    pub y0: i32,
+    /// The panel's own size.
+    pub panel_w: i32,
+    pub panel_h: i32,
+    /// Height of the banner band.
+    pub header_h: i32,
+    /// Pixels of air inside the panel.
+    pub pad: i32,
+    /// Distance between two rows.
+    pub line_h: i32,
+    /// The top of the first row of text.
+    pub text_top: i32,
+    /// The left edge of the text.
+    pub left: i32,
+    /// How many rows the lines wrap to.
+    pub rows: usize,
+    /// The dot size it settled on.
+    pub scale: usize,
+    /// Characters per row before the text wraps.
+    pub columns: usize,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct Row {
+    /// Index into the lines it was wrapped from.
+    pub line: usize,
+    pub text: String,
+    pub right: String,
+    pub kind: Kind,
+}
+
+pub(crate) fn hud_layout(lines: &[Line], scale: usize) -> Layout {
+    let scale = scale.max(1);
+    let pad = 8 * scale as i32;
+    let line_h = 14 * scale as i32;
+    let widest = lines.iter().map(|l| l.text.chars().count()).max().unwrap_or(1) as i32;
+    // Room under the numbers for the frame rate's own trace.
+    let graph_h = 30 * scale as i32;
+    let panel_w = (widest * 7 * scale as i32 + 2 * pad).max(72 * scale as i32);
+    let panel_h = lines.len().max(1) as i32 * line_h + 2 * pad + graph_h;
+    Layout {
+        x0: 0,
+        y0: 0,
+        panel_w,
+        panel_h,
+        header_h: 0,
+        pad,
+        line_h,
+        text_top: pad,
+        left: pad,
+        rows: lines.len(),
+        scale,
+        columns: 200,
+    }
+}
+
+/// The notification box: one line, no trace, no rules — just the ink, a thin
+/// accent on the left and a hairline under it.
+pub(crate) fn toast_layout(lines: &[Line], scale: usize) -> Layout {
+    let scale = scale.max(1);
+    let pad = 10 * scale as i32;
+    let line_h = 14 * scale as i32;
+    let widest = lines.iter().map(|l| l.text.chars().count()).max().unwrap_or(1) as i32;
+    let panel_w = (widest * 7 * scale as i32 + 2 * pad).max(64 * scale as i32);
+    let panel_h = lines.len().max(1) as i32 * line_h + 2 * pad;
+    Layout {
+        x0: 0,
+        y0: 0,
+        panel_w,
+        panel_h,
+        header_h: 0,
+        pad,
+        line_h,
+        text_top: pad,
+        left: pad,
+        rows: lines.len(),
+        scale,
+        columns: 200,
+    }
+}
+
+pub(crate) fn rasterise_toast(w: u32, h: u32, scale: usize) -> Vec<u8> {
+    let (wi, hi) = (w as usize, h as usize);
+    let mut px = vec![0u8; wi * hi * 4];
+    if wi == 0 || hi == 0 {
+        return px;
+    }
+    let scale = scale.max(1) as i32;
+    fill(&mut px, wi, hi, 0, 0, w as i32, h as i32, INK, 0.78);
+    let (from, to) = rule();
+    fill(&mut px, wi, hi, 0, 0, 3 * scale, h as i32, from, 0.95);
+    fill_gradient(
+        &mut px,
+        wi,
+        hi,
+        0,
+        (h as i32 - scale).max(0),
+        w as i32,
+        scale,
+        from,
+        to,
+        0.8,
+    );
+    px
+}
+
+pub(crate) fn rasterise_hud(
+    w: u32,
+    h: u32,
+    samples: &[f32],
+    rows: usize,
+    scale: usize,
+) -> Vec<u8> {
+    let (wi, hi) = (w as usize, h as usize);
+    let mut px = vec![0u8; wi * hi * 4];
+    if wi == 0 || hi == 0 {
+        return px;
+    }
+    let scale = scale.max(1) as i32;
+    fill(&mut px, wi, hi, 0, 0, w as i32, h as i32, INK, 0.72);
+    let (from, to) = rule();
+    fill(&mut px, wi, hi, 0, 0, 4 * scale, h as i32, from, 0.95);
+    fill_gradient(
+        &mut px,
+        wi,
+        hi,
+        0,
+        h as i32 - 2 * scale,
+        w as i32,
+        2 * scale,
+        from,
+        to,
+        0.95,
+    );
+    // The trace: the last ten seconds of frame rate, newest at the right.
+    let pad = 8 * scale;
+    let line_h = 14 * scale;
+    let (gx, gw) = (pad, w as i32 - 2 * pad);
+    let gy = pad + rows.max(1) as i32 * line_h + pad / 2;
+    let gh = h as i32 - pad - gy;
+    if gw <= 0 || gh <= 0 {
+        return px;
+    }
+    // The top is the next whole 30 fps above the busiest sample, so the trace
+    // does not breathe as the rate moves.
+    let top = samples.iter().copied().fold(60.0f32, f32::max);
+    let peak = ((top / 30.0).ceil() * 30.0).max(60.0);
+    let value_y = |v: f32| gy + gh - ((v.clamp(0.0, peak) / peak) * gh as f32).round() as i32;
+    // Dashed lines at every 30 fps below the top: the trace is read against
+    // real numbers, not fractions of a box.
+    let dash = (4 * scale).max(3);
+    let mut mark = 30.0;
+    while mark < peak {
+        let y = value_y(mark);
+        let mut x = gx;
+        while x < gx + gw {
+            fill(&mut px, wi, hi, x, y, dash.min(gx + gw - x), 1, [255, 255, 255], 0.11);
+            x += dash * 2;
+        }
+        mark += 30.0;
+    }
+    fill(&mut px, wi, hi, gx, gy + gh, gw, 1, from, 0.5);
+    if samples.len() >= 2 {
+        let step = gw as f32 / (samples.len() - 1).max(1) as f32;
+        let thick = scale.max(1);
+        // The wash under the line, brightest against it. Each column runs to
+        // the next sample's edge, so neighbouring washes do not overlap.
+        for (i, value) in samples.iter().enumerate() {
+            let x = gx + (i as f32 * step).round() as i32;
+            let next = if i + 1 < samples.len() {
+                gx + ((i + 1) as f32 * step).round() as i32
+            } else {
+                gx + gw
+            };
+            let column = (next - x).max(1);
+            let y = value_y(*value);
+            let height = (gy + gh - y).max(1);
+            fill(&mut px, wi, hi, x, y, column, height, from, 0.12);
+            fill(&mut px, wi, hi, x, y, column, (thick * 2).min(height), from, 0.12);
+        }
+        let mut previous: Option<(i32, i32)> = None;
+        for (i, value) in samples.iter().enumerate() {
+            let x = gx + (i as f32 * step).round() as i32;
+            let y = value_y(*value);
+            if let Some((px0, py0)) = previous {
+                // One column per pixel across, so the stroke costs a row of
+                // pixels rather than a walk along its length.
+                let dx = (x - px0).max(1);
+                for s in 0..=dx {
+                    let xx = px0 + s;
+                    let yy = py0 + (y - py0) * s / dx;
+                    fill(&mut px, wi, hi, xx, yy - thick, 1, thick * 2, to, 0.18);
+                    fill(&mut px, wi, hi, xx, yy - thick / 2, 1, thick, to, 1.0);
+                }
+            }
+            previous = Some((x, y));
+        }
+        // The sample now, marked at the right edge.
+        if let Some((last_x, last_y)) = previous {
+            let dot = (2 * scale).max(2);
+            fill(
+                &mut px,
+                wi,
+                hi,
+                last_x - dot,
+                last_y - dot,
+                dot * 2,
+                dot * 2,
+                [255, 255, 255],
+                0.9,
+            );
+        }
+    }
+    px
+}
+
+pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layout {
+    let (w, h) = (width as i32, height as i32);
+    // The picture *is* the panel: any inset here shows as a black frame.
+    let x0 = 0;
+    let y0 = 0;
+    let panel_w = w.max(64);
+    // The unit is a multiplier of the base menu size, not a whole step: 0.5 is
+    // half the panel, 3 is three times it. Every measure rounds from it.
+    let mut unit = unit.max(0.25);
+    let longest = lines.iter().map(|l| l.text.chars().count()).max().unwrap_or(1) as f32;
+    while unit > 0.25 && (longest * 6.0 + 20.0) * unit > panel_w as f32 {
+        unit = (unit - 0.25).max(0.25);
+    }
+    let dot = (6.0 * unit).round().max(1.0) as i32;
+    let pad = (7.0 * unit).round().max(1.0) as i32;
+    let line_h = (17.0 * unit).round().max(5.0) as i32;
+    // The band is the banner's own aspect, so the art fills it edge to edge:
+    // nothing is letterboxed here, and the bake already holds the whole logo.
+    let (fw, fh) = victory_mods::banner::size();
+    let header_h = if fw > 0 && victory_mods::menu::toggle("menu.banner") {
+        panel_w * fh as i32 / fw as i32
+    } else {
+        0
+    };
+    let _ = h;
+    // The value column is drawn against the right edge; the text wraps first.
+    let widest_right = lines.iter().map(|l| l.right.chars().count()).max().unwrap_or(0) as i32;
+    let right_col = if widest_right == 0 { 0 } else { (widest_right + 2) * dot };
+    let columns = ((panel_w - 2 * pad - right_col) / dot).max(8) as usize;
+    let mut rows = 0usize;
+    for line in lines {
+        let chars = line.text.chars().count();
+        rows += if chars == 0 { 1 } else { chars.div_ceil(columns) };
+    }
+    // Tight under the banner, a little more air beneath the last line.
+    let text_top = header_h + pad / 2;
+    let panel_h = (text_top + rows as i32 * line_h + pad / 2).max(line_h);
+    let _ = h;
+    Layout {
+        x0,
+        y0,
+        panel_w,
+        panel_h,
+        header_h,
+        pad,
+        line_h,
+        text_top,
+        left: x0 + pad,
+        rows,
+        scale: unit.round().max(1.0) as usize,
+        columns,
+    }
+}
+
+pub(crate) fn rasterise(width: u32, height: u32, lines: &[Line], unit: f32) -> Vec<u8> {
+    rasterise_with(width, height, lines, unit, true)
+}
+
+pub(crate) fn rasterise_chrome(width: u32, height: u32, lines: &[Line], unit: f32) -> Vec<u8> {
+    rasterise_with(width, height, lines, unit, false)
+}
+
+fn rasterise_with(
+    width: u32,
+    height: u32,
+    lines: &[Line],
+    unit: f32,
+    paint_text: bool,
+) -> Vec<u8> {
+    let (w, h) = (width as usize, height as usize);
+    let mut px = vec![0u8; w * h * 4];
+    if lines.is_empty() {
+        return px;
+    }
+    // Everything below comes from the one layout, so the border, the bands and
+    // the text all sit inside the picture that gets copied.
+    let lay = layout(width, height, lines, unit);
+    let (x0, y0) = (lay.x0, lay.y0);
+    let panel_w = lay.panel_w;
+    let panel_h = lay.panel_h;
+    let header_h = lay.header_h;
+    let scale = lay.scale;
+    let pad = lay.pad as usize;
+    let line_h = lay.line_h as usize;
+    // Word wrap: a line longer than the panel becomes several rows, and the
+    // value column rides the first of them.
+    let rows = wrap(lines, lay.columns);
+    fill(&mut px, w, h, x0, y0, panel_w as i32, panel_h as i32, INK, opacity());
+    fill_gradient(
+        &mut px,
+        w,
+        h,
+        x0,
+        y0 + header_h as i32,
+        panel_w as i32,
+        2 * scale as i32,
+        PINK,
+        ORANGE,
+        0.95,
+    );
+    let text_top = lay.text_top;
+    let last = rows.len().saturating_sub(1);
+    for (i, row) in rows.iter().enumerate() {
+        let (text, kind) = (&row.text, &row.kind);
+        let y = text_top + (i * line_h) as i32;
+        // The strips: a breadcrumb over the tabs, the build under the items.
+        // They sit behind the typeface, which GDI draws into this picture after.
+        match kind {
+            Kind::Selected => {
+                let (from, to) = selection();
+                fill_gradient(&mut px, w, h, x0, y, panel_w, line_h as i32, from, to, 0.95);
+            }
+            Kind::Header | Kind::Footer => {
+                fill(&mut px, w, h, x0, y, panel_w, line_h as i32, [38, 12, 44], 0.9);
+                let (from, to) = rule();
+                let edge = if *kind == Kind::Header { y } else { y - 1 };
+                fill_gradient(&mut px, w, h, x0, edge, panel_w, 1, from, to, 0.95);
+            }
+            Kind::Note if i == last && !text.is_empty() => {
+                fill(&mut px, w, h, x0, y, panel_w, line_h as i32, [24, 8, 30], 0.85);
+            }
+            _ => {}
+        }
+        if paint_text {
+            draw_text(
+                &mut px,
+                w,
+                h,
+                x0 + pad as i32,
+                y,
+                scale,
+                colour(*kind),
+                text,
+            );
+        }
+    }
+    px
+}
+
+pub(crate) fn wrap(lines: &[Line], columns: usize) -> Vec<Row> {
+    let columns = columns.max(8);
+    let mut rows = Vec::new();
+    for (line, source) in lines.iter().enumerate() {
+        if source.text.is_empty() {
+            rows.push(Row {
+                line,
+                text: String::new(),
+                right: source.right.clone(),
+                kind: source.kind,
+            });
+            continue;
+        }
+        let mut rest: String = source.text.clone();
+        let mut right = source.right.clone();
+        while !rest.is_empty() {
+            if rest.chars().count() <= columns {
+                rows.push(Row {
+                    line,
+                    text: rest,
+                    right: std::mem::take(&mut right),
+                    kind: source.kind,
+                });
+                break;
+            }
+            let head: Vec<char> = rest.chars().take(columns).collect();
+            let cut = head
+                .iter()
+                .rposition(|c| *c == ' ')
+                .map(|at| at + 1)
+                .unwrap_or(columns);
+            let piece: String = rest.chars().take(cut).collect();
+            rows.push(Row {
+                line,
+                text: piece.trim_end().to_owned(),
+                right: std::mem::take(&mut right),
+                kind: source.kind,
+            });
+            let tail: String = rest.chars().skip(cut).collect();
+            rest = tail.trim_start().to_owned();
+        }
+    }
+    rows
+}
+
+/// The value column and submenu marks, right-aligned in the same typeface.
+pub(super) fn draw_values(px: &mut [u8], w: usize, h: usize, lines: &[Line], unit: f32) {
+    let lay = layout(w as u32, h as u32, lines, unit);
+    let scale = lay.scale;
+    let rows = wrap(lines, lay.columns);
+    for (i, row) in rows.iter().enumerate() {
+        if row.right.is_empty() {
+            continue;
+        }
+        let y = lay.text_top + i as i32 * lay.line_h;
+        let len = row.right.chars().count() as i32;
+        let x = w as i32 - lay.pad - len * 6 * scale as i32;
+        draw_text(px, w, h, x, y, scale, colour(row.kind), &row.right);
+    }
+}
+
+fn colour(kind: Kind) -> [u8; 3] {
+    match kind {
+        Kind::Title => CREAM,
+        Kind::Header | Kind::Footer => ORANGE,
+        Kind::Item => [236, 226, 245],
+        Kind::Selected => [26, 12, 24],
+        Kind::Readout => CYAN,
+        Kind::Note => MUTED,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill(
+    px: &mut [u8],
+    w: usize,
+    h: usize,
+    x: i32,
+    y: i32,
+    rw: i32,
+    rh: i32,
+    rgb: [u8; 3],
+    alpha: f32,
+) {
+    let x1 = (x + rw).clamp(0, w as i32);
+    let y1 = (y + rh).clamp(0, h as i32);
+    let x0 = x.clamp(0, w as i32);
+    let y0 = y.clamp(0, h as i32);
+    let sa = alpha.clamp(0.0, 1.0);
+    let inv = 1.0 - sa;
+    for row in y0..y1 {
+        for column in x0..x1 {
+            let i = (row as usize * w + column as usize) * 4;
+            let da = f32::from(px[i + 3]) / 255.0;
+            let out_a = sa + da * inv;
+            if out_a <= 0.0 {
+                continue;
+            }
+            for (c, value) in rgb.iter().enumerate() {
+                let src = f32::from(*value) * sa;
+                let dst = f32::from(px[i + c]);
+                px[i + c] = (src + dst * inv).min(255.0) as u8;
+            }
+            px[i + 3] = (out_a * 255.0).min(255.0) as u8;
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fill_gradient(
+    px: &mut [u8],
+    w: usize,
+    h: usize,
+    x: i32,
+    y: i32,
+    rw: i32,
+    rh: i32,
+    from: [u8; 3],
+    to: [u8; 3],
+    alpha: f32,
+) {
+    if rw <= 0 || rh <= 0 {
+        return;
+    }
+    let span = (rw - 1).max(1) as f32;
+    for column in 0..rw {
+        let t = column as f32 / span;
+        fill(
+            px,
+            w,
+            h,
+            x + column,
+            y,
+            1,
+            rh,
+            blend(from, to, t),
+            alpha,
+        );
+    }
+}
+
+pub(crate) fn draw_border(px: &mut [u8], w: usize, h: usize) {
+    if !victory_mods::menu::toggle("menu.border") || w == 0 || h == 0 {
+        return;
+    }
+    let t = seconds();
+    let bw = 2i32;
+    for i in 0..h as i32 {
+        let shade = sunset(i as f32 / h as f32 + t * 0.12 + 0.3);
+        fill(px, w, h, 0, i, bw, 1, shade, 0.95);
+        fill(px, w, h, w as i32 - bw, i, bw, 1, shade, 0.95);
+    }
+    for i in 0..w as i32 {
+        let shade = sunset(i as f32 / w as f32 + t * 0.12);
+        fill(px, w, h, i, 0, 1, bw, shade, 0.95);
+        fill(px, w, h, i, h as i32 - bw, 1, bw, shade, 0.95);
+    }
+}
+
+pub(crate) fn draw_particles(px: &mut [u8], w: usize, h: usize, header_h: usize) {
+    if !victory_mods::menu::toggle("menu.particles") || header_h == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let t = seconds();
+    for i in 0..34u32 {
+        let seed = i.wrapping_mul(2_654_435_761) as usize;
+        let drift = ((t * 0.4 + i as f32).sin() * 6.0) as i32;
+        let x = (seed / 7) % w;
+        let y = ((seed / 97) % header_h) as i32;
+        let y = (y + drift).clamp(0, header_h as i32 - 1);
+        let twinkle = ((t * 2.0 + i as f32 * 1.7).sin() * 0.5 + 0.5) * 0.9;
+        let shade = match i % 3 {
+            0 => PINK,
+            1 => CYAN,
+            _ => CREAM,
+        };
+        let size = if i % 5 == 0 { 3 } else { 2 };
+        fill(px, w, h, x as i32, y, size, size, shade, twinkle);
+    }
+}
+
+pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize) {
+    if !victory_mods::menu::toggle("menu.banner") {
+        return;
+    }
+    let Some((fw, fh, frame)) = victory_mods::banner::frame(index) else {
+        return;
+    };
+    if fw == 0 || fh == 0 || w < 48 || h < 48 {
+        return;
+    }
+    // Same inset as the panel, so the header sits inside its edge.
+    let x0 = 0usize;
+    let band_w = w;
+    let art_h = (band_w * fh / fw).min(h);
+    if art_h == 0 {
+        return;
+    }
+    // The band the layout reserved is exactly the banner's aspect: no bars.
+    let y0 = 0;
+    // Bilinear: the bake is bigger than the band, so this is a proper downscale
+    // rather than a stretch of a tiny strip.
+    let scale_x = fw as f32 / band_w as f32;
+    let scale_y = fh as f32 / art_h as f32;
+    for y in 0..art_h {
+        let sy = (y as f32 + 0.5) * scale_y - 0.5;
+        let y0s = sy.floor().max(0.0) as usize;
+        let y1s = (y0s + 1).min(fh - 1);
+        let ty = (sy - y0s as f32).clamp(0.0, 1.0);
+        let out_row = (y0 + y) * w;
+        for x in 0..band_w {
+            let sx = (x as f32 + 0.5) * scale_x - 0.5;
+            let x0s = sx.floor().max(0.0) as usize;
+            let x1s = (x0s + 1).min(fw - 1);
+            let tx = (sx - x0s as f32).clamp(0.0, 1.0);
+            let mut c = [0f32; 4];
+            for channel in 0..4 {
+                let a = frame[(y0s * fw + x0s) * 4 + channel] as f32;
+                let b = frame[(y0s * fw + x1s) * 4 + channel] as f32;
+                let d = frame[(y1s * fw + x0s) * 4 + channel] as f32;
+                let e = frame[(y1s * fw + x1s) * 4 + channel] as f32;
+                c[channel] = (a * (1.0 - tx) + b * tx) * (1.0 - ty)
+                    + (d * (1.0 - tx) + e * tx) * ty;
+            }
+            let alpha = c[3] / 255.0;
+            let to = (out_row + x0 + x) * 4;
+            px[to] = (c[0] * alpha) as u8;
+            px[to + 1] = (c[1] * alpha) as u8;
+            px[to + 2] = (c[2] * alpha) as u8;
+            px[to + 3] = c[3] as u8;
+        }
+    }
+}
+
+pub(crate) fn sunset(t: f32) -> [u8; 3] {
+    let stops = [
+        [255u8, 45, 149],
+        [255u8, 150, 90],
+        [140u8, 60, 255],
+        [255u8, 45, 149],
+    ];
+    let scaled = t.rem_euclid(1.0) * 3.0;
+    let one = (scaled.floor() as usize).min(2);
+    let f = scaled - one as f32;
+    let (a, b) = (stops[one], stops[one + 1]);
+    [
+        (a[0] as f32 + (b[0] as f32 - a[0] as f32) * f) as u8,
+        (a[1] as f32 + (b[1] as f32 - a[1] as f32) * f) as u8,
+        (a[2] as f32 + (b[2] as f32 - a[2] as f32) * f) as u8,
+    ]
+}
+
+pub(crate) fn rule() -> ([u8; 3], [u8; 3]) {
+    match victory_mods::menu::choice("menu.theme") {
+        Some("vice") => (CYAN, PINK),
+        Some("mono") => ([206, 206, 218], [122, 122, 142]),
+        _ => (PINK, ORANGE),
+    }
+}
+
+pub(crate) fn selection() -> ([u8; 3], [u8; 3]) {
+    match victory_mods::menu::choice("menu.theme") {
+        Some("vice") => ([255, 60, 170], [255, 130, 220]),
+        Some("mono") => ([198, 198, 208], [152, 152, 166]),
+        _ => ([255, 150, 55], [255, 205, 110]),
+    }
+}
+
+pub(crate) fn opacity() -> f32 {
+    match victory_mods::menu::choice("menu.opacity") {
+        Some("solid") => 0.97,
+        Some("clear") => 0.62,
+        _ => 0.86,
+    }
+}
+
+fn seconds() -> f32 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_text(px: &mut [u8], w: usize, h: usize, x: i32, y: i32, scale: usize, rgb: [u8; 3], text: &str) {
+    let step = (6 * scale) as i32;
+    let mut at = x;
+    for c in text.chars() {
+        let glyph = glyph(c.to_ascii_uppercase());
+        for (row, bits) in glyph.iter().enumerate() {
+            for col in 0..5 {
+                if bits & (0x10 >> col) == 0 {
+                    continue;
+                }
+                fill(
+                    px,
+                    w,
+                    h,
+                    at + (col * scale) as i32,
+                    y + (row * scale) as i32,
+                    scale as i32,
+                    scale as i32,
+                    rgb,
+                    1.0,
+                );
+            }
+        }
+        at += step;
+    }
+}
+
+fn glyph(c: char) -> [u8; 7] {
+    match c {
+        'A' => [0x0E, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'B' => [0x1E, 0x11, 0x11, 0x1E, 0x11, 0x11, 0x1E],
+        'C' => [0x0E, 0x11, 0x10, 0x10, 0x10, 0x11, 0x0E],
+        'D' => [0x1E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x1E],
+        'E' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x1F],
+        'F' => [0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10],
+        'G' => [0x0E, 0x11, 0x10, 0x17, 0x11, 0x11, 0x0F],
+        'H' => [0x11, 0x11, 0x11, 0x1F, 0x11, 0x11, 0x11],
+        'I' => [0x0E, 0x04, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        'J' => [0x07, 0x02, 0x02, 0x02, 0x02, 0x12, 0x0C],
+        'K' => [0x11, 0x12, 0x14, 0x18, 0x14, 0x12, 0x11],
+        'L' => [0x10, 0x10, 0x10, 0x10, 0x10, 0x10, 0x1F],
+        'M' => [0x11, 0x1B, 0x15, 0x15, 0x11, 0x11, 0x11],
+        'N' => [0x11, 0x19, 0x15, 0x13, 0x11, 0x11, 0x11],
+        'O' => [0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'P' => [0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10],
+        'Q' => [0x0E, 0x11, 0x11, 0x11, 0x15, 0x12, 0x0D],
+        'R' => [0x1E, 0x11, 0x11, 0x1E, 0x14, 0x12, 0x11],
+        'S' => [0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E],
+        'T' => [0x1F, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04],
+        'U' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E],
+        'V' => [0x11, 0x11, 0x11, 0x11, 0x11, 0x0A, 0x04],
+        'W' => [0x11, 0x11, 0x11, 0x15, 0x15, 0x15, 0x0A],
+        'X' => [0x11, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0x11],
+        'Y' => [0x11, 0x11, 0x0A, 0x04, 0x04, 0x04, 0x04],
+        'Z' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F],
+        '0' => [0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E],
+        '1' => [0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E],
+        '2' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F],
+        '3' => [0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E],
+        '4' => [0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02],
+        '5' => [0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E],
+        '6' => [0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E],
+        '7' => [0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08],
+        '8' => [0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E],
+        '9' => [0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C],
+        '.' => [0, 0, 0, 0, 0, 0x0C, 0x0C],
+        ':' => [0, 0x0C, 0x0C, 0, 0x0C, 0x0C, 0],
+        '-' => [0, 0, 0, 0x1F, 0, 0, 0],
+        '_' => [0, 0, 0, 0, 0, 0, 0x1F],
+        '/' => [0x01, 0x02, 0x02, 0x04, 0x08, 0x08, 0x10],
+        '(' => [0x02, 0x04, 0x08, 0x08, 0x08, 0x04, 0x02],
+        ')' => [0x08, 0x04, 0x02, 0x02, 0x02, 0x04, 0x08],
+        '[' => [0x0E, 0x08, 0x08, 0x08, 0x08, 0x08, 0x0E],
+        ']' => [0x0E, 0x02, 0x02, 0x02, 0x02, 0x02, 0x0E],
+        '<' => [0x02, 0x04, 0x08, 0x10, 0x08, 0x04, 0x02],
+        '>' => [0x08, 0x04, 0x02, 0x01, 0x02, 0x04, 0x08],
+        '=' => [0, 0, 0x1F, 0, 0x1F, 0, 0],
+        '+' => [0, 0x04, 0x04, 0x1F, 0x04, 0x04, 0],
+        '%' => [0x18, 0x19, 0x02, 0x04, 0x08, 0x13, 0x03],
+        '!' => [0x04, 0x04, 0x04, 0x04, 0x04, 0, 0x04],
+        '?' => [0x0E, 0x11, 0x01, 0x02, 0x04, 0, 0x04],
+        '*' => [0, 0x11, 0x0A, 0x04, 0x0A, 0x11, 0],
+        _ => [0; 7],
+    }
+}
+
+
+fn blend(from: [u8; 3], to: [u8; 3], t: f32) -> [u8; 3] {
+    let t = t.clamp(0.0, 1.0);
+    let mut out = [0u8; 3];
+    for c in 0..3 {
+        let a = f32::from(from[c]);
+        let b = f32::from(to[c]);
+        out[c] = (a + (b - a) * t).round().clamp(0.0, 255.0) as u8;
+    }
+    out
+}
+
+
+#[cfg(test)]
+mod dump {
+    /// Renders the panel to a raw file so the picture can be looked at without
+    /// launching the title: MODART_DUMP=1 cargo test -p victory-gpu dump_panel
+    #[test]
+    fn dump_panel() {
+        if std::env::var_os("MODART_DUMP").is_none() {
+            return;
+        }
+        victory_mods::menu::install_default();
+        let lines = victory_mods::menu::lines();
+        let w = 660u32;
+        let unit = 1.5f32;
+        let lay = super::layout(w, 1080, &lines, unit);
+        let h = lay.panel_h as u32;
+        let mut px = super::rasterise(w, h, &lines, unit);
+        super::draw_values(&mut px, w as usize, h as usize, &lines, unit);
+        super::draw_header(&mut px, w as usize, h as usize, 0);
+        super::draw_particles(&mut px, w as usize, h as usize, lay.header_h.max(0) as usize);
+        super::draw_border(&mut px, w as usize, h as usize);
+        let dir = std::env::temp_dir();
+        std::fs::write(dir.join("modart.rgba"), &px).unwrap();
+        std::fs::write(dir.join("modart.size"), format!("{w} {h}")).unwrap();
+    }
+}
+
+
+#[cfg(test)]
+mod walk {
+    use victory_mods::keys::Key;
+    use victory_mods::menu;
+
+    /// Opens every page and submenu, drawing each, the way the panel does.
+    #[test]
+    fn walk_pages() {
+        menu::install_default();
+        menu::key(Key::F8);
+        for step in 0..40 {
+            let lines = menu::lines();
+            let w = 990u32;
+            let unit = 1.5f32;
+            let lay = super::layout(w, 1080, &lines, unit);
+            let h = (lay.panel_h as u32).min(1056);
+            let mut px = super::rasterise(w, h, &lines, unit);
+            super::draw_values(&mut px, w as usize, h as usize, &lines, unit);
+            assert_eq!(px.len(), (w * h * 4) as usize);
+            if step % 2 == 0 {
+                menu::key(Key::Enter);
+            } else {
+                menu::key(Key::Down);
+            }
+        }
+        menu::key(Key::Esc);
+    }
+}

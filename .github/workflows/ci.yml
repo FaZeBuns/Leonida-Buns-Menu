@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  menu:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      # The version and components pinned in rust-toolchain.toml.
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # What a downloader needs: the menu crate's tests and the release binary.
+      - name: Menu tests
+        run: cargo test -p victory-mods --locked
+      - name: Release runtime build
+        run: cargo build --release --locked -p victory
+      - name: Asset policy
+        run: cargo run --quiet -p xtask -- policy
+      # The full workspace suite (cargo test --workspace) also runs
+      # device-dependent victory-gpu regression tests. Their current status is
+      # recorded in docs/STATUS.md; run that suite locally on real hardware.

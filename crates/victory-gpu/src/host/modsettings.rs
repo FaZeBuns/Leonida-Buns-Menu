@@ -1,0 +1,161 @@
+//! Hydra's own settings, as pages in the mod menu.
+//!
+//! The table is Hydra's: same variables, same labels, same choices, same live
+//! or restart behaviour. The pages are ours, grouped so each one fits the
+//! panel, and the values are written back through Hydra's own apply path so a
+//! live setting takes effect immediately and a restart setting lands in
+//! `victory-settings.txt` exactly as it always did.
+
+use std::sync::OnceLock;
+
+use victory_mods::menu::{self, Entry, Page};
+
+use super::menu as hydra;
+
+/// The groups, in panel order. Every variable Hydra has appears once.
+const GROUPS: &[(&str, &[&str])] = &[
+    (
+        "Hydra Visual",
+        &[
+            "VICTORY_AMBIENT",
+            "VICTORY_AMBIENT_SPECULAR",
+            "VICTORY_AMBIENT_SPECULAR_ALPHA",
+            "VICTORY_AMBIENT_ONCE",
+            "VICTORY_AMBIENT_AIR",
+            "VICTORY_AMBIENT_REFLECT",
+            "VICTORY_WATER_LIGHT",
+            "VICTORY_LOW_SHADOWS",
+            "VICTORY_LOW_VOLUMETRIC",
+            "VICTORY_LOD_SCALE",
+            "VICTORY_SMALL_CULL",
+            "VICTORY_VEHICLE_LOD_BIAS",
+            "VICTORY_EARLY_DEPTH",
+            "VICTORY_SKIP_RT_TRACE",
+            "VICTORY_LEAVE_OUT",
+        ],
+    ),
+    (
+        "Hydra Output",
+        &[
+            "VICTORY_MENU_OUTPUT",
+            "VICTORY_RENDER_SCALE",
+            "VICTORY_MENU_DLSS",
+            "VICTORY_DLSS_PRESET",
+            "VICTORY_MENU_FRAMEGEN",
+            "VICTORY_MENU_FG_TYPE",
+            "VICTORY_MENU_FPS",
+        ],
+    ),
+    (
+        "Hydra Input",
+        &[
+            "VICTORY_KBM_GTA",
+            "VICTORY_MOUSE_SENS",
+            "VICTORY_MOUSE_INVERT_Y",
+        ],
+    ),
+    (
+        "Hydra Performance",
+        &[
+            "VICTORY_TEXTURE_NO_WAIT",
+            "VICTORY_ROOT_BIND_CACHE",
+            "VICTORY_WC_NO_BACK",
+            "VICTORY_GPU_DETILE",
+            "VICTORY_VRS",
+            "VICTORY_FPS_LINE",
+            "VICTORY_PANEL",
+        ],
+    ),
+    ("Hydra Debug", &["VICTORY_PIX", "VICTORY_PROF"]),
+];
+
+/// Labels and values per variable, kept for the sync.
+static TABLE: OnceLock<Vec<(&'static str, &'static [&'static str], &'static [&'static str])>> =
+    OnceLock::new();
+
+/// Adds the Hydra pages to the shared menu and seeds them from Hydra's state.
+pub(super) fn install(menu: &mut hydra::Menu) {
+    let rows = hydra::setting_rows();
+    let mut table = Vec::new();
+    {
+        let mut shared = menu::global();
+        shared.add_root(Entry::Submenu("Hydra"));
+        let mut hub = Page::new("Hydra");
+        for (name, _) in GROUPS {
+            hub = hub.with(Entry::Submenu(name));
+        }
+        hub = hub.with(Entry::Note("Linked live to Hydra's own settings"));
+        shared.add_page(hub);
+        for (name, vars) in GROUPS {
+            let mut page = Page::new(name);
+            // What the title actually presents, not what was asked for.
+            if *name == "Hydra Output" {
+                page = page.with(Entry::Readout("frame"));
+            }
+            for var in *vars {
+                let Some((_, _, choices, _)) = rows.iter().find(|row| row.0 == *var) else {
+                    continue;
+                };
+                let labels: &'static [&'static str] =
+                    Box::leak(choices.iter().map(|(_, label)| *label).collect::<Vec<_>>().into_boxed_slice());
+                let values: &'static [&'static str] =
+                    Box::leak(choices.iter().map(|(value, _)| *value).collect::<Vec<_>>().into_boxed_slice());
+                shared.set_options(var, labels);
+                if let Some(current) = menu.setting_value(var) {
+                    if let Some((_, label)) = choices.iter().find(|(value, _)| *value == current) {
+                        shared.set_choice(var, label);
+                    }
+                }
+                table.push((*var, labels, values));
+                page = page.with(Entry::Choice(var));
+            }
+            shared.add_page(page);
+        }
+    }
+    let _ = TABLE.set(table);
+}
+
+/// Pushes the panel's choices onto Hydra's settings. Called every frame the
+/// panel is open; a setting only moves when the value actually differs.
+pub(super) fn sync(menu: &mut hydra::Menu) {
+    let Some(table) = TABLE.get() else { return };
+    let shared = menu::global();
+    for (var, labels, values) in table {
+        let Some(label) = shared.choice(var) else { continue };
+        let Some(at) = labels.iter().position(|known| *known == label) else {
+            continue;
+        };
+        let value = values[at];
+        if menu.setting_value(var).as_deref() != Some(value) {
+            menu.apply_setting(var, value);
+        }
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    /// The pages build, and the root reaches them.
+    #[test]
+    fn pages_build() {
+        let mut hydra = super::hydra::Menu::new();
+        super::install(&mut hydra);
+        let names: Vec<&str> = victory_mods::menu::global()
+            .pages
+            .iter()
+            .map(|page| page.name)
+            .collect();
+        for wanted in [
+            "Hydra",
+            "Hydra Visual",
+            "Hydra Output",
+            "Hydra Input",
+            "Hydra Performance",
+            "Hydra Debug",
+        ] {
+            assert!(names.contains(&wanted), "missing {wanted}: {names:?}");
+        }
+        let lines = victory_mods::menu::lines();
+        assert!(lines.iter().any(|line| line.text == "Hydra"));
+    }
+}

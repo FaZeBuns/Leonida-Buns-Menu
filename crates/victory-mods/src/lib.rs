@@ -1,0 +1,37 @@
+//! The mod surface.
+//!
+//! Four pieces, each usable on its own:
+//!
+//! * [`menu`] — the in-game menu's state: pages, toggles, choices, readouts and
+//!   the keys that move through them. It holds no graphics; the host GPU draws
+//!   [`menu::lines`] as a texture over the presented frame.
+//! * [`hooks`] — installing a jump over a function in memory we did not write,
+//!   with a trampoline back into the original, plus the pattern scan that finds
+//!   the function in the first place.
+//! * [`keys`] — the keyboard edges the menu consumes, read from the host.
+//! * [`dump`] — a JSON snapshot of what the runtime knows, written outside the
+//!   repository.
+//!
+//! Nothing here reads game files. The menu and the dump describe this process;
+//! a hook is installed on an address the caller already resolved.
+
+pub mod autobody;
+pub mod banner;
+pub mod codehook;
+pub mod crashlog;
+pub mod dump;
+pub mod aim;
+pub mod perf;
+pub mod hooks;
+pub mod keys;
+pub mod menu;
+pub mod pedpool;
+pub mod pedpos;
+pub mod player;
+pub mod scan;
+pub mod writewatch;
+
+pub use dump::{Json, Snapshot, write_snapshot};
+pub use codehook::RemapFn;
+pub use hooks::{Code, Hook, ImportHook, Pattern};
+pub use menu::{Entry, Kind, Line, Menu, Page};
