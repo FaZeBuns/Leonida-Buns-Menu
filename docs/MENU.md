@@ -33,7 +33,8 @@ unlock. The Windows key will not open Start while the game is focused.
 
 ## World hotkeys
 
-These work while the menu is **closed** so the panel can use F5/F6 itself:
+These world hotkeys work while the menu is **closed** so the panel can use
+F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 
 | Key | Action |
 | :--- | :--- |

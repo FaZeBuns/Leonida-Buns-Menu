@@ -76,8 +76,7 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **Arrow keys** | Move the cursor / change a choice |
 | **Enter** | Toggle, activate, or open a submenu |
 | **Esc**, **Backspace** | Back one page; close at the root |
-| **F5** | God mode (menu closed) |
-| **F5** (Buns Menu open) | Show/hide cursor and switch input between menu and game |
+| **F5** | God mode (menu closed); show/hide cursor and switch input (Buns Menu open) |
 | **F6** | No-clip (while the menu is closed) |
 | **F7** | FPS overlay |
 | **F9** | One memory scan pass |
