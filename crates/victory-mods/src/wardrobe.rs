@@ -12,8 +12,9 @@ use std::time::{Duration, Instant};
 
 use crate::menu::{self, Entry, Page};
 use crate::pedpool::{
-    POOL_RVA, entity_model_key, entity_model_key_raw, entity_world_pos_raw, guid_of, invoke_slots,
-    live_pool_items, notify, player_ped, player_spawn_pose, warp_entity_ref_no_offset,
+    POOL_RVA, entity_model_hash, entity_model_key, entity_model_key_raw, entity_world_pos_raw,
+    guid_of, invoke_slots, live_pool_items, notify, player_ped, player_spawn_pose,
+    warp_entity_ref_no_offset,
 };
 use crate::player;
 use crate::scriptvm::{SpawnKind, start_spawn};
@@ -190,7 +191,11 @@ enum SwapStage {
 
 struct PendingModelSwap {
     label: String,
+    /// Full 64-bit key used to stream the model; `0` when only a 32-bit model
+    /// hash is known (story characters are exposed as a hash in this build).
     model_key: u64,
+    /// 32-bit model-name hash `SET_PLAYER_MODEL` takes.
+    model_hash: Option<u32>,
     requested_at: Instant,
     stage: SwapStage,
     /// How many `SET_PLAYER_MODEL` requests have been sent; the engine can drop
@@ -200,6 +205,7 @@ struct PendingModelSwap {
 
 struct WardrobeState {
     original_model_key: Option<u64>,
+    original_model_hash: Option<u32>,
     last_model_key: u64,
     outfits: Vec<u32>,
     outfit_index: usize,
@@ -214,6 +220,7 @@ impl WardrobeState {
     fn new() -> Self {
         Self {
             original_model_key: None,
+            original_model_hash: None,
             last_model_key: 0,
             outfits: Vec::new(),
             outfit_index: 0,
@@ -1034,16 +1041,51 @@ fn handle_spawn_character(image: usize, ch: &'static CharacterEntry) -> String {
     format!("{} is not registered in this chapter/area", ch.label)
 }
 
-fn begin_model_swap(image: usize, label: String, model_key: u64) -> String {
-    let mut v_args = [model_key];
-    let valid = (invoke_slots(image, IS_MODEL_VALID_RVA, &mut v_args, 1)[0] & 0xFF) != 0;
-    if !valid {
-        return format!("{label} model 0x{model_key:016X} is not valid in this build");
+fn begin_model_swap(
+    image: usize,
+    label: String,
+    model_key: u64,
+    model_hash: Option<u32>,
+) -> String {
+    // A value that fits in 32 bits is a model-name hash, not a 64-bit entity
+    // key. `SET_PLAYER_MODEL` is typed `uint`, so that is exactly what it
+    // wants; requesting the "model" with it would fail the model check.
+    let hash_only = model_key <= u32::MAX as u64;
+    if !hash_only {
+        let mut v_args = [model_key];
+        let valid = (invoke_slots(image, IS_MODEL_VALID_RVA, &mut v_args, 1)[0] & 0xFF) != 0;
+        if !valid {
+            return format!("{label} model 0x{model_key:016X} is not valid in this build");
+        }
+        let mut p_args = [model_key];
+        let is_ped = (invoke_slots(image, IS_MODEL_A_PED_RVA, &mut p_args, 1)[0] & 0xFF) != 0;
+        if !is_ped {
+            return format!("{label} model 0x{model_key:016X} is not a ped model");
+        }
     }
-    let mut p_args = [model_key];
-    let is_ped = (invoke_slots(image, IS_MODEL_A_PED_RVA, &mut p_args, 1)[0] & 0xFF) != 0;
-    if !is_ped {
-        return format!("{label} model 0x{model_key:016X} is not a ped model");
+
+    if hash_only {
+        let hash = model_hash.unwrap_or(model_key as u32);
+        if let Ok(mut st) = state().lock() {
+            if st.original_model_key.is_none()
+                && let Some(ped) = player_ped(image)
+            {
+                st.original_model_key = entity_model_key(image, ped);
+                st.original_model_hash = entity_model_hash(ped);
+            }
+            st.pending_swap = Some(PendingModelSwap {
+                label: label.clone(),
+                model_key: 0,
+                model_hash: Some(hash),
+                requested_at: Instant::now(),
+                stage: SwapStage::WaitingApply(Instant::now()),
+                attempts: 1,
+            });
+        }
+        apply_player_model(image, 0, Some(hash), 0);
+        let msg = format!("changing player model to {label}...");
+        notify(msg.clone());
+        return msg;
     }
 
     if let Ok(mut st) = state().lock() {
@@ -1051,10 +1093,12 @@ fn begin_model_swap(image: usize, label: String, model_key: u64) -> String {
             && let Some(ped) = player_ped(image)
         {
             st.original_model_key = entity_model_key(image, ped);
+            st.original_model_hash = entity_model_hash(ped);
         }
         st.pending_swap = Some(PendingModelSwap {
             label: label.clone(),
             model_key,
+            model_hash,
             requested_at: Instant::now(),
             stage: SwapStage::Loading,
             attempts: 0,
@@ -1068,15 +1112,27 @@ fn begin_model_swap(image: usize, label: String, model_key: u64) -> String {
     msg
 }
 
-fn apply_player_model(image: usize, model_key: u64, attempt: u8) {
+fn apply_player_model(image: usize, model_key: u64, model_hash: Option<u32>, attempt: u8) {
+    // Try the documented 32-bit hash first; if the engine keeps the old model,
+    // later attempts fall back to the full 64-bit key.
+    let value = if model_key == 0 {
+        u64::from(model_hash.unwrap_or(0))
+    } else if attempt < 2 {
+        model_hash.map(u64::from).filter(|v| *v != 0).unwrap_or(model_key)
+    } else {
+        model_key
+    };
+    if value == 0 {
+        return;
+    }
     let mut idx_args = [];
     let player_idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
     // The third argument is false in every known working call; passing true
     // queued the swap without the engine ever applying it.
-    let mut set_args = [player_idx as u64, model_key, 0];
+    let mut set_args = [player_idx as u64, value, 0];
     invoke_slots(image, SET_PLAYER_MODEL_RVA, &mut set_args, 0);
     crate::scan::log(&format!(
-        "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, key=0x{model_key:016X}, flag=0) attempt {}",
+        "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, model=0x{value:08X}, flag=0) attempt {}",
         attempt.saturating_add(1)
     ));
 }
@@ -1104,7 +1160,7 @@ fn step_pending_model_swap(image: usize) {
             let loaded =
                 (invoke_slots(image, HAS_MODEL_LOADED_RVA, &mut load_args, 1)[0] & 0xFF) != 0;
             if loaded {
-                apply_player_model(image, swap.model_key, swap.attempts);
+                apply_player_model(image, swap.model_key, swap.model_hash, swap.attempts);
                 swap.stage = SwapStage::WaitingApply(Instant::now());
                 swap.attempts = swap.attempts.saturating_add(1);
                 store_pending_swap(swap);
@@ -1123,13 +1179,16 @@ fn step_pending_model_swap(image: usize) {
             store_pending_swap(swap);
         }
         SwapStage::WaitingApply(applied_at) => {
-            let cur_key = player_ped(image)
-                .and_then(|p| entity_model_key(image, p))
-                .unwrap_or(0);
-            let done = cur_key == swap.model_key;
+            let ped = player_ped(image);
+            let cur_key = ped.and_then(|p| entity_model_key(image, p)).unwrap_or(0);
+            let cur_hash = ped.and_then(entity_model_hash);
+            let done = (swap.model_key != 0 && cur_key == swap.model_key)
+                || (swap.model_hash.is_some() && cur_hash == swap.model_hash);
             if done || applied_at.elapsed() >= Duration::from_secs(8) {
-                let mut rel_args = [swap.model_key];
-                invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
+                if swap.model_key != 0 {
+                    let mut rel_args = [swap.model_key];
+                    invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
+                }
                 if let Ok(mut st) = state().lock() {
                     st.last_model_key = 0;
                     st.outfits.clear();
@@ -1139,12 +1198,14 @@ fn step_pending_model_swap(image: usize) {
                     format!("changed player model to {}", swap.label)
                 } else {
                     format!(
-                        "model change refused by the engine (kept 0x{cur_key:016X})",
+                        "model change refused by the engine (kept 0x{cur_key:016X}/0x{:08X})",
+                        cur_hash.unwrap_or(0)
                     )
                 };
                 crate::scan::log(&format!(
-                    "wardrobe: {msg} (target 0x{:016X}, now 0x{cur_key:016X})",
-                    swap.model_key
+                    "wardrobe: {msg} (target key 0x{:016X}, hash {:08X})",
+                    swap.model_key,
+                    swap.model_hash.unwrap_or(0)
                 ));
                 menu::set_readout("wardrobe.status", msg.clone());
                 notify(msg);
@@ -1154,7 +1215,7 @@ fn step_pending_model_swap(image: usize) {
             // A queued swap can be dropped; the reference sequence sends it
             // once the model is resident, and re-sending is harmless.
             if applied_at.elapsed() >= Duration::from_millis(1200) && swap.attempts < 3 {
-                apply_player_model(image, swap.model_key, swap.attempts);
+                apply_player_model(image, swap.model_key, swap.model_hash, swap.attempts);
                 swap.attempts = swap.attempts.saturating_add(1);
                 swap.stage = SwapStage::WaitingApply(Instant::now());
                 store_pending_swap(swap);
@@ -1168,9 +1229,17 @@ fn step_pending_model_swap(image: usize) {
 
 fn handle_swap_character(image: usize, ch: &'static CharacterEntry) -> String {
     let Some(model_key) = perschar_model_key(image, ch.perschar_hash) else {
-        return format!("{} has no resolved model key right now", ch.label);
+        return format!("{} has no resolved model hash right now", ch.label);
     };
-    begin_model_swap(image, ch.label.to_owned(), model_key)
+    // The perschar table exposes the 32-bit model hash, which is exactly what
+    // `SET_PLAYER_MODEL` takes; keep the full value as a fallback if this build
+    // ever returns a 64-bit key here.
+    begin_model_swap(
+        image,
+        ch.label.to_owned(),
+        model_key,
+        Some(model_key as u32),
+    )
 }
 
 fn handle_swap_nearest_ped(image: usize) -> String {
@@ -1183,7 +1252,7 @@ fn handle_swap_nearest_ped(image: usize) -> String {
 
     // Never call `guid_of` inside the ped pool loop (avoids exhausting the
     // `fwScriptGuid` pool at `0x098F84A0`).
-    let mut best: Option<(f32, u64)> = None;
+    let mut best: Option<(f32, u64, Option<u32>)> = None;
     for ped in live_pool_items(image, POOL_RVA) {
         if ped == player {
             continue;
@@ -1198,23 +1267,26 @@ fn handle_swap_nearest_ped(image: usize) -> String {
             + (pos[1] - p_pos[1]).powi(2)
             + (pos[2] - p_pos[2]).powi(2))
         .sqrt();
-        if d.is_finite() && best.map(|(bd, _)| d < bd).unwrap_or(true) {
-            best = Some((d, key));
+        if d.is_finite() && best.map(|(bd, _, _)| d < bd).unwrap_or(true) {
+            best = Some((d, key, entity_model_hash(ped)));
         }
     }
 
-    let Some((dist, key)) = best else {
+    let Some((dist, key, hash)) = best else {
         return "no nearby NPC ped found".to_owned();
     };
-    begin_model_swap(image, format!("nearest ped ({dist:.0} m)"), key)
+    begin_model_swap(image, format!("nearest ped ({dist:.0} m)"), key, hash)
 }
 
 fn handle_restore_original_model(image: usize) -> String {
-    let orig = state().lock().ok().and_then(|st| st.original_model_key);
-    let Some(key) = orig else {
+    let orig = state()
+        .lock()
+        .ok()
+        .and_then(|st| st.original_model_key.map(|key| (key, st.original_model_hash)));
+    let Some((key, hash)) = orig else {
         return "original model was not changed yet".to_owned();
     };
-    begin_model_swap(image, "original player model".to_owned(), key)
+    begin_model_swap(image, "original player model".to_owned(), key, hash)
 }
 
 #[cfg(test)]

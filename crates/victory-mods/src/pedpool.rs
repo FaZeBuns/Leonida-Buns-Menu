@@ -2447,6 +2447,18 @@ fn entity_world_pos(image: usize, entity: usize) -> Option<[f32; 3]> {
     entity_world_pos_raw(image, entity)
 }
 
+/// Reads an entity's 32-bit model-name hash from its model info (`+0x68`).
+/// `SET_PLAYER_MODEL` is typed `uint` in this build, unlike the entity
+/// creation natives that take the full 64-bit key.
+pub(crate) fn entity_model_hash(entity: usize) -> Option<u32> {
+    let model_info = u64_at(entity + 0x20)? as usize;
+    if model_info < 0x1_0000 {
+        return None;
+    }
+    let hash = u32_at(model_info + 0x68)?;
+    (hash != 0).then_some(hash)
+}
+
 /// Reads an entity's 64-bit model key from its 16-byte script reference.
 pub(crate) fn entity_model_key_ref(image: usize, guid: [u64; 2]) -> Option<u64> {
     let mut args = [guid[0], guid[1]];
