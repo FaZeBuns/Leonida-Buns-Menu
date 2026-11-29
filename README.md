@@ -161,10 +161,10 @@ For how the launcher works and how releases are published, see
 - **In-game menu** (`F1` / `F8`) with mouse and keyboard navigation.
 - **Player tools:** god mode, no-clip, waypoint teleport, bring nearby vehicle,
   position readouts, health probe and player scans.
-- **Vehicles:** a 313-model catalog split by class, nearest-vehicle
-  identification, model-key readouts, summon a matching model within 500 m,
-  repair/wash and enter the nearest vehicle. The current runtime does not have
-  a script VM, so it moves existing entities rather than creating new ones.
+- **Vehicles:** a 313-model catalog split by class, a manual nearest-vehicle
+  scan, model-key readouts, summon a matching model within 500 m, repair/wash
+  and enter the nearest vehicle. The current runtime does not have a script VM,
+  so it moves existing entities rather than creating new ones.
 - **Custom Buns Menu artwork:** the animated banner in the launcher, README and
   in-game header, plus the launcher and runtime icons.
 - **Hydra settings:** render scale, shadows, LOD/cull, ambient light, DLSS /

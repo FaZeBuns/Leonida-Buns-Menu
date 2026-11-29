@@ -10,8 +10,7 @@
 //! Spawn action finds the chosen model within 500 m and brings it to the player.
 //! The keys are kept for the readout and for a future entity-creator path.
 
-use std::sync::{Mutex, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::OnceLock;
 
 use crate::menu::{self, Entry, Page};
 
@@ -25,7 +24,6 @@ pub const GROUPS: &[&str] = &[
 ];
 
 const SOURCE: &str = include_str!("../data/vehicles.txt");
-const NEAREST_EVERY: Duration = Duration::from_millis(1500);
 
 #[derive(Debug, Clone, Copy)]
 pub struct Vehicle {
@@ -47,7 +45,6 @@ pub struct VehicleClass {
 }
 
 static CLASSES: OnceLock<Vec<VehicleClass>> = OnceLock::new();
-static LAST_NEAREST: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// All classes, parsed once from the embedded table.
 pub fn classes() -> &'static [VehicleClass] {
@@ -199,12 +196,17 @@ pub fn install(menu: &mut menu::Menu) {
         "vehicle.status",
         "pick a class and model, then Summon selected".to_owned(),
     );
+    menu.set_readout(
+        "vehicle.nearest",
+        "not scanned — press Refresh nearest".to_owned(),
+    );
 }
 
 /// Handles the menu's vehicle actions and keeps the readouts current.
 ///
 /// Called once per presented frame by the GPU host. Nothing runs while the
-/// panel is closed: the lookups and actions are menu-only.
+/// panel is closed. A world lookup only happens for an explicit action:
+/// opening the panel or a catalog page never calls the closest-vehicle native.
 pub fn tick() {
     if !menu::visible() {
         return;
@@ -264,20 +266,18 @@ pub fn tick() {
             }
         };
         menu::set_readout("vehicle.status", result);
-        refresh = true;
+        menu::set_readout(
+            "vehicle.nearest",
+            "action done — press Refresh nearest".to_owned(),
+        );
     }
 
-    let due = refresh
-        || LAST_NEAREST
-            .lock()
-            .map(|last| last.is_none_or(|last| last.elapsed() >= NEAREST_EVERY))
-            .unwrap_or(true);
-    if due {
+    // Only the explicit Refresh action scans the world. The old timer called
+    // GET_CLOSEST_VEHICLE every 1.5 s merely because the panel was open, which
+    // could crash or freeze while a world was loaded.
+    if refresh {
         let nearest = crate::pedpool::vehicle_nearest(image);
         menu::set_readout("vehicle.nearest", nearest);
-        if let Ok(mut last) = LAST_NEAREST.lock() {
-            *last = Some(Instant::now());
-        }
     }
 }
 
@@ -335,6 +335,11 @@ mod tests {
         }
         assert!(names.contains(&"Super"));
         assert!(names.contains(&"Helicopters"));
+        assert_eq!(
+            menu.readout("vehicle.nearest"),
+            "not scanned — press Refresh nearest",
+            "opening the catalog must not start a world scan"
+        );
 
         let super_class = class_named("Super").unwrap();
         assert_eq!(menu.choice(super_class.choice), Some("Emerus"));

@@ -80,15 +80,18 @@ and the drawn HUD cash text is not yet reliably rebuilt after a wallet write.
 Treat them as developer tools, not a finished money hack.
 
 Weapons, ammo, vehicle **creation**, model changing and clothing pages are
-**not** in this snapshot yet. The vehicle page does identify the nearest model,
-summon a matching model from within 500 m, repair/wash it and put the player in
-its driver seat; the runtime has no script VM, so it cannot create a new entity.
+**not** in this snapshot yet. The vehicle page identifies the nearest model
+after **Refresh nearest**, summons a matching model from within 500 m,
+repairs/washes it and puts the player in its driver seat; the runtime has no
+script VM, so it cannot create a new entity.
 The mod surface, hook helpers and menu pages are being prepared for that path.
 
 ### Vehicles
 
-- **Vehicles** opens with the nearest-vehicle readout and the four shared
-  actions: Bring nearest, Repair & wash, Enter nearest, Refresh nearest.
+- **Vehicles** opens with **Nearest vehicle: not scanned**. Press **Refresh
+  nearest** to run the world lookup; opening the panel or a catalog page itself
+  never calls into the world. The shared actions are Bring nearest, Repair &
+  wash, Enter nearest and Refresh nearest.
 - **Cars**, **Utility & work**, **Two wheels & tracks**, **Air & sea**, and
   **Emergency & service** group the classes. Each class page has a model choice
   and a Summon action.
