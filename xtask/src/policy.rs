@@ -56,6 +56,10 @@ const EXCEPTIONS: &[(&str, &str)] = &[
         "custom Buns Menu EXE icon generated from the owner-supplied logo (no game assets)",
     ),
     (
+        "apps/launcher/assets/BebasNeue-Regular.ttf",
+        "SIL OFL 1.1 display font for the launcher wordmark (open-source, no game assets)",
+    ),
+    (
         "apps/launcher/assets/buns-icon.png",
         "custom Buns Menu window icon generated from the owner-supplied logo (no game assets)",
     ),

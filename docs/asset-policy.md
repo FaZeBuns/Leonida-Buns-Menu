@@ -46,6 +46,9 @@ In any form (files, string literals, fixtures, snapshots, docs):
    owner-supplied animation.
 7. `docs/progress-en.svg` and `docs/progress-ru.svg`: original PortWatch-style
    SVG progress cards rendered in the English and Russian READMEs.
+8. `apps/launcher/assets/BebasNeue-Regular.ttf`: the SIL Open Font License 1.1
+   display font used for the launcher wordmark; its licence text ships beside
+   it as `apps/launcher/assets/OFL-BebasNeue.txt`. It contains no game assets.
 
 ## Where data lives
 

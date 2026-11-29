@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 /// The source repository is public when the launcher ships.
 pub const REPO: &str = "FaZeBuns/Leonida-Buns-Menu";
-pub const VICTORY_ASSET: &str = "victory.exe";
+pub const VICTORY_ASSET: &str = "Victory-Hydra.exe";
 pub const D3D12_ASSET: &str = "D3D12Core.dll";
 
 const LATEST_API: &str = "https://api.github.com/repos/FaZeBuns/Leonida-Buns-Menu/releases/latest";
@@ -40,7 +40,7 @@ pub fn agent() -> ureq::Agent {
     ureq::AgentBuilder::new()
         .timeout_connect(Duration::from_secs(6))
         .timeout_read(Duration::from_secs(45))
-        .user_agent(concat!("LeonidaBunsLauncher/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("BunsMenu/", env!("CARGO_PKG_VERSION")))
         .build()
 }
 
@@ -85,9 +85,11 @@ fn parse_release(body: &str) -> Result<Release> {
 /// A public download URL for a named release asset. The fallback works even
 /// if the REST API rate limit has been hit.
 pub fn asset_url(release: &Release, name: &str) -> String {
-    release.assets.get(name).cloned().unwrap_or_else(|| {
-        format!("https://github.com/{REPO}/releases/latest/download/{name}")
-    })
+    release
+        .assets
+        .get(name)
+        .cloned()
+        .unwrap_or_else(|| format!("https://github.com/{REPO}/releases/latest/download/{name}"))
 }
 
 /// True when `remote` is a later semantic version than `current`.
@@ -126,19 +128,24 @@ mod tests {
     }
 
     #[test]
+    fn public_asset_names_are_the_release_names() {
+        assert_eq!(VICTORY_ASSET, "Victory-Hydra.exe");
+    }
+
+    #[test]
     fn assets_use_api_urls_or_the_latest_download_fallback() {
         let release = Release {
             tag: "v0.1.0".to_owned(),
             assets: [(
-                "victory.exe".to_owned(),
-                "https://example.invalid/victory.exe".to_owned(),
+                "Victory-Hydra.exe".to_owned(),
+                "https://example.invalid/Victory-Hydra.exe".to_owned(),
             )]
             .into_iter()
             .collect(),
         };
         assert_eq!(
-            asset_url(&release, "victory.exe"),
-            "https://example.invalid/victory.exe"
+            asset_url(&release, "Victory-Hydra.exe"),
+            "https://example.invalid/Victory-Hydra.exe"
         );
         assert!(asset_url(&release, "D3D12Core.dll").ends_with("/D3D12Core.dll"));
     }
@@ -148,8 +155,8 @@ mod tests {
         let release = fallback();
         assert_eq!(release.tag, "latest");
         assert_eq!(
-            asset_url(&release, "LeonidaBunsLauncher.exe"),
-            "https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/LeonidaBunsLauncher.exe"
+            asset_url(&release, "BunsMenu.exe"),
+            "https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMenu.exe"
         );
     }
 
@@ -159,7 +166,7 @@ mod tests {
             "tag_name": "v0.1.0",
             "html_url": "https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/tag/v0.1.0",
             "assets": [
-                {"name": "victory.exe", "browser_download_url": "https://example.invalid/victory.exe"},
+                {"name": "Victory-Hydra.exe", "browser_download_url": "https://example.invalid/Victory-Hydra.exe"},
                 {"name": "D3D12Core.dll", "browser_download_url": "https://example.invalid/D3D12Core.dll"}
             ]
         }"#;

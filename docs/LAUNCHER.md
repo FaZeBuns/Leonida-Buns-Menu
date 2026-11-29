@@ -1,6 +1,6 @@
 # One-click launcher
 
-`LeonidaBunsLauncher.exe` is the whole player-facing installer. It has no
+`BunsMenu.exe` is the whole player-facing installer. It has no
 scripts, no console window and no account requirement. It draws the banner and
 keybinds, detects what is installed, downloads the public runtime when needed,
 checks for updates, and hands off to the game.
@@ -14,7 +14,7 @@ Everything is under `%LOCALAPPDATA%\LeonidaBuns` (override with
 %LOCALAPPDATA%\LeonidaBuns\
   launcher.toml                 saved game folder + installed release
   runtime\
-    victory.exe                 public release asset
+    victory.exe                 installed from Victory-Hydra.exe
     victory.toml                generated, contains only the game folder
     D3D12\
       D3D12Core.dll             public release asset (Agility SDK 1.620.2)
@@ -29,7 +29,7 @@ file so the F1 menu and the launcher always use the same settings. When
 launcher writes the config, starts:
 
 ```text
-victory.exe run <game folder>\game_scarlett_master.exe --console series-s --execute
+victory.exe run <game folder>\game_scarlett_master.exe --console series-x --execute
 ```
 
 with its working directory set to `runtime\`, then closes itself. The runtime
@@ -69,14 +69,14 @@ keeps the old install usable.
 
 The release workflow uploads exactly these names, which the launcher looks up:
 
-- `victory.exe`
+- `Victory-Hydra.exe`
 - `D3D12Core.dll`
-- `LeonidaBunsLauncher.exe`
+- `BunsMenu.exe`
 - `D3D12-LICENSE.txt`
 
-The launcher currently updates the runtime and DirectX asset. The launcher
-binary itself is attached to releases so a fresh download always contains the
-newest UI and installer logic.
+The launcher downloads `Victory-Hydra.exe` and stores it locally as
+`runtime\victory.exe`. The public launcher itself is attached as `BunsMenu.exe`
+so a fresh download always contains the newest UI and installer logic.
 
 ## Build
 
@@ -94,19 +94,19 @@ executable (no console), so
 
 ## Publishing a release
 
-1. Bump `version` in `apps/launcher/Cargo.toml` (and tag it with the same
-   `vX.Y.Z`).
+1. Bump `version` in `Cargo.toml` and `apps/launcher/Cargo.toml` (and tag it
+   with the same `vX.Y.Z`).
 2. Commit and push `main`.
 3. Create and push the tag:
 
 ```powershell
-git tag v0.2.0
-git push origin v0.2.0
+git tag v0.3.0
+git push origin v0.3.0
 ```
 
 The `Release` workflow builds `victory.exe` and the launcher, downloads the
-Agility SDK from NuGet, stages the assets and creates or updates the GitHub
-release. It needs only the workflow's normal `GITHUB_TOKEN` with
+Agility SDK from NuGet, stages them as `Victory-Hydra.exe` and `BunsMenu.exe`,
+and creates or updates the GitHub release. It needs only the workflow's normal `GITHUB_TOKEN` with
 `contents: write`; players do not need any token.
 
 The repository is public so the release assets and source are reachable

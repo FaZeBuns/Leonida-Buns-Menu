@@ -12,10 +12,7 @@ use paths::Paths;
 
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
-        write_diagnostic(&format!(
-            "leonida-launcher {}\n",
-            env!("CARGO_PKG_VERSION")
-        ));
+        write_diagnostic(&format!("leonida-launcher {}\n", env!("CARGO_PKG_VERSION")));
         return Ok(());
     }
     if std::env::args().any(|arg| arg == "--diagnose") {
@@ -29,17 +26,20 @@ fn main() -> eframe::Result<()> {
             paths.runtime_ready(),
             paths.d3d12_dll().display(),
             paths.d3d12_ready(),
-            game.as_ref().map_or_else(|| "(not set)".to_owned(), |p| p.display().to_string()),
+            game.as_ref()
+                .map_or_else(|| "(not set)".to_owned(), |p| p.display().to_string()),
             game.as_deref().is_some_and(Paths::is_game_dir),
-            paths.installed_version().unwrap_or_else(|| "(none)".to_owned()),
+            paths
+                .installed_version()
+                .unwrap_or_else(|| "(none)".to_owned()),
         );
         write_diagnostic(&report);
         return Ok(());
     }
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_inner_size([1120.0, 960.0])
-        .with_min_inner_size([900.0, 780.0])
+        .with_inner_size([1180.0, 1040.0])
+        .with_min_inner_size([960.0, 840.0])
         .with_title("Leonida Buns Menu");
     if let Some(icon) = load_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
