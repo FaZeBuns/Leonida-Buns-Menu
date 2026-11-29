@@ -13,7 +13,7 @@ use std::time::{Duration, Instant};
 use crate::menu::{self, Entry, Page};
 use crate::pedpool::{
     POOL_RVA, entity_model_key, guid_of, invoke_slots, live_pool_items, notify, player_ped,
-    player_spawn_pose,
+    player_spawn_pose, warp_entity_ref_no_offset,
 };
 use crate::player;
 use crate::scriptvm::{SpawnKind, start_spawn};
@@ -24,6 +24,8 @@ use crate::scriptvm::{SpawnKind, start_spawn};
 
 /// `GET_PLAYER_INDEX()` -> `[0 -> 1]` (`int`).
 const GET_PLAYER_INDEX_RVA: usize = 0x0450_1320;
+/// `VI_GET_PLAYER_CHARACTER_HASH(playerIdx)` -> `[1 -> 1]` (`u32`).
+const GET_PLAYER_CHAR_HASH_RVA: usize = 0x0450_0A90;
 /// `SET_PLAYER_MODEL(playerIdx, modelKey64, bool p2)` -> `[3 -> 0]`.
 const SET_PLAYER_MODEL_RVA: usize = 0x044F_CDC0;
 /// `IS_MODEL_VALID(modelKey64)` -> `[1 -> 1]`.
@@ -37,6 +39,14 @@ const HAS_MODEL_LOADED_RVA: usize = 0x0446_95E0;
 /// `SET_MODEL_AS_NO_LONGER_NEEDED(modelKey64)` -> `[1 -> 0]`.
 const SET_MODEL_NO_LONGER_NEEDED_RVA: usize = 0x0446_0770;
 
+/// `_CREATE_PERSISTENT_CHARACTER(charHash)` -> `[1 -> 2]`.
+const CREATE_PERSCHAR_RVA: usize = 0x04BC_9120;
+/// `_IS_PERSISTENT_CHARACTER_VALID(perschar)` -> `[2 -> 1]`.
+const IS_PERSCHAR_VALID_RVA: usize = 0x04BD_1F90;
+/// `_FORCE_SPAWN_PERSCHAR(perschar)` -> `[2 -> 2]`.
+const FORCE_SPAWN_PERSCHAR_RVA: usize = 0x04BC_A310;
+/// `_GET_PERSCHAR_PED_INDEX(perschar)` -> `[2 -> 2]`.
+const GET_PERSCHAR_PED_RVA: usize = 0x04BC_E040;
 /// `_GET_PERSCHAR_INDEX_FROM_PED_INDEX(ped)` -> `[2 -> 2]`.
 const GET_PERSCHAR_FROM_PED_RVA: usize = 0x04BC_DD80;
 /// `VI_GET_PERSCHAR_CHARACTER_HASH(perschar)` -> `[2 -> 1]`.
@@ -164,10 +174,21 @@ enum Request {
     RestoreOriginalModel,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SwapStage {
+    /// Waiting for `HAS_MODEL_LOADED(model_key)` to become true.
+    Loading,
+    /// `SET_PLAYER_MODEL` has been enqueued into the engine's ring buffer
+    /// (`0x06D31698`); hold the model resident until the swap lands (or 2 s)
+    /// before calling `SET_MODEL_AS_NO_LONGER_NEEDED`.
+    WaitingApply(Instant),
+}
+
 struct PendingModelSwap {
     label: String,
     model_key: u64,
     requested_at: Instant,
+    stage: SwapStage,
 }
 
 struct WardrobeState {
@@ -395,39 +416,71 @@ fn ped_cloth_ptr(image: usize, ped: usize) -> Option<usize> {
     base.checked_add((slot as usize).checked_mul(elem_size)?)
 }
 
-/// Reads all 32-bit clothing item hashes currently worn by `ped` from
-/// `ped_cloth + 0xC8 + 0x1FC` (`count`) and `ped_cloth + 0xC8 + 0x200` (`ptrs`).
+/// Reads all 32-bit clothing category & item hashes currently equipped on `ped`:
+/// 1. Individual clothing slot categories from `ped_cloth + 0xC8 + 0x98 / +0xA0`
+///    (chunked 3 entries per chunk, stride `0x28`, category hash at `entry + 0x50`,
+///    reversed from `0x027A9BC0`).
+/// 2. Worn outfit/item hashes from `ped_cloth + 0xC8 + 0x1FC / +0x200`
+///    (`ped_cloth + 0x2C4 / +0x2C8`, reversed from `0x027A9D10`).
 fn read_worn_items(image: usize, ped: usize) -> Vec<u32> {
     let Some(cloth) = ped_cloth_ptr(image, ped) else {
         return Vec::new();
     };
-    let Some(count) = read_u32(cloth + 0x2C4) else {
-        return Vec::new();
-    };
-    if count == 0 || count > 256 {
-        return Vec::new();
-    }
-    let Some(ptrs_base) = read_usize(cloth + 0x2C8) else {
-        return Vec::new();
-    };
-    if ptrs_base < 0x1_0000 {
-        return Vec::new();
-    }
-    let mut items = Vec::with_capacity(count as usize);
-    for i in 0..(count as usize) {
-        let Some(item_ptr) = read_usize(ptrs_base + i * 8) else {
-            break;
-        };
-        if item_ptr < 0x1_0000 {
-            continue;
+    let mut items = Vec::new();
+
+    // 1. Equipped clothing slot categories (`ped_cloth + 0xC8 + 0x98 / +0xA0`).
+    let mgr = cloth + 0xC8;
+    if let Some(slot_count) = read_u32(mgr + 0x98)
+        && slot_count > 0
+        && slot_count <= 256
+    {
+        for i in 0..(slot_count as usize) {
+            let chunk_idx = i / 3;
+            let in_chunk = i % 3;
+            let Some(chunk_ptr) = read_usize(mgr + 0xA0 + chunk_idx * 8) else {
+                break;
+            };
+            if chunk_ptr < 0x1_0000 {
+                continue;
+            }
+            let Some(entry_ptr) = read_usize(chunk_ptr + in_chunk * 0x28) else {
+                continue;
+            };
+            if entry_ptr < 0x1_0000 {
+                continue;
+            }
+            if let Some(cat_hash) = read_u32(entry_ptr + 0x50)
+                && cat_hash != 0
+                && !items.contains(&cat_hash)
+            {
+                items.push(cat_hash);
+            }
         }
-        if let Some(hash) = read_u32(item_ptr)
-            && hash != 0
-            && !items.contains(&hash)
-        {
-            items.push(hash);
+    }
+
+    // 2. Worn item/outfit hashes (`ped_cloth + 0x2C4 / +0x2C8`).
+    if let Some(count) = read_u32(cloth + 0x2C4)
+        && count > 0
+        && count <= 256
+        && let Some(ptrs_base) = read_usize(cloth + 0x2C8)
+        && ptrs_base >= 0x1_0000
+    {
+        for i in 0..(count as usize) {
+            let Some(item_ptr) = read_usize(ptrs_base + i * 8) else {
+                break;
+            };
+            if item_ptr < 0x1_0000 {
+                continue;
+            }
+            if let Some(hash) = read_u32(item_ptr)
+                && hash != 0
+                && !items.contains(&hash)
+            {
+                items.push(hash);
+            }
         }
     }
+
     items
 }
 
@@ -500,12 +553,19 @@ fn read_model_outfits(image: usize, ped: usize) -> Vec<u32> {
 fn player_perschar_hash(image: usize, ped_guid: [u64; 2]) -> Option<u32> {
     let mut args = [ped_guid[0], ped_guid[1]];
     let perschar = invoke_slots(image, GET_PERSCHAR_FROM_PED_RVA, &mut args, 2);
-    if perschar[0] == 0 && perschar[1] == 0 {
-        return None;
+    if perschar[0] != 0 || perschar[1] != 0 {
+        let mut h_args = [perschar[0], perschar[1]];
+        let hash = invoke_slots(image, GET_PERSCHAR_CHAR_HASH_RVA, &mut h_args, 1)[0] as u32;
+        if hash != 0 {
+            return Some(hash);
+        }
     }
-    let mut h_args = [perschar[0], perschar[1]];
-    let hash = invoke_slots(image, GET_PERSCHAR_CHAR_HASH_RVA, &mut h_args, 1)[0] as u32;
-    (hash != 0).then_some(hash)
+    // Fallback: query the local player's story character hash directly.
+    let mut idx_args = [];
+    let player_idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
+    let mut c_args = [player_idx as u64];
+    let ch = invoke_slots(image, GET_PLAYER_CHAR_HASH_RVA, &mut c_args, 1)[0] as u32;
+    (ch != 0).then_some(ch)
 }
 
 fn perschar_current_outfit(image: usize, char_hash: u32) -> Option<u32> {
@@ -521,13 +581,18 @@ fn perschar_model_key(image: usize, char_hash: u32) -> Option<u64> {
 }
 
 fn apply_outfit_hash(image: usize, ped_guid: [u64; 2], outfit_hash: u32) -> bool {
+    let mut ok = false;
     if let Some(char_hash) = player_perschar_hash(image, ped_guid) {
         let mut args = [char_hash as u64, outfit_hash as u64];
         invoke_slots(image, SET_PERSCHAR_OUTFIT_RVA, &mut args, 0);
-        return true;
+        crate::scan::log(&format!(
+            "wardrobe: _SET_PERSCHAR_OUTFIT(char=0x{char_hash:08X}, outfit=0x{outfit_hash:08X})"
+        ));
+        ok = true;
     }
     let mut args = [ped_guid[0], ped_guid[1], outfit_hash as u64];
-    (invoke_slots(image, APPLY_PED_OUTFIT_RVA, &mut args, 1)[0] & 0xFF) != 0
+    let direct = (invoke_slots(image, APPLY_PED_OUTFIT_RVA, &mut args, 1)[0] & 0xFF) != 0;
+    ok || direct
 }
 
 fn remove_clothing_item(image: usize, ped_guid: [u64; 2], item_hash: u32) {
@@ -757,12 +822,40 @@ fn handle_clean_ped(image: usize) -> String {
 // Ped spawning & async player model swapping
 // ---------------------------------------------------------------------------
 
+/// Spawns a story character synchronously via GTA VI's `PERSCHAR` natives
+/// (`_CREATE_PERSISTENT_CHARACTER` -> `_FORCE_SPAWN_PERSCHAR` ->
+/// `_GET_PERSCHAR_PED_INDEX` -> `SET_ENTITY_COORDS_NO_OFFSET`), avoiding async
+/// `Task<Ped>` failures. Falls back to async ped spawn only if not registered.
 fn handle_spawn_character(image: usize, ch: &'static CharacterEntry) -> String {
-    let Some(model_key) = perschar_model_key(image, ch.perschar_hash) else {
-        return format!("{} has no resolved model key right now", ch.label);
-    };
     let Some((pos, heading)) = player_spawn_pose(image, 4.0) else {
         return "no player ped yet".to_owned();
+    };
+
+    let mut c_args = [ch.perschar_hash as u64];
+    let pc = invoke_slots(image, CREATE_PERSCHAR_RVA, &mut c_args, 2);
+    if pc[0] != 0 || pc[1] != 0 {
+        let mut v_args = [pc[0], pc[1]];
+        let valid = (invoke_slots(image, IS_PERSCHAR_VALID_RVA, &mut v_args, 1)[0] & 0xFF) != 0;
+        if valid {
+            let mut f_args = [pc[0], pc[1]];
+            invoke_slots(image, FORCE_SPAWN_PERSCHAR_RVA, &mut f_args, 2);
+            let mut p_args = [pc[0], pc[1]];
+            let ped_ref = invoke_slots(image, GET_PERSCHAR_PED_RVA, &mut p_args, 2);
+            if ped_ref[0] != 0 || ped_ref[1] != 0 {
+                warp_entity_ref_no_offset(image, [ped_ref[0], ped_ref[1]], pos);
+                let msg = format!("spawned {} in front of you", ch.label);
+                crate::scan::log(&format!(
+                    "wardrobe: perschar spawn '{}' (0x{:08X}) -> ped {:016x}:{:016x}",
+                    ch.label, ch.perschar_hash, ped_ref[0], ped_ref[1]
+                ));
+                notify(msg.clone());
+                return msg;
+            }
+        }
+    }
+
+    let Some(model_key) = perschar_model_key(image, ch.perschar_hash) else {
+        return format!("{} is not registered in this chapter/area", ch.label);
     };
     start_spawn(image, SpawnKind::Ped, ch.label.to_owned(), model_key, pos, heading)
 }
@@ -789,6 +882,7 @@ fn begin_model_swap(image: usize, label: String, model_key: u64) -> String {
             label: label.clone(),
             model_key,
             requested_at: Instant::now(),
+            stage: SwapStage::Loading,
         });
     }
 
@@ -804,49 +898,89 @@ fn step_pending_model_swap(image: usize) {
         Ok(mut st) => st.pending_swap.take(),
         Err(_) => return,
     };
-    let Some(swap) = pending else {
+    let Some(mut swap) = pending else {
         return;
     };
 
-    let mut load_args = [swap.model_key];
-    let loaded = (invoke_slots(image, HAS_MODEL_LOADED_RVA, &mut load_args, 1)[0] & 0xFF) != 0;
-    if loaded {
-        let mut idx_args = [];
-        let player_idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
-        let mut set_args = [player_idx as u64, swap.model_key, 0];
-        invoke_slots(image, SET_PLAYER_MODEL_RVA, &mut set_args, 0);
-        let mut rel_args = [swap.model_key];
-        invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
+    match swap.stage {
+        SwapStage::Loading => {
+            let mut load_args = [swap.model_key];
+            let loaded =
+                (invoke_slots(image, HAS_MODEL_LOADED_RVA, &mut load_args, 1)[0] & 0xFF) != 0;
+            if loaded {
+                let mut idx_args = [];
+                let player_idx =
+                    invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
+                let before_key = player_ped(image)
+                    .and_then(|p| entity_model_key(image, p))
+                    .unwrap_or(0);
+                // Enqueue into the engine's model-swap ring buffer (`0x06D31698`)
+                // and keep the model loaded until the swap actually lands!
+                let mut set_args = [player_idx as u64, swap.model_key, 1];
+                invoke_slots(image, SET_PLAYER_MODEL_RVA, &mut set_args, 0);
+                crate::scan::log(&format!(
+                    "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, key=0x{:016X}, flag=1; was 0x{before_key:016X})",
+                    swap.model_key
+                ));
+                swap.stage = SwapStage::WaitingApply(Instant::now());
+                if let Ok(mut st) = state().lock()
+                    && st.pending_swap.is_none()
+                {
+                    st.pending_swap = Some(swap);
+                }
+                return;
+            }
 
-        if let Ok(mut st) = state().lock() {
-            st.last_model_key = 0;
-            st.outfits.clear();
-            st.stripped = false;
+            if swap.requested_at.elapsed() >= MODEL_LOAD_TIMEOUT {
+                let mut rel_args = [swap.model_key];
+                invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
+                let msg = format!("timed out loading model {}", swap.label);
+                menu::set_readout("wardrobe.status", msg.clone());
+                notify(msg);
+                return;
+            }
+
+            if let Ok(mut st) = state().lock()
+                && st.pending_swap.is_none()
+            {
+                st.pending_swap = Some(swap);
+            }
         }
-        let msg = format!("changed player model to {}", swap.label);
-        crate::scan::log(&format!(
-            "wardrobe: {msg} (key 0x{:016X})",
-            swap.model_key
-        ));
-        menu::set_readout("wardrobe.status", msg.clone());
-        notify(msg);
-        return;
-    }
-
-    if swap.requested_at.elapsed() >= MODEL_LOAD_TIMEOUT {
-        let mut rel_args = [swap.model_key];
-        invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
-        let msg = format!("timed out loading model {}", swap.label);
-        menu::set_readout("wardrobe.status", msg.clone());
-        notify(msg);
-        return;
-    }
-
-    // Still streaming — keep polling on subsequent script ticks.
-    if let Ok(mut st) = state().lock()
-        && st.pending_swap.is_none()
-    {
-        st.pending_swap = Some(swap);
+        SwapStage::WaitingApply(applied_at) => {
+            let cur_key = player_ped(image)
+                .and_then(|p| entity_model_key(image, p))
+                .unwrap_or(0);
+            let done = cur_key == swap.model_key;
+            if done || applied_at.elapsed() >= Duration::from_secs(2) {
+                let mut rel_args = [swap.model_key];
+                invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
+                if let Ok(mut st) = state().lock() {
+                    st.last_model_key = 0;
+                    st.outfits.clear();
+                    st.stripped = false;
+                }
+                let msg = if done {
+                    format!("changed player model to {}", swap.label)
+                } else {
+                    format!(
+                        "model swap queued for {} (engine kept 0x{cur_key:016X})",
+                        swap.label
+                    )
+                };
+                crate::scan::log(&format!(
+                    "wardrobe: {msg} (target 0x{:016X}, now 0x{cur_key:016X})",
+                    swap.model_key
+                ));
+                menu::set_readout("wardrobe.status", msg.clone());
+                notify(msg);
+                return;
+            }
+            if let Ok(mut st) = state().lock()
+                && st.pending_swap.is_none()
+            {
+                st.pending_swap = Some(swap);
+            }
+        }
     }
 }
 

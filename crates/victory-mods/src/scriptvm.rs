@@ -130,8 +130,10 @@ const PED_WRAPPER_DONOR: [u8; 35] = [
 /// Minimum spacing between script ticks (~66 Hz).
 const TICK_INTERVAL_MS: u64 = 15;
 /// Maximum retries when the borrowed thread has no entity-owning script instance.
-const MAX_SPAWN_RETRIES: u32 = 60;
-const RETRY_DELAY_MS: u64 = 60;
+/// Kept strictly small (3) so refused async tasks can never exhaust the
+/// engine's task/entity pool (`0x098F84A0` -> `0x00D3BBEF` int3).
+const MAX_SPAWN_RETRIES: u32 = 3;
+const RETRY_DELAY_MS: u64 = 200;
 /// Timeout waiting for a pinned async task to yield an entity reference.
 const TASK_TIMEOUT_MS: u64 = 25_000;
 

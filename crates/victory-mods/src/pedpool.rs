@@ -1780,6 +1780,8 @@ const SET_VEHICLE_PETROL_TANK_HEALTH_RVA: usize = 0x4A9_4170;
 const SET_VEHICLE_DIRT_LEVEL_RVA: usize = 0x4A9_2AA0;
 /// `SET_PED_INTO_VEHICLE(ped, vehicle, seat)` -> `[5 cells -> 0]`.
 const SET_PED_INTO_VEHICLE_RVA: usize = 0x4BF_8EA0;
+/// `IS_VEHICLE_SEAT_FREE(vehicle, seat)` -> `[3 cells -> 1]`.
+const IS_VEHICLE_SEAT_FREE_RVA: usize = 0x4A8_A720;
 /// `CEntity_GetTransformPosition(out_vec3, entity)`: engine position getter.
 const ENTITY_POS_RVA: usize = 0x35_0150;
 /// `cmd_GET_GAMEPLAY_CAM_COORD(out_vec3)`: the camera actually rendering.
@@ -1857,7 +1859,7 @@ fn warp_entity(image: usize, entity: usize, pos: [f32; 3]) -> bool {
 
 /// Warps an entity ref via `SET_ENTITY_COORDS_NO_OFFSET` (avoids ground-snap
 /// raycasts that can stall on unstreamed sectors during fast flight).
-fn warp_entity_ref_no_offset(image: usize, guid: [u64; 2], pos: [f32; 3]) {
+pub(crate) fn warp_entity_ref_no_offset(image: usize, guid: [u64; 2], pos: [f32; 3]) {
     let mut args = [
         guid[0],
         guid[1],
@@ -1978,17 +1980,17 @@ pub fn compute_noclip_step(
         return None;
     }
     let dt = dt_secs.clamp(0.005, 0.05);
-    // Cap per-tick displacement to 35 m so the streaming/physics queues never
-    // receive 200-400 m single-frame jumps that freeze the title.
-    let dist = (speed_mps.max(1.0) * dt).min(35.0);
+    // Cap per-tick displacement to 20 m so world streaming and D3D12 shader/PSO
+    // compilation are never overwhelmed by giant single-frame jumps.
+    let dist = (speed_mps.max(1.0) * dt).min(20.0);
     Some([(dx / len) * dist, (dy / len) * dist, (dz / len) * dist])
 }
 
 /// Minimum milliseconds between no-clip warps so the engine has breathing room
-/// to stream world sectors at high speeds.
+/// to stream world sectors and compile graphics pipelines at high speeds.
 pub fn noclip_warp_interval_ms(speed_mps: f32) -> u64 {
-    if speed_mps >= 200.0 {
-        33
+    if speed_mps >= 150.0 {
+        40
     } else {
         16
     }
@@ -2733,10 +2735,33 @@ pub fn vehicle_repair(image: usize) -> String {
     line
 }
 
-/// Puts the player in the nearest vehicle's driver seat.
+fn is_vehicle_seat_free(image: usize, vehicle_guid: [u64; 2], seat: i32) -> bool {
+    let mut args = [vehicle_guid[0], vehicle_guid[1], seat as u32 as u64];
+    (invoke_slots(image, IS_VEHICLE_SEAT_FREE_RVA, &mut args, 1)[0] & 0xFF) != 0
+}
+
+fn warp_player_into_vehicle_seat(image: usize, vehicle_guid: [u64; 2], seat: i32) -> bool {
+    let Some(ped) = player_ped(image) else {
+        return false;
+    };
+    let Some(ped_guid) = guid_of(image, ped) else {
+        return false;
+    };
+    let mut args = [
+        ped_guid[0],
+        ped_guid[1],
+        vehicle_guid[0],
+        vehicle_guid[1],
+        seat as u32 as u64,
+    ];
+    invoke_slots(image, SET_PED_INTO_VEHICLE_RVA, &mut args, 0);
+    true
+}
+
+/// Puts the player in the nearest vehicle's driver seat (or first free seat).
 pub fn vehicle_enter(image: usize) -> String {
-    let Some(hit) = nearest_hit(image, 120.0) else {
-        return "no vehicle within 120 m".to_owned();
+    let Some(hit) = nearest_hit(image, 80.0) else {
+        return "no vehicle within 80 m".to_owned();
     };
     if !is_entity_vehicle(image, hit.entity) {
         return "the nearest vehicle is no longer a live vehicle".to_owned();
@@ -2744,14 +2769,26 @@ pub fn vehicle_enter(image: usize) -> String {
     let Some(vehicle_guid) = guid_of(image, hit.entity) else {
         return "the vehicle has no script GUID".to_owned();
     };
+    let seat = [-1, 0, 1, 2]
+        .into_iter()
+        .find(|&s| is_vehicle_seat_free(image, vehicle_guid, s));
+    let Some(seat) = seat else {
+        let line = "nearest vehicle has no free seat (try Bring nearest or Spawn)".to_owned();
+        notify(line.clone());
+        return line;
+    };
     say(format!(
-        "car: entering vehicle {:#x} at {:.0} m",
+        "car: entering vehicle {:#x} at {:.0} m (seat {seat})",
         hit.entity, hit.distance
     ));
-    if !warp_player_into_vehicle_ref(image, vehicle_guid) {
+    if !warp_player_into_vehicle_seat(image, vehicle_guid, seat) {
         return "no player ped yet".to_owned();
     }
-    let line = "entered the nearest vehicle".to_owned();
+    let line = if seat == -1 {
+        "entered the nearest vehicle (driver)".to_owned()
+    } else {
+        format!("entered the nearest vehicle (seat {seat})")
+    };
     notify(line.clone());
     line
 }
@@ -3594,7 +3631,7 @@ mod noclip_tests {
         let step = compute_noclip_step([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], KEY_BIT_W, 1000.0, 0.05)
             .expect("moving forward");
         assert!((step[0]).abs() < 1e-5);
-        assert!((step[1] - 35.0).abs() < 1e-3, "step must be capped at 35 m, got {}", step[1]);
+        assert!((step[1] - 20.0).abs() < 1e-3, "step must be capped at 20 m, got {}", step[1]);
         assert!((step[2]).abs() < 1e-5);
     }
 
@@ -3617,7 +3654,7 @@ mod noclip_tests {
     fn noclip_warp_interval_paces_ultra_high_speeds() {
         assert_eq!(noclip_warp_interval_ms(20.0), 16);
         assert_eq!(noclip_warp_interval_ms(100.0), 16);
-        assert_eq!(noclip_warp_interval_ms(250.0), 33);
-        assert_eq!(noclip_warp_interval_ms(1000.0), 33);
+        assert_eq!(noclip_warp_interval_ms(250.0), 40);
+        assert_eq!(noclip_warp_interval_ms(1000.0), 40);
     }
 }
