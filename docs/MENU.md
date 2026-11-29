@@ -26,6 +26,11 @@ and are not persisted.
 | **D-pad** | Move the cursor or change a choice |
 | **LB + RB** | Open / close the panel |
 
+With keyboard-to-pad enabled (`VICTORY_KBM_GTA=1`, set by the launcher and
+Hydra scripts), the **backtick / tilde** key, **F2**, or the **Windows key**
+locks mouse look to the right stick. Press it again, or press **Esc**/**P**, to
+unlock. The Windows key will not open Start while the game is focused.
+
 ## World hotkeys
 
 These work while the menu is **closed** so the panel can use F5/F6 itself:

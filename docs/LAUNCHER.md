@@ -38,8 +38,10 @@ loads the menu and the saved menu settings from `%LOCALAPPDATA%\VIctory\menu.cfg
 The game accepts XInput controllers directly. In the menu, **LB + RB** opens or
 closes it, the **D-pad** moves or changes a choice, **A** accepts, and **B**
 goes back or closes. The launch profile also sets `VICTORY_KBM_GTA=1`, so a
-keyboard and mouse can drive the GTA-style stand-in pad when no controller is
-connected.
+keyboard and mouse can drive the GTA-style stand-in pad alongside a physical
+controller. Press the **backtick / tilde** key, **F2**, or the **Windows key**
+to lock mouse look to the right stick; press it again, or **Esc**/**P**, to
+unlock. The Windows key is swallowed while the game has focus.
 
 ## Detection and updates
 

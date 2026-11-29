@@ -73,6 +73,7 @@ set "VICTORY_CARD_BUFFERS_MIN_KB=4096"
 set "VICTORY_CARD_BUFFERS_MB=256"
 set "VICTORY_D3D12_BACKGROUND=0"
 if not defined VICTORY_AUTO_A set "VICTORY_AUTO_A=300"
+if not defined VICTORY_KBM_GTA set "VICTORY_KBM_GTA=1"
 if not defined VICTORY_LOG set "VICTORY_LOG=warn"
 
 "%runner%" run "%VICTORY_GAME_DIR%\game_scarlett_master.exe" --console series-s --execute %*

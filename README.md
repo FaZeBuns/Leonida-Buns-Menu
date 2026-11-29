@@ -86,6 +86,7 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **LB + RB** (controller) | Open / close the menu |
 | **D-pad** (controller) | Move the cursor or change a choice |
 | **A / B** (controller) | Accept / back or close |
+| **Backtick / Tilde**, **F2**, **Windows** | Lock / unlock mouse look (keyboard-to-pad) |
 
 The menu's own pages are **Home**, **Self / Player**, **Vehicles**, **Hydra**,
 **Scan**, **Overlay**, **Visual / Panel**, **Render**, **Mods / Hooks**,
@@ -95,6 +96,32 @@ launcher also enables the GTA-style keyboard/mouse stand-in pad. The Hydra
 pages mirror Hydra's own visual, output, input, performance and debug settings
 and write them back to `victory-settings.txt`. Toggles and choices are written to
 `%LOCALAPPDATA%\VIctory\menu.cfg` automatically and reload on the next launch.
+
+### Keyboard → controller
+
+The launcher and the Hydra scripts set `VICTORY_KBM_GTA=1`. With it, the
+keyboard and mouse drive the same XInput pad as a physical controller:
+
+| Keyboard / mouse | Controller |
+| :--- | :--- |
+| `W A S D` | Left stick |
+| Mouse, `I J K L` | Right stick (mouse look) |
+| Arrow keys | D-pad |
+| `Space`, `Enter` | A |
+| `Backspace`, `X` | B |
+| `R` | X |
+| `F` | Y |
+| `Tab`, `Q` | LB |
+| `E` | RB |
+| `Shift` | L3 |
+| `Ctrl`, `C` | R3 |
+| Left / middle / right mouse | RT / RB / LT |
+
+Mouse look is locked with the **backtick / tilde** key, **F2**, or the
+**Windows key**; press the same key again to unlock. **Esc** or **P** also unlocks. The
+Windows key is swallowed while the game is focused, so it will not open Start.
+This is the GTA-style gameplay map, not a binding for every keyboard key; the
+menu has its own keyboard and controller navigation.
 
 ---
 
