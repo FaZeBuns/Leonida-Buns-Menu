@@ -13,13 +13,23 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMod.exe"><b>Download BunsMod.exe</b></a>
-  &nbsp;&middot;&nbsp;
+  <a href="https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/latest/download/BunsMod.exe">
+    <img src="https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD-BunsMod.exe-2ea44f?style=for-the-badge&logo=windows&logoColor=white" alt="Download BunsMod.exe" height="60">
+  </a>
+  &nbsp;&nbsp;
+  <a href="https://discord.gg/dqtpCdsC9z">
+    <img src="https://img.shields.io/badge/DISCORD-JOIN%20THE%20SERVER-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join the Discord" height="60">
+  </a>
+</p>
+
+<p align="center">
   <a href="#requirements">Requirements</a>
   &nbsp;&middot;&nbsp;
   <a href="#keybinds">Keybinds</a>
   &nbsp;&middot;&nbsp;
   <a href="#one-click-launcher">How to install</a>
+  &nbsp;&middot;&nbsp;
+  <a href="https://discord.gg/dqtpCdsC9z">Discord</a>
 </p>
 
 > **The launcher is one EXE.** It installs the runtime and DirectX 12 Agility SDK
