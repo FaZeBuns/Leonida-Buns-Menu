@@ -38,9 +38,9 @@ fn main() -> eframe::Result<()> {
     }
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_inner_size([1180.0, 1040.0])
-        .with_min_inner_size([960.0, 840.0])
-        .with_title("Leonida Buns Menu");
+        .with_inner_size([1040.0, 680.0])
+        .with_min_inner_size([920.0, 600.0])
+        .with_title("Leonida Buns Menu — GTA VI Mod Launcher");
     if let Some(icon) = load_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
     }
