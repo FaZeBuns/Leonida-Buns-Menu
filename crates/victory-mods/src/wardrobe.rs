@@ -530,6 +530,7 @@ pub fn script_thread_tick(image: usize) {
     }
     step_pending_character_swap(image);
     step_pending_model_swap(image);
+    poll_strip(image);
 
     // 2. Process one queued menu request if present.
     if !PENDING_FLAG.swap(false, Ordering::AcqRel) {
@@ -1017,6 +1018,9 @@ fn handle_reset_outfit(image: usize) -> String {
         }
         st.stripped = false;
         st.remove_cursor = 0;
+        if let Ok(mut w) = STRIP_WATCH.lock() {
+            *w = None;
+        }
         refresh_readouts(image, ped, &mut st);
     }
     menu::global().set_toggle("wardrobe.strip", false);
@@ -1063,6 +1067,9 @@ fn handle_strip_toggle(image: usize, strip: bool) -> String {
     }
     knock_off_props(image, ped_guid);
     st.stripped = true;
+    if let Ok(mut w) = STRIP_WATCH.lock() {
+        *w = None;
+    }
     refresh_readouts(image, ped, &mut st);
 
     // Read back after the passes: anything still worn is an item the game
@@ -1081,6 +1088,52 @@ fn handle_strip_toggle(image: usize, strip: bool) -> String {
     crate::scan::log(&format!("wardrobe: {msg}"));
     notify(msg.clone());
     msg
+}
+
+/// The last re-strip attempt: when, and the item set seen then.
+static STRIP_WATCH: Mutex<Option<(std::time::Instant, Vec<u32>)>> = Mutex::new(None);
+
+/// Re-strips garments the game puts back on a stripped ped (a ped rebuild after
+/// moving re-applies the outfit, which is why the top came back). Runs every
+/// tick but touches the ped at most every 1.5 s, or 6 s for an unchanged set.
+pub fn poll_strip(image: usize) {
+    if !state().lock().map(|st| st.stripped).unwrap_or(false) {
+        return;
+    }
+    let Some(ped) = player_ped(image) else {
+        return;
+    };
+    let worn = read_worn_items(image, ped);
+    if worn.is_empty() {
+        if let Ok(mut w) = STRIP_WATCH.lock() {
+            *w = None;
+        }
+        return;
+    }
+    {
+        let Ok(mut w) = STRIP_WATCH.lock() else {
+            return;
+        };
+        if let Some((at, seen)) = w.as_ref() {
+            let wait = if *seen == worn { 6_000 } else { 1_500 };
+            if at.elapsed().as_millis() < wait {
+                return;
+            }
+        }
+        *w = Some((std::time::Instant::now(), worn.clone()));
+    }
+    let Some(ped_guid) = guid_of(image, ped) else {
+        return;
+    };
+    for &hash in &worn {
+        remove_clothing_item(image, ped_guid, hash);
+    }
+    let list: Vec<String> = worn.iter().take(4).map(|h| format!("0x{h:08X}")).collect();
+    crate::scan::log(&format!(
+        "wardrobe: the game re-dressed {} item(s) ({}); removed again",
+        worn.len(),
+        list.join(", ")
+    ));
 }
 
 fn handle_remove_next_item(image: usize) -> String {

@@ -166,6 +166,15 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.3
+
+- **Strip keeps itself stripped:** a stripped ped is checked every tick and
+  garments the game puts back on (the crop top coming back after a ped rebuild)
+  are removed again, logged, and reported by hash.
+- **Sharper output:** `VICTORY_RENDER_SCALE=1.0` (F1 menu → Render scale)
+  renders at full 4K instead of the 2/3 upscale, which is what made 4K look
+  soft and aliased.
+
 ## What's new in 0.4.2
 
 - **4K by default:** with no `VICTORY_OUTPUT`, the runtime now asks the title
