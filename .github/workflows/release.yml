@@ -42,6 +42,18 @@ jobs:
             Copy-Item dist/D3D12/LICENSE.txt dist/D3D12-LICENSE.txt
           }
 
+      - name: Zip the public assets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $files = @(
+            'dist/Victory-Hydra.exe',
+            'dist/BunsMod.exe',
+            'dist/D3D12Core.dll',
+            'dist/D3D12-LICENSE.txt'
+          ) | Where-Object { Test-Path $_ }
+          Compress-Archive -Path $files -DestinationPath "dist/Buns-Menu-$env:GITHUB_REF_NAME.zip" -CompressionLevel Optimal
+
       - name: Publish GitHub release
         shell: pwsh
         env:
@@ -53,7 +65,8 @@ jobs:
             'dist/Victory-Hydra.exe',
             'dist/D3D12Core.dll',
             'dist/BunsMod.exe',
-            'dist/D3D12-LICENSE.txt'
+            'dist/D3D12-LICENSE.txt',
+            "dist/Buns-Menu-$env:GITHUB_REF_NAME.zip"
           ) | Where-Object { Test-Path $_ }
           $existing = gh release view $tag --repo $env:GITHUB_REPOSITORY 2>$null
           if ($LASTEXITCODE -eq 0 -and $existing) {
