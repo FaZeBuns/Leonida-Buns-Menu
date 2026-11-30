@@ -168,8 +168,6 @@ pub fn install(menu: &mut menu::Menu) {
     );
     menu.set_readout("extras.world.status", "world tools ready".to_owned());
     menu.set_readout("extras.chaos.status", "pick an effect".to_owned());
-    menu.add_root(Entry::Submenu("World"));
-    menu.add_root(Entry::Submenu("Chaos"));
 }
 
 /// Present thread: turns the panel's actions into one queued request.

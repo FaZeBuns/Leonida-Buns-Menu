@@ -166,6 +166,12 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8
+
+- **Home, cleaned up:** the root no longer appends a second World tab or the
+  Chaos tab after Close panel. World keeps its original slot; Chaos stays out of
+  the root menu.
+
 ## What's new in 0.4.7
 
 - **Fixed the launch crash:** forcing the render scale to 1.0 at 4K made the

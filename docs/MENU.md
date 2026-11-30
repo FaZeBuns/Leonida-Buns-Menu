@@ -59,7 +59,6 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 | **Weapons** | Loadouts, refill, fill clip, infinite clip and remove ammo |
 | **Vehicles** | Boost, flip upright, invincible, bulletproof tyres, close doors, remove windows, nearest vehicle, class groups, summon, repair/wash and enter actions |
 | **World** | Slow motion (with hold), clear area, explosion ahead, and a link to Weather |
-| **Chaos** | Full heal, god mode (30 s), invisible (20 s), super sprint (30 s), air strike, clean sweep, cops forgive you, random weather, teleport to waypoint |
 | **Hydra** | Hydra Visual / Output / Input / Performance / Debug settings, linked live, plus Low-end / Mid-tier / High-end PC presets |
 | **Player** | Heal, keep health full, clear/never wanted, invisible, fast run, plus the address/position readouts, mark/teleport/lift, hold, fly, no-clip speed, health and god mode |
 | **Scan** | Scan status and a manual scan step |
