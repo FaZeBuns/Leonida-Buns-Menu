@@ -166,6 +166,15 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.5
+
+- **Strip back to the pass that worked:** the bulk garment-table sweep made the
+  game re-dress the ped, so Strip looked like it did nothing; removing the worn
+  items (plus the re-strip watch) is what took the trousers off again.
+- **Full-output 4K by default:** `VICTORY_RENDER_SCALE` now defaults to 1.0, so
+  the title renders 3840x2160 instead of 2560x1440 upscaled. Lower it to 0.75
+  or 0.667 if the frame rate matters more.
+
 ## What's new in 0.4.4
 
 - **Strip uses FurrVI's garment table:** the 7,084 item hashes FurrVI's

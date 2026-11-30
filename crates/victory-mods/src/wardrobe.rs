@@ -1117,22 +1117,6 @@ pub fn poll_strip(image: usize) {
     let Some(ped_guid) = guid_of(image, ped) else {
         return;
     };
-    // FurrVI's route: sweep its garment table and remove every garment hash,
-    // a batch per tick, so nothing the slot reader missed is left on.
-    let start = match STRIP_CURSOR.lock() {
-        Ok(mut c) => {
-            let start = *c;
-            *c = (start + 96).min(crate::garments::GARMENTS.len());
-            start
-        }
-        Err(_) => return,
-    };
-    if start < crate::garments::GARMENTS.len() {
-        for &hash in &crate::garments::GARMENTS[start..(start + 96).min(crate::garments::GARMENTS.len())] {
-            remove_clothing_item(image, ped_guid, hash);
-        }
-        return;
-    }
     let worn = read_worn_items(image, ped);
     if worn.is_empty() {
         if let Ok(mut w) = STRIP_WATCH.lock() {

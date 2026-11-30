@@ -73,7 +73,11 @@ pub fn parse_output(spec: &str) -> Option<(u32, u32)> {
 /// (+0x94, max(2/3, scale)) stays at 2/3. `None` if unset or out of range
 /// (said why).
 pub fn asked_render_scale() -> Option<f32> {
-    let spec = std::env::var("VICTORY_RENDER_SCALE").ok()?;
+    // Full-output rendering by default (Series X quality); without it the
+    // title renders at 2/3 and upscales, which reads as soft 1080p-ish 4K.
+    let Ok(spec) = std::env::var("VICTORY_RENDER_SCALE") else {
+        return Some(1.0);
+    };
     let scale = parse_render_scale(&spec);
     if scale.is_none() {
         eprintln!("VIctory: VICTORY_RENDER_SCALE={spec}: expected 0.5 to 1.0");
