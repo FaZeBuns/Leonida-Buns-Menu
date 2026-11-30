@@ -157,10 +157,14 @@ fn is_image(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The newest image the player put in the banner folder.
-fn newest_image() -> Option<PathBuf> {
-    std::fs::read_dir(dir())
-        .ok()?
+/// Every image the banner picker offers, newest first. Generated `export.*`
+/// copies are left out so they do not crowd the player's own files.
+pub fn images() -> Vec<PathBuf> {
+    let _ = std::fs::create_dir_all(dir());
+    let Ok(entries) = std::fs::read_dir(dir()) else {
+        return Vec::new();
+    };
+    let mut images: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())
         .filter(|path| {
@@ -171,7 +175,19 @@ fn newest_image() -> Option<PathBuf> {
                     .and_then(|stem| stem.to_str())
                     .is_some_and(|stem| stem.eq_ignore_ascii_case("export"))
         })
-        .max_by_key(|path| path.metadata().and_then(|m| m.modified()).ok())
+        .collect();
+    images.sort_by(|a, b| {
+        let modified = |path: &Path| path.metadata().and_then(|m| m.modified()).ok();
+        modified(b)
+            .cmp(&modified(a))
+            .then_with(|| a.file_name().cmp(&b.file_name()))
+    });
+    images
+}
+
+/// The newest image the player put in the banner folder.
+fn newest_image() -> Option<PathBuf> {
+    images().into_iter().next()
 }
 
 /// Reads one image (or every GIF frame), scales it to the banner size and
@@ -222,16 +238,10 @@ fn image_bytes(path: &Path) -> Result<(Vec<u8>, usize), String> {
     Ok((bytes, frames.len()))
 }
 
-/// Imports the newest image in the banner folder and makes it live.
-pub fn import_newest() -> Result<String, String> {
+/// Imports one image from the banner folder and makes it live.
+pub fn import_path(source: &Path) -> Result<String, String> {
     let _ = std::fs::create_dir_all(dir());
-    let source = newest_image().ok_or_else(|| {
-        format!(
-            "no image in {} (drop PNG, JPG, GIF, BMP, TIFF or WebP there)",
-            dir().display()
-        )
-    })?;
-    let (bytes, frames) = image_bytes(&source)?;
+    let (bytes, frames) = image_bytes(source)?;
     std::fs::write(path(), bytes).map_err(|e| format!("save {}: {e}", path().display()))?;
     reload();
     let name = source
@@ -243,6 +253,17 @@ pub fn import_newest() -> Result<String, String> {
         if frames == 1 { "" } else { "s" },
         path().display()
     ))
+}
+
+/// Imports the newest image in the banner folder and makes it live.
+pub fn import_newest() -> Result<String, String> {
+    let source = newest_image().ok_or_else(|| {
+        format!(
+            "no image in {} (drop PNG, JPG, GIF, BMP, TIFF or WebP there)",
+            dir().display()
+        )
+    })?;
+    import_path(&source)
 }
 
 /// Writes the current banner as PNG, JPG and animated GIF in the banner folder.

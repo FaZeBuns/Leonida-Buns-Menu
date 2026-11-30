@@ -1094,6 +1094,36 @@ impl Menu {
         self.save();
         true
     }
+
+    /// Applies a named preset as one batch. This deliberately does not call
+    /// the live hooks: changing a dozen render knobs while the title is drawing
+    /// is what made the preset path unsafe. The values are saved together and
+    /// the caller restarts the title so the next start applies all of them.
+    pub(super) fn apply_preset(&mut self, values: &[(&str, &str)]) -> usize {
+        let mut applied = 0usize;
+        for (var, value) in values {
+            let Some(i) = ITEMS.iter().position(|item| item.var == *var) else {
+                continue;
+            };
+            if self.values[i] != *value {
+                self.values[i] = (*value).to_owned();
+                applied += 1;
+            }
+        }
+        if applied > 0 {
+            self.changed = true;
+            self.note = "PRESET SAVED - RESTARTING".to_owned();
+            self.save();
+        }
+        applied
+    }
+
+    /// Restarts the title after a preset has been written to disk. The preset
+    /// needs all of its restart-only values (resolution, shadows, LOD) applied
+    /// at startup, and this avoids the live-apply path that was crashing.
+    pub(super) fn restart_after_preset(&mut self) {
+        self.restart();
+    }
 }
 
 const NOTICE_FOR: Duration = Duration::from_secs(20);

@@ -18,8 +18,8 @@ use crate::hooks;
 use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
-/// stays `0.4.8`; the panel and the launcher show `0.4.8.3`.
-pub const VERSION: &str = "0.4.8.3";
+/// stays `0.4.8`; the panel and the launcher show `0.4.8.4`.
+pub const VERSION: &str = "0.4.8.4";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -150,6 +150,14 @@ impl Line {
     }
 }
 
+/// A file picker: the files found in a folder, as labels and full paths.
+#[derive(Debug)]
+struct FileChoice {
+    labels: Vec<String>,
+    paths: Vec<std::path::PathBuf>,
+    index: usize,
+}
+
 /// The menu itself.
 #[derive(Debug)]
 pub struct Menu {
@@ -165,6 +173,9 @@ pub struct Menu {
     pub open: bool,
     toggles: BTreeMap<&'static str, bool>,
     choices: BTreeMap<&'static str, (&'static [&'static str], usize)>,
+    /// Pickers of files in a local folder. They are deliberately not written
+    /// to menu.cfg: a path is only valid on the machine it was found on.
+    file_choices: BTreeMap<&'static str, FileChoice>,
     readouts: BTreeMap<&'static str, String>,
     actions: BTreeMap<&'static str, bool>,
     /// Set by anything a player changed, cleared by a write.
@@ -191,6 +202,7 @@ impl Menu {
             open: false,
             toggles: BTreeMap::new(),
             choices: BTreeMap::new(),
+            file_choices: BTreeMap::new(),
             readouts: BTreeMap::new(),
             actions: BTreeMap::new(),
             dirty: false,
@@ -217,6 +229,51 @@ impl Menu {
                 }
             }
         }
+    }
+
+    /// Replaces a folder picker's files. If the selected file is still there,
+    /// the cursor stays on it; otherwise it starts at the first file.
+    pub fn set_file_options(
+        &mut self,
+        name: &'static str,
+        files: Vec<(String, std::path::PathBuf)>,
+    ) {
+        let previous = self
+            .file_choices
+            .get(name)
+            .and_then(|choice| choice.paths.get(choice.index))
+            .cloned();
+        let mut labels = Vec::with_capacity(files.len());
+        let mut paths = Vec::with_capacity(files.len());
+        let mut index = 0;
+        for (label, path) in files {
+            if previous.as_ref().is_some_and(|current| current == &path) {
+                index = labels.len();
+            }
+            labels.push(label);
+            paths.push(path);
+        }
+        self.file_choices.insert(
+            name,
+            FileChoice {
+                labels,
+                paths,
+                index,
+            },
+        );
+    }
+
+    /// The file selected in a folder picker.
+    pub fn selected_file(&self, name: &str) -> Option<std::path::PathBuf> {
+        let choice = self.file_choices.get(name)?;
+        choice.paths.get(choice.index).cloned()
+    }
+
+    /// How many files a folder picker found.
+    pub fn file_count(&self, name: &str) -> usize {
+        self.file_choices
+            .get(name)
+            .map_or(0, |choice| choice.labels.len())
     }
 
     /// Adds an entry to the root page.
@@ -390,6 +447,19 @@ impl Menu {
                         let line = self.open_config_folder();
                         self.set_readout("menu.config.status", line);
                     }
+                    "menu.config.refresh" => {
+                        let count = self.refresh_config_files();
+                        let line = if count == 0 {
+                            format!(
+                                "no .cfg files in {} or {}",
+                                Self::config_dir().display(),
+                                Self::imports_dir().display()
+                            )
+                        } else {
+                            format!("found {count} config(s); Left/Right chooses")
+                        };
+                        self.set_readout("menu.config.status", line);
+                    }
                     "menu.config.reset" => {
                         self.reset_theme();
                         self.set_readout(
@@ -398,7 +468,11 @@ impl Menu {
                         );
                     }
                     "menu.banner.import" => {
-                        let line = match crate::banner::import_newest() {
+                        let line = match self.selected_file("menu.banner.file") {
+                            Some(path) => crate::banner::import_path(&path),
+                            None => crate::banner::import_newest(),
+                        };
+                        let line = match line {
                             Ok(line) => line,
                             Err(error) => format!("banner import: {error}"),
                         };
@@ -413,6 +487,18 @@ impl Menu {
                     }
                     "menu.banner.open" => {
                         let line = self.open_banner_folder();
+                        self.set_readout("menu.banner.status", line);
+                    }
+                    "menu.banner.refresh" => {
+                        let count = self.refresh_banner_files();
+                        let line = if count == 0 {
+                            format!(
+                                "no images in {} (PNG/JPG/GIF/BMP/TIFF/WebP)",
+                                crate::banner::dir().display()
+                            )
+                        } else {
+                            format!("found {count} banner(s); Left/Right chooses")
+                        };
                         self.set_readout("menu.banner.status", line);
                     }
                     "menu.banner.reset" => {
@@ -496,6 +582,86 @@ impl Menu {
         for dir in dirs {
             let _ = std::fs::create_dir_all(dir);
         }
+    }
+
+    /// Every `.cfg` a person put in the config folder or its imports folder.
+    /// `menu.cfg` and `export.cfg` are this build's own files, so they stay out.
+    fn config_files() -> Vec<std::path::PathBuf> {
+        let mut files = Vec::new();
+        for dir in [Self::config_dir(), Self::imports_dir()] {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let is_cfg = path
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cfg"));
+                if !is_cfg
+                    || path == Self::settings_path()
+                    || path == Self::config_dir().join("export.cfg")
+                {
+                    continue;
+                }
+                files.push(path);
+            }
+        }
+        files.sort_by(|a, b| {
+            let modified = |path: &std::path::Path| {
+                path.metadata().and_then(|m| m.modified()).ok()
+            };
+            modified(b)
+                .cmp(&modified(a))
+                .then_with(|| a.file_name().cmp(&b.file_name()))
+        });
+        files.dedup();
+        files
+    }
+
+    /// The name a folder picker shows: relative to the config folder when it is
+    /// inside it, so `imports\\foo.cfg` is clear beside `foo.cfg`.
+    fn file_label(path: &std::path::Path, root: &std::path::Path) -> String {
+        path.strip_prefix(root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/")
+    }
+
+    fn refresh_config_files(&mut self) -> usize {
+        Self::ensure_config_dirs();
+        let files = Self::config_files();
+        let count = files.len();
+        let files = files
+            .into_iter()
+            .map(|path| {
+                let label = Self::file_label(&path, &Self::config_dir());
+                (label, path)
+            })
+            .collect();
+        self.set_file_options("menu.config.file", files);
+        count
+    }
+
+    fn refresh_banner_files(&mut self) -> usize {
+        let files = crate::banner::images();
+        let count = files.len();
+        let files = files
+            .into_iter()
+            .map(|path| {
+                let label = path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .unwrap_or("image")
+                    .to_owned();
+                (label, path)
+            })
+            .collect();
+        self.set_file_options("menu.banner.file", files);
+        count
     }
 
     fn stamp() -> u64 {
@@ -660,13 +826,15 @@ impl Menu {
 
     fn import_config(&mut self) -> String {
         Self::ensure_config_dirs();
-        let source = [
-            Self::config_dir().join("import.cfg"),
-            Self::imports_dir().join("import.cfg"),
-        ]
-        .into_iter()
-        .find(|path| path.is_file())
-        .or_else(|| Self::newest_cfg(&Self::imports_dir(), None));
+        let source = self.selected_file("menu.config.file").or_else(|| {
+            [
+                Self::config_dir().join("import.cfg"),
+                Self::imports_dir().join("import.cfg"),
+            ]
+            .into_iter()
+            .find(|path| path.is_file())
+            .or_else(|| Self::newest_cfg(&Self::imports_dir(), None))
+        });
         let Some(source) = source else {
             return format!(
                 "put a .cfg at {} or {}",
@@ -926,6 +1094,15 @@ impl Menu {
                 self.dirty = true;
                 tracing::info!(feature = name, option = options[*index], "menu choice");
             }
+            return;
+        }
+        if let Some(choice) = self.file_choices.get_mut(name) {
+            let count = choice.labels.len();
+            if count > 0 {
+                choice.index = (choice.index as isize + step).rem_euclid(count as isize) as usize;
+                let label = choice.labels[choice.index].clone();
+                tracing::info!(feature = name, option = label, "menu file picker");
+            }
         }
     }
 
@@ -1051,8 +1228,13 @@ impl Menu {
                             .choices
                             .get(name)
                             .and_then(|(options, index)| options.get(*index).copied())
+                            .or_else(|| {
+                                self.file_choices.get(name).and_then(|choice| {
+                                    choice.labels.get(choice.index).map(String::as_str)
+                                })
+                            })
                             .unwrap_or("?");
-                        Line::both(label(entry), format!("< {option} >"), kind)
+                        Line::both(label(entry), format!("< {} >", fit(option, 28)), kind)
                     }
                     Entry::Readout(name) => {
                         Line::both(label(entry), fit(self.readout(name), 24), Kind::Readout)
@@ -1186,12 +1368,16 @@ fn label(entry: &Entry) -> String {
         "menu.profile.import" => "Import profile".to_owned(),
         "menu.profile.open" => "Open profiles folder".to_owned(),
         "menu.profile.status" => "Profile".to_owned(),
+        "menu.config.file" => "Config file".to_owned(),
         "menu.config.export" => "Export config".to_owned(),
-        "menu.config.import" => "Import config".to_owned(),
+        "menu.config.import" => "Import selected config".to_owned(),
+        "menu.config.refresh" => "Refresh config folder".to_owned(),
         "menu.config.open" => "Open config folder".to_owned(),
         "menu.config.reset" => "Reset all settings".to_owned(),
         "menu.config.status" => "Config".to_owned(),
-        "menu.banner.import" => "Import newest image".to_owned(),
+        "menu.banner.file" => "Banner image".to_owned(),
+        "menu.banner.import" => "Import selected image".to_owned(),
+        "menu.banner.refresh" => "Refresh banner folder".to_owned(),
         "menu.banner.export" => "Export banner".to_owned(),
         "menu.banner.open" => "Open banner folder".to_owned(),
         "menu.banner.reset" => "Reset banner".to_owned(),
@@ -1372,17 +1558,19 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("money.set") => "Sets the player ped's cash to the chosen amount",
         Entry::Action("money.undo") => "Puts the cash back to what it was before the last change",
         Entry::Submenu("Hydra Presets") => {
-            "FurrVI-style low/mid/high presets for the live Hydra knobs"
+            "Low/mid/high presets; each saves every Hydra knob and restarts once"
         }
         Entry::Readout("hydra.preset.status") => {
-            "The preset last applied and how many settings it set"
+            "The preset saved; restarting applies every value together"
         }
         Entry::Action("hydra.preset.low") => {
-            "Fast preset: low LOD/shadows/volumetrics, VRS, 720p, 60 FPS"
+            "Fast preset: low LOD/shadows/volumetrics, VRS, 720p, 60 FPS; saves and restarts"
         }
-        Entry::Action("hydra.preset.mid") => "Balanced: 1080p, 0.75 render, quality DLSS, 120 FPS",
+        Entry::Action("hydra.preset.mid") => {
+            "Balanced: 1080p, 0.75 render, quality DLSS, 120 FPS; saves and restarts"
+        }
         Entry::Action("hydra.preset.high") => {
-            "Visuals first: stock LOD/shadows, full ambient, native render, uncapped"
+            "Visuals first: stock LOD/shadows, full ambient, native render, uncapped; saves and restarts"
         }
         Entry::Choice(name) if name.starts_with("vehicle.class.") => {
             "Model to spawn or summon; left and right change it"
@@ -1431,7 +1619,7 @@ fn hint(entry: &Entry) -> &'static str {
         }
         Entry::Submenu("Appearance") => "Theme, banner art, effects and backdrop opacity",
         Entry::Submenu("Theme") => "The palette; custom unlocks the colour pages",
-        Entry::Submenu("Banner Art") => "Import, export or reset the looping header",
+        Entry::Submenu("Banner Art") => "Pick, import, refresh, export or reset the looping header",
         Entry::Submenu("Effects") => "Border, particles and the hint band",
         Entry::Submenu("Layout") => "Position, size and row spacing",
         Entry::Submenu("Position") => "Free placement and the three snap rows",
@@ -1441,7 +1629,7 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Submenu("Font") => "The GDI face the panel draws with",
         Entry::Submenu("Scale") => "Row height and font size",
         Entry::Submenu("Profiles") => "Ten local slots for the whole look",
-        Entry::Submenu("Config") => "Import, export, open and reset the whole config folder",
+        Entry::Submenu("Config") => "Pick, import, export, refresh, open and reset the config folder",
         Entry::Submenu("Colors") => "Selection, border, chrome and text colour pages",
         Entry::Submenu("Selection Colors") => "Highlighted rows and their gradients",
         Entry::Submenu("Border Colors") => "The animated edge palette",
@@ -1481,13 +1669,25 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("menu.config.export") => {
             "Writes config\\export.cfg and a timestamped copy in config\\exports"
         }
+        Entry::Choice("menu.config.file") => {
+            "Left/Right picks one of the .cfg files found in the config folders"
+        }
         Entry::Action("menu.config.import") => {
-            "Applies config\\import.cfg or the newest file in config\\imports, then upgrades it"
+            "Applies the selected config, then writes it back in the current format"
+        }
+        Entry::Action("menu.config.refresh") => {
+            "Rescans config and config\\imports and reloads the Left/Right list"
         }
         Entry::Action("menu.config.open") => "Opens the local config folder in Explorer",
         Entry::Action("menu.config.reset") => "Puts every panel setting back to its default",
+        Entry::Choice("menu.banner.file") => {
+            "Left/Right picks one of the images found in the banners folder"
+        }
         Entry::Action("menu.banner.import") => {
-            "Loads the newest image in the banners folder and reloads it live"
+            "Loads the selected image and reloads it live"
+        }
+        Entry::Action("menu.banner.refresh") => {
+            "Rescans the banners folder and reloads the Left/Right list"
         }
         Entry::Action("menu.banner.export") => {
             "Writes PNG, JPG and GIF copies of the current header"
@@ -1663,13 +1863,15 @@ pub fn install_default() {
         Page::new("Banner Art")
             .with(Entry::Toggle("menu.banner"))
             .with(Entry::Choice("menu.banner.tint"))
+            .with(Entry::Choice("menu.banner.file"))
             .with(Entry::Action("menu.banner.import"))
+            .with(Entry::Action("menu.banner.refresh"))
             .with(Entry::Action("menu.banner.export"))
             .with(Entry::Action("menu.banner.open"))
             .with(Entry::Action("menu.banner.reset"))
             .with(Entry::Readout("menu.banner.status"))
             .with(Entry::Note(
-                "drop PNG/JPG/GIF/BMP/TIFF/WebP in the banner folder, then Import newest image",
+                "drop PNG/JPG/GIF/BMP/TIFF/WebP in the banner folder, Refresh folder, then Left/Right + Import selected image",
             )),
     );
     menu.add_page(
@@ -1746,13 +1948,15 @@ pub fn install_default() {
     );
     menu.add_page(
         Page::new("Config")
-            .with(Entry::Action("menu.config.export"))
+            .with(Entry::Choice("menu.config.file"))
             .with(Entry::Action("menu.config.import"))
+            .with(Entry::Action("menu.config.refresh"))
+            .with(Entry::Action("menu.config.export"))
             .with(Entry::Action("menu.config.open"))
             .with(Entry::Action("menu.config.reset"))
             .with(Entry::Readout("menu.config.status"))
             .with(Entry::Note(
-                "put import.cfg in config\\imports; old versions load, unknown keys skip, then upgrade",
+                "drop .cfg files in config or config\\imports, Refresh folder, then Left/Right + Import selected config",
             )),
     );
     menu.add_page(
@@ -1981,6 +2185,8 @@ pub fn install_default() {
         &["5", "10", "20", "35", "50", "100", "500", "1000"],
     );
     menu.set_choice("player.noclip.speed", "10");
+    menu.refresh_config_files();
+    menu.refresh_banner_files();
     for (name, on) in [
         ("overlay.fps", true),
         ("overlay.frame", true),
@@ -2310,6 +2516,44 @@ mod tests {
     }
 
     #[test]
+    fn a_file_picker_wraps_with_left_and_right_and_keeps_its_file_on_refresh() {
+        let mut m = Menu::new();
+        m.add_page(Page::new("Files").with(Entry::Choice("files")));
+        m.open = true;
+        m.set_file_options(
+            "files",
+            vec![
+                ("a.cfg".to_owned(), std::path::PathBuf::from("a")),
+                ("b.cfg".to_owned(), std::path::PathBuf::from("b")),
+            ],
+        );
+        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("a")));
+        m.turn(1);
+        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("b")));
+        m.turn(1);
+        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("a")));
+        m.turn(-1);
+        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("b")));
+
+        // A refresh that still contains b keeps the cursor on b; a refresh
+        // without it starts over at the first file.
+        m.set_file_options(
+            "files",
+            vec![
+                ("c.cfg".to_owned(), std::path::PathBuf::from("c")),
+                ("b.cfg".to_owned(), std::path::PathBuf::from("b")),
+            ],
+        );
+        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("b")));
+        m.set_file_options(
+            "files",
+            vec![("c.cfg".to_owned(), std::path::PathBuf::from("c"))],
+        );
+        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("c")));
+        assert_eq!(m.file_count("files"), 1);
+    }
+
+    #[test]
     fn the_root_is_a_list_of_categories() {
         let m = menu();
         assert_eq!(m.path(), "Home");
@@ -2414,7 +2658,7 @@ mod tests {
             text.contains("format=buns-menu-config"),
             "written: {text:?}"
         );
-        assert!(text.contains("version=0.4.8.3"), "written: {text:?}");
+        assert!(text.contains("version=0.4.8.4"), "written: {text:?}");
         crate::banner::export_all().expect("banner export");
         for name in ["export.png", "export.jpg", "export.gif"] {
             assert!(
@@ -2501,7 +2745,7 @@ choice size=gone
         // This is what Import config writes after applying the old file.
         let upgraded = menu.settings_text();
         assert!(upgraded.contains("format=buns-menu-config"));
-        assert!(upgraded.contains("version=0.4.8.3"));
+        assert!(upgraded.contains("version=0.4.8.4"));
         assert!(upgraded.contains("choice menu.theme=vice"));
         assert!(!upgraded.contains("future.key"), "unknown keys stay out");
     }

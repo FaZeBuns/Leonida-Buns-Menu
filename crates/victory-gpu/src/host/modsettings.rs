@@ -244,12 +244,12 @@ pub(super) fn install(menu: &mut hydra::Menu) {
             presets = presets.with(Entry::Action(preset.action));
         }
         presets = presets.with(Entry::Note(
-            "one action sets the live Hydra knobs; restart-only values save for next start",
+            "saves the whole preset, then restarts once so every value applies",
         ));
         shared.add_page(presets);
         shared.set_readout(
             "hydra.preset.status",
-            "choose a preset; restart-only values save for next start".to_owned(),
+            "choose a preset; it saves and restarts the title".to_owned(),
         );
     }
     let _ = TABLE.set(table);
@@ -264,7 +264,10 @@ pub(super) fn sync(menu: &mut hydra::Menu) {
         if !shared.take_action(preset.action) {
             continue;
         }
-        let mut applied = 0u32;
+        // Do not push a dozen live renderer changes through the frame's menu
+        // lock. Save the whole preset first, then restart once; the next start
+        // reads every value, including resolution, shadows and LOD.
+        let applied = menu.apply_preset(preset.values);
         for (var, value) in preset.values {
             let Some((_, labels, values)) = table.iter().find(|row| row.0 == *var) else {
                 continue;
@@ -273,15 +276,22 @@ pub(super) fn sync(menu: &mut hydra::Menu) {
                 continue;
             };
             shared.set_choice(*var, labels[at]);
-            applied += 1;
         }
-        menu::set_readout(
+        shared.set_readout(
             "hydra.preset.status",
             format!(
-                "{}: {applied} settings; restart-only saved for next start",
+                "{}: saved {applied} setting(s); restarting for all of them",
                 preset.label
             ),
         );
+        tracing::info!(
+            preset = preset.action,
+            applied,
+            "hydra preset saved; restarting title"
+        );
+        drop(shared);
+        menu.restart_after_preset();
+        return;
     }
     for (var, labels, values) in table {
         let Some(label) = shared.choice(var) else { continue };
@@ -299,6 +309,23 @@ pub(super) fn sync(menu: &mut hydra::Menu) {
 #[cfg(test)]
 mod tests {
     /// The pages build, and the root reaches them.
+    #[test]
+    fn every_preset_value_is_a_real_hydra_option() {
+        let rows = super::hydra::setting_rows();
+        for preset in super::PRESETS {
+            for (var, value) in preset.values {
+                let Some((_, _, choices, _)) = rows.iter().find(|row| row.0 == *var) else {
+                    panic!("{} names unknown {var}", preset.label);
+                };
+                assert!(
+                    choices.iter().any(|(known, _)| known == value),
+                    "{} sets {var}={value:?}, which is not one of its options",
+                    preset.label
+                );
+            }
+        }
+    }
+
     #[test]
     fn pages_build() {
         let mut hydra = super::hydra::Menu::new();

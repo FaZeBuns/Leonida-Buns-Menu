@@ -167,6 +167,28 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.4
+
+- **Refresh folder in Config and Banner Art:** the new **Refresh config
+  folder** and **Refresh banner folder** actions rescan the local folders and
+  rebuild the picker, so newly dropped files appear without restarting.
+- **Horizontal file pickers:** the Config page now has a **Config file** row and
+  Banner Art has a **Banner image** row. Use **Left/Right** (or the D-pad) to
+  scroll through as many configs or banners as are in the folder, then choose
+  **Import selected config** or **Import selected image**.
+- **Config picker sources:** `.cfg` files in `%LOCALAPPDATA%\VIctory\config` and
+  `config\imports` are listed together. `menu.cfg` and the generated
+  `export.cfg` stay out of the list. Imports still keep a backup and upgrade old
+  files to the current format.
+- **Banner picker sources:** PNG, JPG/JPEG, GIF, BMP, TIFF and WebP files in
+  `%LOCALAPPDATA%\VIctory\banners` are listed newest first. **Import selected
+  image** decodes the chosen file and reloads it live.
+- **Hydra presets are safe now:** selecting Low-end, Mid-tier or High-end saves
+  the complete preset and restarts the title once. The previous path live-applied
+  a batch of renderer settings and could crash; the restart applies resolution,
+  shadows, LOD and every restart-only value together. The game closing during
+  that restart is expected.
+
 ## What's new in 0.4.8.3
 
 - **Settings is now a deep X-Force-style tree:** Appearance (Theme, Banner Art,
@@ -183,7 +205,7 @@ For how the launcher works and how releases are published, see
   timestamped copy under `exports\`. **Import config** reads
   `config\import.cfg` or the newest file in `config\imports`, keeps a backup of
   the current file, skips unknown keys, and writes the imported settings back
-  in the current 0.4.8.3 format. An old profile/config therefore works and then
+  in the current format. An old profile/config therefore works and then
   upgrades itself. A malformed or unrelated file does not replace defaults.
 - **Ten profiles:** save, load, export, import or open the local profile
   folder. Profile imports use the same version-tolerant reader as configs.

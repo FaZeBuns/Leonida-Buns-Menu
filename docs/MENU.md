@@ -20,14 +20,19 @@ The local pack is deliberately X-Force-style and human-readable:
 
 | Folder | What is in it |
 | :--- | :--- |
-| `VIctory\config` | `menu.cfg`, `export.cfg`, `import.cfg` |
+| `VIctory\config` | `menu.cfg`, `export.cfg`, and any dropped `.cfg` configs |
 | `VIctory\config\profiles` | `slot1.cfg` through `slot10.cfg`, `export.cfg`, `import.cfg` |
-| `VIctory\config\imports` | dropped configs/profiles; Import reads `import.cfg` or the newest file |
+| `VIctory\config\imports` | dropped configs/profiles; the Config picker also scans this folder |
 | `VIctory\config\exports` | timestamped exports and `pre-import-*.cfg` backups |
 | `VIctory\banners` | dropped header images, `banner.bin`, `export.png/jpg/gif` |
 
 Settings, Profiles and Banner Art all have an **Open ... folder** action, so the
-folder opens in Explorer without leaving the panel.
+folder opens in Explorer without leaving the panel. **Config** and **Banner
+Art** also have a **Refresh ... folder** action. It rescans the folder and
+rebuilds the file picker, so dropped files appear without restarting the game.
+Use **Left/Right** on the **Config file** or **Banner image** row to scroll
+through any number of files, then choose **Import selected config** or
+**Import selected image**.
 
 ## Navigation
 
@@ -79,12 +84,12 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 | **Overlay** | FPS box, frame time, corner, size, toast scale/duration and the panel's render scale |
 | **Settings** | Deep X-Force-style settings tree |
 | **Appearance** | Theme, Banner Art and Effects |
-| **Theme / Banner Art / Effects** | Palette, header import/export and border/particles |
+| **Theme / Banner Art / Effects** | Palette, banner picker/refresh/import/export and border/particles |
 | **Layout** | Position, Size and Rows submenus |
 | **Text** | Font and Scale submenus |
 | **Colors** | Selection, Border, Chrome and Text colour submenus |
 | **Profiles** | Ten local slots, save/load/export/import/open folder |
-| **Config** | Export/import/open config folder, reset all settings |
+| **Config** | Pick a config with Left/Right, import/export, refresh/open the folder, reset all settings |
 | **Visual** | Panel theme and the Panel submenu |
 | **Panel** | Banner, border, particles, opacity |
 | **Render** | Render stats and render scale |
@@ -111,12 +116,13 @@ native dereferencing a null clock on this build. **Money** adds or subtracts
 $1,000 on the player ped's cash and reads it back; the bank/stat route is not
 wired in this build.
 
-The **Hydra Presets** page applies three FurrVI-style presets over the live
-Hydra knobs: Low-end PC (720p, 0.667 render, low LOD/1280 shadows, VRS 2x2,
-60 FPS), Mid-tier PC (1080p, 0.75 render, quality DLSS, 120 FPS) and High-end
-PC (1440p, native render, stock LOD/shadows, full ambient, uncapped).
-Restart-only values are saved for the next start, exactly like changing them
-on the Hydra pages.
+The **Hydra Presets** page applies three FurrVI-style presets: Low-end PC
+(720p, 0.667 render, low LOD/1280 shadows, VRS 2x2, 60 FPS), Mid-tier PC
+(1080p, 0.75 render, quality DLSS, 120 FPS) and High-end PC (1440p, native
+render, stock LOD/shadows, full ambient, uncapped). Selecting one saves the
+whole preset first and then restarts the title, so resolution, shadows and
+LOD are all applied at startup instead of being pushed live into a running
+renderer. The game closing during that restart is expected.
 
 The **Wardrobe** page strips clothing, cycles outfit presets, changes the local
 player model to a story character or the nearest ped, and spawns a fresh ped on
