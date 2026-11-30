@@ -105,7 +105,9 @@ works with a physical XInput controller as well as keyboard and mouse; the
 launcher also enables the GTA-style keyboard/mouse stand-in pad. The Hydra
 pages mirror Hydra's own visual, output, input, performance and debug settings
 and write them back to `victory-settings.txt`. Toggles and choices are written to
-`%LOCALAPPDATA%\VIctory\menu.cfg` automatically and reload on the next launch.
+`%LOCALAPPDATA%\VIctory\config\menu.cfg` automatically and reload on the next
+launch. The config, profiles, imports, exports and banners all live in that
+local `VIctory` folder, X-Force style.
 
 ### Keyboard → controller
 
@@ -165,6 +167,34 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.3
+
+- **Settings is now a deep X-Force-style tree:** Appearance (Theme, Banner Art,
+  Effects), Layout (Position, Size, Rows), Text (Font, Scale), Colors
+  (Selection, Border, Chrome, Text), Profiles and Config. Everything from
+  0.4.8.2 is still there, split into the page it belongs on instead of one
+  long list.
+- **A real local config pack:** `%LOCALAPPDATA%\VIctory\config` holds
+  `menu.cfg`, `profiles\`, `imports\` and `exports\`. Settings, Config,
+  Profiles and Banner Art have **Open ... folder** actions that open the
+  matching folder in Explorer.
+- **Universal import/export:** configs carry `format=buns-menu-config` and a
+  `version=` header. **Export config** writes `config\export.cfg` plus a
+  timestamped copy under `exports\`. **Import config** reads
+  `config\import.cfg` or the newest file in `config\imports`, keeps a backup of
+  the current file, skips unknown keys, and writes the imported settings back
+  in the current 0.4.8.3 format. An old profile/config therefore works and then
+  upgrades itself. A malformed or unrelated file does not replace defaults.
+- **Ten profiles:** save, load, export, import or open the local profile
+  folder. Profile imports use the same version-tolerant reader as configs.
+- **Banner Art:** drop PNG, JPG/JPEG, GIF (animated or still), BMP, TIFF or
+  WebP into `%LOCALAPPDATA%\VIctory\banners` and choose **Import newest image**;
+  the header reloads without restarting. **Export banner** writes `export.png`,
+  `export.jpg` and `export.gif`; **Reset banner** returns to the baked art.
+- **Effects, Position, Size, Rows, Font, Scale and four colour pages** expose
+  every panel setting instead of hiding them on one long page.
+- **Website:** BunsBot syncs this page tree into the preview automatically.
+
 ## What's new in 0.4.8.2
 
 - **Settings** is the bottom page of the root menu: theme, highlight and border
@@ -172,13 +202,15 @@ For how the launcher works and how releases are published, see
 - **Custom colours:** set Theme to `custom`, then pick named colours on the
   Colors page for the selected-row gradient (Highlight A/B), the animated border
   (Border A/B), the backdrop and the text.
-- **Profiles:** five local slots. Save profile / Load profile write plain text to
-  `%LOCALAPPDATA%\VIctory\profiles\slotN.cfg`, next to `menu.cfg`; the files are
-  hand-editable and survive a new build.
+- **Profiles:** five local slots. In 0.4.8.2, Save profile / Load profile wrote
+  plain text to `%LOCALAPPDATA%\VIctory\profiles\slotN.cfg`, next to `menu.cfg`;
+  0.4.8.3 moves these under `config\profiles` and migrates the old files. The
+  files are hand-editable and survive a new build.
 - **Custom animated banner:** drop a `banner.bin` (`u32 frames`, `u32 width`,
   `u32 height`, then RGBA frames, row by row) at
-  `%LOCALAPPDATA%\VIctory\banner.bin`. A missing or malformed file falls back to
-  the baked banner.
+  `%LOCALAPPDATA%\VIctory\banner.bin`. 0.4.8.3 moves this to `banners\banner.bin`
+  and migrates it once. A missing or malformed file falls back to the baked
+  banner.
 - **Self** now carries only Hold position, Fly (hover), No-clip speed and God
   mode; the probe rows (position, address, candidates, spot, lift, health and
   the flight steps) are gone.

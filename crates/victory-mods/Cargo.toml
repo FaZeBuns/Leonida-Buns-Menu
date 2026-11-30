@@ -11,6 +11,9 @@ publish.workspace = true
 victory-core.workspace = true
 anyhow.workspace = true
 tracing.workspace = true
+# Banner import/export: the menu reads PNG/JPEG/GIF/BMP/TIFF/WebP and writes
+# PNG, JPEG and animated GIF from its local banner folder.
+image = { version = "0.25.10", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
 
 [lints]
 workspace = true

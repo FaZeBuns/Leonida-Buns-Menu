@@ -10,10 +10,24 @@
   closes the panel. **B** does the same on a controller.
 - **F7** toggles the FPS overlay even while the panel is closed.
 
-Every toggle and choice is written to `%LOCALAPPDATA%\VIctory\menu.cfg`
+Every toggle and choice is written to `%LOCALAPPDATA%\VIctory\config\menu.cfg`
 automatically on the presented frame where it changes, so closing the game and
 opening it again keeps your settings. The open page and cursor are runtime-only
-and are not persisted.
+and are not persisted. A 0.4.8.2 `menu.cfg` beside the profiles is imported once
+and written back into the new `config` folder.
+
+The local pack is deliberately X-Force-style and human-readable:
+
+| Folder | What is in it |
+| :--- | :--- |
+| `VIctory\config` | `menu.cfg`, `export.cfg`, `import.cfg` |
+| `VIctory\config\profiles` | `slot1.cfg` through `slot10.cfg`, `export.cfg`, `import.cfg` |
+| `VIctory\config\imports` | dropped configs/profiles; Import reads `import.cfg` or the newest file |
+| `VIctory\config\exports` | timestamped exports and `pre-import-*.cfg` backups |
+| `VIctory\banners` | dropped header images, `banner.bin`, `export.png/jpg/gif` |
+
+Settings, Profiles and Banner Art all have an **Open ... folder** action, so the
+folder opens in Explorer without leaving the panel.
 
 ## Navigation
 
@@ -63,6 +77,14 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 | **Player** | Heal, keep health full, clear/never wanted, invisible, fast run, plus the address/position readouts, mark/teleport/lift, hold, fly, no-clip speed, health and god mode |
 | **Scan** | Scan status and a manual scan step |
 | **Overlay** | FPS box, frame time, corner, size, toast scale/duration and the panel's render scale |
+| **Settings** | Deep X-Force-style settings tree |
+| **Appearance** | Theme, Banner Art and Effects |
+| **Theme / Banner Art / Effects** | Palette, header import/export and border/particles |
+| **Layout** | Position, Size and Rows submenus |
+| **Text** | Font and Scale submenus |
+| **Colors** | Selection, Border, Chrome and Text colour submenus |
+| **Profiles** | Ten local slots, save/load/export/import/open folder |
+| **Config** | Export/import/open config folder, reset all settings |
 | **Visual** | Panel theme and the Panel submenu |
 | **Panel** | Banner, border, particles, opacity |
 | **Render** | Render stats and render scale |
@@ -130,11 +152,26 @@ the factory expects.
 The repository ships the custom animated Buns Menu sunset header in
 `crates/victory-mods/assets/banner.bin`; the build embeds it and the panel
 shows it at the top of every page. The same artwork is the animated
-`docs/banner.gif` in the launcher and README. If you replace
-that file with your own `banner.bin`, keep the format and size limits in
+`docs/banner.gif` in the launcher and README. The build-time `banner.bin` format
+and size limits are documented in
 [`crates/victory-mods/assets/README.md`](../crates/victory-mods/assets/README.md).
 
-You can hide the header entirely in **Visual -> Panel -> Banner**.
+For a local header, open **Settings -> Appearance -> Banner Art**. Drop any of
+these into `%LOCALAPPDATA%\VIctory\banners` and choose **Import newest image**:
+
+- PNG (including APNG's first frame)
+- JPG / JPEG
+- GIF, including every animated frame
+- BMP, TIFF and WebP
+
+The importer scales the image to the panel header, writes a normalised
+`banner.bin`, and reloads it immediately; no restart is needed. **Export banner**
+writes `export.png`, `export.jpg` and an animated `export.gif` beside it. **Reset
+banner** removes the custom file and returns to the baked artwork. A malformed
+custom file falls back to the baked banner rather than showing a broken header.
+
+You can hide the header entirely in **Banner Art -> Banner** or **Visual ->
+Panel -> Banner**.
 
 ## Troubleshooting the panel
 
@@ -144,4 +181,8 @@ You can hide the header entirely in **Visual -> Panel -> Banner**.
   the keyboard focus.
 - **Mouse stuck in the panel:** press Esc to close it; the game gets the mouse
   back.
-- **Settings do not persist:** check that `%LOCALAPPDATA%\VIctory` is writable.
+- **Settings do not persist:** check that
+  `%LOCALAPPDATA%\VIctory\config` is writable.
+- **An import did nothing:** the file must be named `import.cfg` in
+  `VIctory\config`/`VIctory\config\imports`, or be the newest `.cfg` in
+  `imports`. Every import is backed up first in `config\exports`.

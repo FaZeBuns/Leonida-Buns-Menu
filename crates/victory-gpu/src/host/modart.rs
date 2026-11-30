@@ -102,11 +102,11 @@ pub(crate) fn palette() -> Palette {
                 ),
                 pick("menu.color.ink", "ink"),
                 text,
-                text,
-                text,
-                text,
-                text,
-                MUTED,
+                pick("menu.color.header", "orange"),
+                pick("menu.color.readout", "cyan"),
+                pick("menu.color.footer", "gold"),
+                pick("menu.color.value", "gold"),
+                pick("menu.color.note", "white"),
             )
         }
         _ => (
@@ -121,16 +121,27 @@ pub(crate) fn palette() -> Palette {
             MUTED,
         ),
     };
+    let custom = theme == "custom";
     let mid = blend(sel.0, sel.1, 0.5);
     let luma = (i32::from(mid[0]) * 299 + i32::from(mid[1]) * 587 + i32::from(mid[2]) * 114) / 1000;
+    let selected_text = if custom {
+        pick(
+            "menu.color.selected",
+            if luma > 140 { "ink" } else { "white" },
+        )
+    } else if luma > 140 {
+        [26, 12, 24]
+    } else {
+        CREAM
+    };
     Palette {
         ink,
-        strip: lift(ink, 0.10),
+        strip: if custom { pick("menu.color.strip", "ink") } else { lift(ink, 0.10) },
         note_bg: lift(ink, 0.05),
-        title: CREAM,
+        title: if custom { pick("menu.color.title", "white") } else { CREAM },
         header,
         item: text,
-        selected_text: if luma > 140 { [26, 12, 24] } else { CREAM },
+        selected_text,
         readout,
         note,
         footer,
@@ -383,12 +394,14 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
         unit = (unit - 0.25).max(0.25);
     }
     let pad = (7.0 * unit).round().max(1.0) as i32;
-    let line_h = (17.0 * unit * tscale).round().max(5.0) as i32;
+    let spacing = victory_mods::menu::spacing_factor();
+    let line_h = (17.0 * unit * tscale * spacing).round().max(5.0) as i32;
     // The band is the banner's own aspect, so the art fills it edge to edge:
     // nothing is letterboxed here, and the bake already holds the whole logo.
     let (fw, fh) = victory_mods::banner::size();
+    let header_factor = victory_mods::menu::header_factor();
     let header_h = if fw > 0 && victory_mods::menu::toggle("menu.banner") {
-        panel_w * fh as i32 / fw as i32
+        ((panel_w * fh as i32 / fw as i32) as f32 * header_factor).round() as i32
     } else {
         0
     };
@@ -693,14 +706,15 @@ pub(crate) fn draw_border(px: &mut [u8], w: usize, h: usize) {
         return;
     }
     let t = seconds();
-    let bw = 2i32;
+    let bw = victory_mods::menu::border_width().max(1);
+    let speed = victory_mods::menu::border_speed();
     for i in 0..h as i32 {
-        let shade = sunset(i as f32 / h as f32 + t * 0.12 + 0.3);
+        let shade = sunset(i as f32 / h as f32 + t * speed + 0.3);
         fill(px, w, h, 0, i, bw, 1, shade, 0.95);
         fill(px, w, h, w as i32 - bw, i, bw, 1, shade, 0.95);
     }
     for i in 0..w as i32 {
-        let shade = sunset(i as f32 / w as f32 + t * 0.12);
+        let shade = sunset(i as f32 / w as f32 + t * speed);
         fill(px, w, h, i, 0, 1, bw, shade, 0.95);
         fill(px, w, h, i, h as i32 - bw, 1, bw, shade, 0.95);
     }
@@ -712,9 +726,11 @@ pub(crate) fn draw_particles(px: &mut [u8], w: usize, h: usize, header_h: usize)
     }
     let t = seconds();
     let pal = palette();
-    for i in 0..34u32 {
+    let amount = victory_mods::menu::particle_amount();
+    let speed = victory_mods::menu::particle_speed();
+    for i in 0..amount {
         let seed = i.wrapping_mul(2_654_435_761) as usize;
-        let drift = ((t * 0.4 + i as f32).sin() * 6.0) as i32;
+        let drift = ((t * speed + i as f32).sin() * 6.0) as i32;
         let x = (seed / 7) % w;
         let y = ((seed / 97) % header_h) as i32;
         let y = (y + drift).clamp(0, header_h as i32 - 1);
@@ -729,20 +745,21 @@ pub(crate) fn draw_particles(px: &mut [u8], w: usize, h: usize, header_h: usize)
     }
 }
 
-pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize) {
+pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize, band_h: usize) {
     if !victory_mods::menu::toggle("menu.banner") {
         return;
     }
     let Some((fw, fh, frame)) = victory_mods::banner::frame(index) else {
         return;
     };
-    if fw == 0 || fh == 0 || w < 48 || h < 48 {
+    if fw == 0 || fh == 0 || w < 48 || h < 48 || band_h == 0 {
         return;
     }
-    // Same inset as the panel, so the header sits inside its edge.
+    // Same inset as the panel, so the header sits inside its edge. The band is
+    // the layout's reserved height, so Header height crops/stretches the art.
     let x0 = 0usize;
     let band_w = w;
-    let art_h = (band_w * fh / fw).min(h);
+    let art_h = band_h.min(h);
     if art_h == 0 {
         return;
     }
@@ -779,6 +796,20 @@ pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize) {
             px[to + 2] = (c[2] * alpha) as u8;
             px[to + 3] = c[3] as u8;
         }
+    }
+    let tint = victory_mods::menu::banner_tint();
+    if tint > 0.0 {
+        fill(
+            px,
+            w,
+            h,
+            0,
+            0,
+            band_w as i32,
+            art_h as i32,
+            palette().ink,
+            tint,
+        );
     }
 }
 
@@ -931,7 +962,7 @@ mod dump {
         let h = lay.panel_h as u32;
         let mut px = super::rasterise(w, h, &lines, unit);
         super::draw_values(&mut px, w as usize, h as usize, &lines, unit);
-        super::draw_header(&mut px, w as usize, h as usize, 0);
+        super::draw_header(&mut px, w as usize, h as usize, 0, lay.header_h.max(0) as usize);
         super::draw_particles(&mut px, w as usize, h as usize, lay.header_h.max(0) as usize);
         super::draw_border(&mut px, w as usize, h as usize);
         let dir = std::env::temp_dir();
@@ -989,7 +1020,7 @@ mod sizing {
         let base = vec![
             line("Home", Kind::Header),
             line("Close panel", Kind::Item),
-            line("v0.4.8.2 hydra", Kind::Footer),
+            line("v0.4.8.3 hydra", Kind::Footer),
         ];
         let mut short = base.clone();
         short.push(line("The player, and where the title keeps them", Kind::Note));

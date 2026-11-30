@@ -26,3 +26,11 @@ looped, so the header costs `width * height * 4 * frame_count` bytes in the
 executable.
 
 The menu can hide the header entirely with **F1/F8 → Visual → Panel → Banner**.
+
+## Replacing it without a rebuild
+
+Open **Settings → Appearance → Banner Art → Open banner folder**, drop a PNG,
+JPG/JPEG, GIF, BMP, TIFF or WebP in `%LOCALAPPDATA%\VIctory\banners`, then press
+**Import newest image**. The menu scales it to this format and reloads it live;
+**Export banner** writes `export.png`, `export.jpg` and `export.gif`, and **Reset
+banner** goes back to the baked file.

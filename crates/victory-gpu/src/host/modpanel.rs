@@ -769,7 +769,20 @@ impl ModPanel {
 
         // The box's size, not the screen's: this rectangle is the drag handle.
         drag_box(panel_w, panel_h, width, height);
-        let at = saved_box().unwrap_or((60, 60));
+        let saved = saved_box().unwrap_or((60, 60));
+        // Free keeps the dragged box; the position rows snap it to an edge.
+        let at = match victory_mods::menu::choice("menu.pos.x") {
+            Some("left") => (16, saved.1),
+            Some("center") => (((width as i32 - panel_w as i32) / 2).max(0), saved.1),
+            Some("right") => ((width as i32 - panel_w as i32 - 16).max(0), saved.1),
+            _ => saved,
+        };
+        let at = match victory_mods::menu::choice("menu.pos.y") {
+            Some("top") => (at.0, 16),
+            Some("middle") => (at.0, ((height as i32 - panel_h as i32) / 2).max(0)),
+            Some("bottom") => (at.0, (height as i32 - panel_h as i32 - 16).max(0)),
+            _ => at,
+        };
 
         // A click lands on the row under it and does what Enter would; a mouse
         // that moved highlights the row it is over. Line 0 is the breadcrumb, so
@@ -808,7 +821,13 @@ impl ModPanel {
         if self.painted.as_deref() != Some(key.as_str()) {
             // Chrome without type: GDI writes the type over it afterwards.
             let mut picture = modart::rasterise_chrome(panel_w, panel_h, &lines, unit);
-            modart::draw_header(&mut picture, panel_w as usize, panel_h as usize, frame);
+            modart::draw_header(
+                &mut picture,
+                panel_w as usize,
+                panel_h as usize,
+                frame,
+                lay.header_h.max(0) as usize,
+            );
             modart::draw_particles(
                 &mut picture,
                 panel_w as usize,
@@ -840,7 +859,13 @@ mod dump {
         let lay = super::modart::layout(w, 1080, &lines, unit);
         let h = lay.panel_h as u32;
         let mut px = super::modart::rasterise_chrome(w, h, &lines, unit);
-        super::modart::draw_header(&mut px, w as usize, h as usize, 0);
+        super::modart::draw_header(
+            &mut px,
+            w as usize,
+            h as usize,
+            0,
+            lay.header_h.max(0) as usize,
+        );
         super::modart::draw_particles(
             &mut px,
             w as usize,
@@ -1139,7 +1164,13 @@ mod dump_hydra {
         let lay = super::modart::layout(w, 1080, &lines, unit);
         let h = lay.panel_h as u32;
         let mut px = super::modart::rasterise_chrome(w, h, &lines, unit);
-        super::modart::draw_header(&mut px, w as usize, h as usize, 0);
+        super::modart::draw_header(
+            &mut px,
+            w as usize,
+            h as usize,
+            0,
+            lay.header_h.max(0) as usize,
+        );
         super::modart::draw_particles(
             &mut px,
             w as usize,

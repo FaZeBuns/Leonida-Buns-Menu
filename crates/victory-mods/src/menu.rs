@@ -18,8 +18,20 @@ use crate::hooks;
 use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
-/// stays `0.4.8`; the panel and the launcher show `0.4.8.2`.
-pub const VERSION: &str = "0.4.8.2";
+/// stays `0.4.8`; the panel and the launcher show `0.4.8.3`.
+pub const VERSION: &str = "0.4.8.3";
+
+/// The header written into every config and profile. Old files without it
+/// still load: every unknown or missing setting is left at its current value.
+const CONFIG_FORMAT: &str = "buns-menu-config";
+
+/// What an imported file actually changed. Used to report a version upgrade.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ApplyReport {
+    pub applied: usize,
+    pub skipped: usize,
+    pub version: Option<String>,
+}
 
 /// What an item is, for navigation and for the renderer's colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -354,9 +366,66 @@ impl Menu {
                         let line = self.load_profile();
                         self.set_readout("menu.profile.status", line);
                     }
+                    "menu.profile.export" => {
+                        let line = self.export_profile();
+                        self.set_readout("menu.profile.status", line);
+                    }
+                    "menu.profile.import" => {
+                        let line = self.import_profile();
+                        self.set_readout("menu.profile.status", line);
+                    }
+                    "menu.profile.open" => {
+                        let line = self.open_profiles_folder();
+                        self.set_readout("menu.profile.status", line);
+                    }
+                    "menu.config.export" => {
+                        let line = self.export_config();
+                        self.set_readout("menu.config.status", line);
+                    }
+                    "menu.config.import" => {
+                        let line = self.import_config();
+                        self.set_readout("menu.config.status", line);
+                    }
+                    "menu.config.open" => {
+                        let line = self.open_config_folder();
+                        self.set_readout("menu.config.status", line);
+                    }
+                    "menu.config.reset" => {
+                        self.reset_theme();
+                        self.set_readout(
+                            "menu.config.status",
+                            "all panel settings reset to defaults",
+                        );
+                    }
+                    "menu.banner.import" => {
+                        let line = match crate::banner::import_newest() {
+                            Ok(line) => line,
+                            Err(error) => format!("banner import: {error}"),
+                        };
+                        self.set_readout("menu.banner.status", line);
+                    }
+                    "menu.banner.export" => {
+                        let line = match crate::banner::export_all() {
+                            Ok(line) => line,
+                            Err(error) => format!("banner export: {error}"),
+                        };
+                        self.set_readout("menu.banner.status", line);
+                    }
+                    "menu.banner.open" => {
+                        let line = self.open_banner_folder();
+                        self.set_readout("menu.banner.status", line);
+                    }
+                    "menu.banner.reset" => {
+                        let line = match crate::banner::reset() {
+                            Ok(line) => line,
+                            Err(error) => format!("banner reset: {error}"),
+                        };
+                        self.set_readout("menu.banner.status", line);
+                    }
                     "menu.theme.reset" => {
                         self.reset_theme();
                         self.set_readout("menu.profile.status", "theme reset to sunset");
+                        self.set_readout("menu.config.status", "theme reset to sunset");
                     }
                     _ => {}
                 }
@@ -368,17 +437,44 @@ impl Menu {
         }
     }
 
-    /// Where the settings are kept, beside the panel's box position: outside
-    /// the build, so a new exe opens with the settings the player left.
-    fn settings_dir() -> std::path::PathBuf {
+    /// The local X-Force-style pack. Everything lives outside the build, so a
+    /// new exe opens with the same settings and folders.
+    pub fn root_dir() -> std::path::PathBuf {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
         base.join("VIctory")
     }
 
+    pub fn config_dir() -> std::path::PathBuf {
+        Self::root_dir().join("config")
+    }
+
+    pub fn profiles_dir() -> std::path::PathBuf {
+        Self::config_dir().join("profiles")
+    }
+
+    pub fn imports_dir() -> std::path::PathBuf {
+        Self::config_dir().join("imports")
+    }
+
+    pub fn exports_dir() -> std::path::PathBuf {
+        Self::config_dir().join("exports")
+    }
+
     fn settings_path() -> std::path::PathBuf {
-        Self::settings_dir().join("menu.cfg")
+        Self::config_dir().join("menu.cfg")
+    }
+
+    fn legacy_settings_path() -> std::path::PathBuf {
+        Self::root_dir().join("menu.cfg")
+    }
+
+    fn legacy_profile_path(&self) -> std::path::PathBuf {
+        let slot = self.choice("menu.profile").unwrap_or("1");
+        Self::root_dir()
+            .join("profiles")
+            .join(format!("slot{slot}.cfg"))
     }
 
     /// The profile files: one plain-text copy of the settings per slot, kept
@@ -386,16 +482,65 @@ impl Menu {
     /// the same as changing the row in the panel.
     fn profile_path(&self) -> std::path::PathBuf {
         let slot = self.choice("menu.profile").unwrap_or("1");
-        Self::settings_dir()
-            .join("profiles")
-            .join(format!("slot{slot}.cfg"))
+        Self::profiles_dir().join(format!("slot{slot}.cfg"))
+    }
+
+    fn ensure_config_dirs() {
+        let dirs = [
+            Self::config_dir(),
+            Self::profiles_dir(),
+            Self::imports_dir(),
+            Self::exports_dir(),
+            crate::banner::dir(),
+        ];
+        for dir in dirs {
+            let _ = std::fs::create_dir_all(dir);
+        }
+    }
+
+    fn stamp() -> u64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+    }
+
+    fn open_folder(path: &std::path::Path) -> String {
+        let _ = std::fs::create_dir_all(path);
+        #[cfg(windows)]
+        {
+            match std::process::Command::new("explorer.exe").arg(path).spawn() {
+                Ok(_) => format!("opened {}", path.display()),
+                Err(e) => format!("open failed: {e}"),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            format!("folder: {}", path.display())
+        }
+    }
+
+    fn newest_cfg(dir: &std::path::Path, prefix: Option<&str>) -> Option<std::path::PathBuf> {
+        std::fs::read_dir(dir)
+            .ok()?
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| {
+                path.extension()
+                    .and_then(|ext| ext.to_str())
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cfg"))
+                    && prefix.is_none_or(|prefix| {
+                        path.file_name()
+                            .and_then(|name| name.to_str())
+                            .is_some_and(|name| name.starts_with(prefix))
+                    })
+            })
+            .max_by_key(|path| path.metadata().and_then(|m| m.modified()).ok())
     }
 
     fn save_profile(&mut self) -> String {
+        Self::ensure_config_dirs();
         let path = self.profile_path();
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
         let text = self.settings_text();
         match std::fs::write(&path, text) {
             Ok(()) => format!("saved {}", path.display()),
@@ -404,15 +549,189 @@ impl Menu {
     }
 
     fn load_profile(&mut self) -> String {
+        Self::ensure_config_dirs();
         let path = self.profile_path();
+        let path = if path.is_file() {
+            path
+        } else {
+            self.legacy_profile_path()
+        };
         match std::fs::read_to_string(&path) {
             Ok(text) => {
-                self.apply_settings(&text);
+                let report = self.apply_settings(&text);
                 self.dirty = true;
-                format!("loaded {}", path.display())
+                // An old profile is imported as-is, then written back in the
+                // current format so the next save has the new schema.
+                self.autosave();
+                format!(
+                    "loaded {} ({} keys, {} skipped{})",
+                    path.display(),
+                    report.applied,
+                    report.skipped,
+                    report
+                        .version
+                        .as_deref()
+                        .map(|v| format!(", v{v}"))
+                        .unwrap_or_default()
+                )
             }
             Err(e) => format!("no profile at {} ({e})", path.display()),
         }
+    }
+
+    fn export_profile(&mut self) -> String {
+        Self::ensure_config_dirs();
+        let slot = self.choice("menu.profile").unwrap_or("1");
+        let source = self.profile_path();
+        let text = std::fs::read_to_string(&source).unwrap_or_else(|_| self.settings_text());
+        let plain = Self::profiles_dir().join("export.cfg");
+        let archive = Self::exports_dir().join(format!(
+            "profile-slot{slot}-{}-{}.cfg",
+            VERSION,
+            Self::stamp()
+        ));
+        let mut errors = Vec::new();
+        for path in [&plain, &archive] {
+            if let Err(e) = std::fs::write(path, &text) {
+                errors.push(format!("{}: {e}", path.display()));
+            }
+        }
+        if errors.is_empty() {
+            format!("exported {} and {}", plain.display(), archive.display())
+        } else {
+            format!("export failed: {}", errors.join("; "))
+        }
+    }
+
+    fn import_profile(&mut self) -> String {
+        Self::ensure_config_dirs();
+        let source = [
+            Self::profiles_dir().join("import.cfg"),
+            Self::imports_dir().join("profile.cfg"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+        .or_else(|| Self::newest_cfg(&Self::imports_dir(), Some("profile")));
+        let Some(source) = source else {
+            return format!(
+                "put a profile at {} or {}",
+                Self::profiles_dir().join("import.cfg").display(),
+                Self::imports_dir().join("profile.cfg").display()
+            );
+        };
+        match std::fs::read_to_string(&source) {
+            Ok(text) => {
+                if !Self::looks_like_config(&text) {
+                    return format!("{} is not a Buns menu profile", source.display());
+                }
+                let report = self.apply_settings(&text);
+                self.dirty = true;
+                let saved = self.save_profile();
+                self.autosave();
+                format!(
+                    "imported {} ({} keys, {} skipped); {saved}",
+                    source.display(),
+                    report.applied,
+                    report.skipped
+                )
+            }
+            Err(e) => format!("read {}: {e}", source.display()),
+        }
+    }
+
+    fn export_config(&mut self) -> String {
+        Self::ensure_config_dirs();
+        let text = self.settings_text();
+        let plain = Self::config_dir().join("export.cfg");
+        let archive =
+            Self::exports_dir().join(format!("buns-menu-{}-{}.cfg", VERSION, Self::stamp()));
+        let mut errors = Vec::new();
+        for path in [&plain, &archive] {
+            if let Err(e) = std::fs::write(path, &text) {
+                errors.push(format!("{}: {e}", path.display()));
+            }
+        }
+        if errors.is_empty() {
+            format!("exported {} and {}", plain.display(), archive.display())
+        } else {
+            format!("export failed: {}", errors.join("; "))
+        }
+    }
+
+    fn import_config(&mut self) -> String {
+        Self::ensure_config_dirs();
+        let source = [
+            Self::config_dir().join("import.cfg"),
+            Self::imports_dir().join("import.cfg"),
+        ]
+        .into_iter()
+        .find(|path| path.is_file())
+        .or_else(|| Self::newest_cfg(&Self::imports_dir(), None));
+        let Some(source) = source else {
+            return format!(
+                "put a .cfg at {} or {}",
+                Self::config_dir().join("import.cfg").display(),
+                Self::imports_dir().join("import.cfg").display()
+            );
+        };
+        let text = match std::fs::read_to_string(&source) {
+            Ok(text) => text,
+            Err(e) => return format!("read {}: {e}", source.display()),
+        };
+        if !Self::looks_like_config(&text) {
+            return format!("{} is not a Buns menu config", source.display());
+        }
+        // Keep a copy of the current file before applying the import.
+        if let Ok(current) = std::fs::read_to_string(Self::settings_path()) {
+            let backup = Self::exports_dir().join(format!("pre-import-{}.cfg", Self::stamp()));
+            let _ = std::fs::write(backup, current);
+        }
+        let report = self.apply_settings(&text);
+        self.dirty = true;
+        // This is the upgrade step: the imported old file is applied first,
+        // then the current build writes its own complete config back out.
+        self.autosave();
+        format!(
+            "imported {} ({} keys, {} skipped{}) -> upgraded to v{}",
+            source.display(),
+            report.applied,
+            report.skipped,
+            report
+                .version
+                .as_deref()
+                .map(|v| format!(", from v{v}"))
+                .unwrap_or_default(),
+            VERSION
+        )
+    }
+
+    fn open_config_folder(&self) -> String {
+        Self::open_folder(&Self::config_dir())
+    }
+
+    fn open_profiles_folder(&self) -> String {
+        Self::open_folder(&Self::profiles_dir())
+    }
+
+    fn open_banner_folder(&self) -> String {
+        Self::open_folder(&crate::banner::dir())
+    }
+
+    /// A header from this project, or the headerless `toggle`/`choice` lines
+    /// written by 0.4.8.2 and earlier. This is deliberately permissive for old
+    /// files, but refuses an unrelated `.cfg` before it can overwrite settings.
+    fn looks_like_config(text: &str) -> bool {
+        let mut settings = false;
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(format) = line.strip_prefix("format=") {
+                return format.trim() == CONFIG_FORMAT;
+            }
+            if line.starts_with("toggle ") || line.starts_with("choice ") {
+                settings = true;
+            }
+        }
+        settings
     }
 
     fn reset_theme(&mut self) {
@@ -424,10 +743,27 @@ impl Menu {
             ("menu.color.edge.b", "orange"),
             ("menu.color.ink", "ink"),
             ("menu.color.text", "white"),
+            ("menu.color.strip", "ink"),
+            ("menu.color.title", "white"),
+            ("menu.color.header", "orange"),
+            ("menu.color.selected", "ink"),
+            ("menu.color.value", "gold"),
+            ("menu.color.readout", "cyan"),
+            ("menu.color.note", "white"),
+            ("menu.color.footer", "gold"),
             ("menu.font", "bahnschrift"),
             ("menu.text", "normal"),
             ("menu.width", "normal"),
             ("menu.opacity", "glass"),
+            ("menu.pos.x", "free"),
+            ("menu.pos.y", "free"),
+            ("menu.header", "normal"),
+            ("menu.spacing", "normal"),
+            ("menu.banner.tint", "none"),
+            ("menu.border.width", "normal"),
+            ("menu.border.speed", "normal"),
+            ("menu.particles.amount", "normal"),
+            ("menu.particles.speed", "normal"),
         ] {
             self.set_choice(name, value);
         }
@@ -435,15 +771,21 @@ impl Menu {
             ("menu.banner", true),
             ("menu.border", true),
             ("menu.particles", true),
+            ("menu.hints", true),
+            ("menu.footer", true),
         ] {
             self.set_toggle(name, on);
         }
         self.dirty = true;
     }
 
-    /// Every toggle and choice as text, one per line.
+    /// Every toggle and choice as text, one per line. The header lets a later
+    /// build recognise the file and upgrade it after an import.
     pub fn settings_text(&self) -> String {
-        let mut out = String::new();
+        let mut out = String::from("# Buns Menu settings\n");
+        out.push_str(&format!(
+            "format={CONFIG_FORMAT}\nversion={VERSION}\nschema=1\n"
+        ));
         for (name, value) in &self.toggles {
             out.push_str(&format!("toggle {name}={}\n", u8::from(*value)));
         }
@@ -455,40 +797,97 @@ impl Menu {
         out
     }
 
-    /// Applies text written by `settings_text`. Names this build does not know
-    /// are skipped, so a file from another version does no harm.
-    pub fn apply_settings(&mut self, text: &str) {
+    /// Applies text written by `settings_text` or dropped into the import
+    /// folder. Names this build does not know are skipped, so a file from an
+    /// older or newer version does no harm. The caller gets the version it
+    /// came from and counts for the status line.
+    pub fn apply_settings(&mut self, text: &str) -> ApplyReport {
+        let mut report = ApplyReport::default();
         for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some((key, value)) = line.split_once('=') {
+                match key.trim() {
+                    "version" => {
+                        report.version = Some(value.trim().to_owned());
+                        continue;
+                    }
+                    "format" | "schema" => continue,
+                    _ => {}
+                }
+            }
             let Some((kind, rest)) = line.split_once(' ') else {
+                report.skipped += 1;
                 continue;
             };
             let Some((name, value)) = rest.split_once('=') else {
+                report.skipped += 1;
                 continue;
             };
             match kind {
                 "toggle" => {
                     if let Some(slot) = self.toggles.get_mut(name) {
                         *slot = value == "1";
+                        report.applied += 1;
+                    } else {
+                        report.skipped += 1;
                     }
                 }
                 "choice" => {
                     if let Some((options, index)) = self.choices.get_mut(name) {
                         if let Some(at) = options.iter().position(|option| *option == value) {
                             *index = at;
+                            report.applied += 1;
+                        } else {
+                            report.skipped += 1;
                         }
+                    } else {
+                        report.skipped += 1;
                     }
                 }
-                _ => {}
+                _ => report.skipped += 1,
             }
         }
+        report
     }
 
     /// Reads the saved settings, if there are any.
     fn load(&mut self) {
-        let Ok(text) = std::fs::read_to_string(Self::settings_path()) else {
+        Self::ensure_config_dirs();
+        if let Ok(text) = std::fs::read_to_string(Self::settings_path()) {
+            let report = self.apply_settings(&text);
+            if report.applied + report.skipped > 0 {
+                self.set_readout(
+                    "menu.config.status",
+                    format!(
+                        "loaded v{}{}",
+                        report.version.as_deref().unwrap_or(VERSION),
+                        if report.skipped > 0 {
+                            format!(", {} newer keys skipped", report.skipped)
+                        } else {
+                            String::new()
+                        }
+                    ),
+                );
+            }
             return;
-        };
-        self.apply_settings(&text);
+        }
+        // 0.4.8.2 and earlier wrote menu.cfg beside the profiles. Import it
+        // once, then save the current format in the config folder.
+        if let Ok(text) = std::fs::read_to_string(Self::legacy_settings_path()) {
+            let report = self.apply_settings(&text);
+            self.dirty = true;
+            self.autosave();
+            self.set_readout(
+                "menu.config.status",
+                format!(
+                    "migrated old menu.cfg ({} keys) to v{}",
+                    report.applied, VERSION
+                ),
+            );
+        }
     }
 
     /// Writes the settings if anything changed since the last write.
@@ -498,9 +897,7 @@ impl Menu {
         }
         self.dirty = false;
         let path = Self::settings_path();
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
+        Self::ensure_config_dirs();
         let text = self.settings_text();
         match std::fs::write(&path, text) {
             Ok(()) => tracing::debug!(path = %path.display(), "menu settings saved"),
@@ -666,16 +1063,16 @@ impl Menu {
                 out.push(line);
             }
         }
-        let fps = fit(self.readout("fps"), 18);
-        out.push(Line::both(
-            format!("v{} hydra", VERSION),
-            fps,
-            Kind::Footer,
-        ));
+        if self.toggles.get("menu.footer").copied().unwrap_or(true) {
+            let fps = fit(self.readout("fps"), 18);
+            out.push(Line::both(format!("v{} hydra", VERSION), fps, Kind::Footer));
+        }
         let hint = page
             .and_then(|p| p.entries.get(self.cursor))
             .map_or("", hint);
-        out.push(Line::left(hint, Kind::Note));
+        if self.toggles.get("menu.hints").copied().unwrap_or(true) {
+            out.push(Line::left(hint, Kind::Note));
+        }
         out
     }
 }
@@ -785,8 +1182,40 @@ fn label(entry: &Entry) -> String {
         "menu.profile" => "Profile slot".to_owned(),
         "menu.profile.save" => "Save profile".to_owned(),
         "menu.profile.load" => "Load profile".to_owned(),
+        "menu.profile.export" => "Export profile".to_owned(),
+        "menu.profile.import" => "Import profile".to_owned(),
+        "menu.profile.open" => "Open profiles folder".to_owned(),
         "menu.profile.status" => "Profile".to_owned(),
+        "menu.config.export" => "Export config".to_owned(),
+        "menu.config.import" => "Import config".to_owned(),
+        "menu.config.open" => "Open config folder".to_owned(),
+        "menu.config.reset" => "Reset all settings".to_owned(),
+        "menu.config.status" => "Config".to_owned(),
+        "menu.banner.import" => "Import newest image".to_owned(),
+        "menu.banner.export" => "Export banner".to_owned(),
+        "menu.banner.open" => "Open banner folder".to_owned(),
+        "menu.banner.reset" => "Reset banner".to_owned(),
+        "menu.banner.status" => "Banner".to_owned(),
         "menu.theme.reset" => "Reset theme".to_owned(),
+        "menu.pos.x" => "Position X".to_owned(),
+        "menu.pos.y" => "Position Y".to_owned(),
+        "menu.header" => "Header height".to_owned(),
+        "menu.spacing" => "Row spacing".to_owned(),
+        "menu.banner.tint" => "Banner tint".to_owned(),
+        "menu.border.width" => "Border width".to_owned(),
+        "menu.border.speed" => "Border speed".to_owned(),
+        "menu.particles.amount" => "Particles".to_owned(),
+        "menu.particles.speed" => "Particle speed".to_owned(),
+        "menu.hints" => "Hints".to_owned(),
+        "menu.footer" => "Footer".to_owned(),
+        "menu.color.title" => "Bright title".to_owned(),
+        "menu.color.header" => "Breadcrumb".to_owned(),
+        "menu.color.strip" => "Header strip".to_owned(),
+        "menu.color.selected" => "Selected text".to_owned(),
+        "menu.color.value" => "Values".to_owned(),
+        "menu.color.readout" => "Readouts".to_owned(),
+        "menu.color.note" => "Hints".to_owned(),
+        "menu.color.footer" => "Footer text".to_owned(),
         "menu.close" => "Close panel".to_owned(),
         "box.reset" => "Reset position".to_owned(),
         "aim" => "Model table".to_owned(),
@@ -878,13 +1307,17 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Submenu("Self") => "The player, and where the title keeps them",
         Entry::Submenu("Vehicles") => "Spawn vehicles, summon, repair and enter",
         Entry::Submenu("Spawners") => "Clone player, spawn nearby peds, cars and props",
-        Entry::Submenu("Wardrobe") => "Outfits, naked/strip clothes toggle, model changer & ped spawner",
+        Entry::Submenu("Wardrobe") => {
+            "Outfits, naked/strip clothes toggle, model changer & ped spawner"
+        }
         Entry::Submenu("Weather") => "Weather type, time of day and the held clock",
         Entry::Submenu("Money") => "Cash on the player ped, with a read-back",
         Entry::Submenu("Weapons") => "Loadouts, ammunition and infinite clip",
         Entry::Readout("weapons.status") => "What the last weapon action did",
         Entry::Choice("weapons.collection") => "Loadout the game hands over; left/right changes it",
-        Entry::Action("weapons.give.collection") => "Gives the selected loadout (replaces carried weapons)",
+        Entry::Action("weapons.give.collection") => {
+            "Gives the selected loadout (replaces carried weapons)"
+        }
         Entry::Action("weapons.give.full") => "Gives the largest loadout the scripts register",
         Entry::Toggle("weapons.infinite.clip") => "Holds infinite ammunition in the current clip",
         Entry::Action("weapons.refill") => "Refills ammunition for the weapon in hand",
@@ -893,22 +1326,38 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Readout("wardrobe.status") => "What the last wardrobe or model action did",
         Entry::Readout("wardrobe.outfit") => "Current outfit preset from the live outfit table",
         Entry::Readout("wardrobe.worn") => "Number of removable clothing items currently worn",
-        Entry::Toggle("wardrobe.strip") => "Strips all worn clothing items & props; OFF restores outfit",
-        Entry::Action("wardrobe.outfit.next") => "Applies the next outfit preset for your current ped",
-        Entry::Action("wardrobe.outfit.prev") => "Applies the previous outfit preset for your current ped",
+        Entry::Toggle("wardrobe.strip") => {
+            "Strips all worn clothing items & props; OFF restores outfit"
+        }
+        Entry::Action("wardrobe.outfit.next") => {
+            "Applies the next outfit preset for your current ped"
+        }
+        Entry::Action("wardrobe.outfit.prev") => {
+            "Applies the previous outfit preset for your current ped"
+        }
         Entry::Action("wardrobe.outfit.reset") => "Restores your ped's default outfit and clothing",
         Entry::Action("wardrobe.item.remove") => "Removes one worn clothing item at a time",
         Entry::Action("wardrobe.props.drop") => "Knocks off hats, glasses and headwear props",
         Entry::Action("wardrobe.clean") => "Clears blood, dirt and wetness from your ped",
         Entry::Action("wardrobe.scan") => "Scans the live outfit table and worn clothing slots",
-        Entry::Choice("wardrobe.character") => "Story character to become or spawn; left/right changes it",
-        Entry::Action("wardrobe.model.swap") => "Changes your local player model to the selected character",
-        Entry::Action("wardrobe.model.nearest") => "Changes your local player model to the nearest NPC ped",
+        Entry::Choice("wardrobe.character") => {
+            "Story character to become or spawn; left/right changes it"
+        }
+        Entry::Action("wardrobe.model.swap") => {
+            "Changes your local player model to the selected character"
+        }
+        Entry::Action("wardrobe.model.nearest") => {
+            "Changes your local player model to the nearest NPC ped"
+        }
         Entry::Action("wardrobe.model.restore") => "Restores your original player model",
-        Entry::Action("wardrobe.ped.spawn") => "Spawns the selected story character in front of you",
+        Entry::Action("wardrobe.ped.spawn") => {
+            "Spawns the selected story character in front of you"
+        }
         Entry::Readout("weather.status") => "What the last weather action did",
         Entry::Choice("weather.type") => "Weather type to request; left/right changes it",
-        Entry::Action("weather.set") => "Requests the selected weather and reads the resolved hash back",
+        Entry::Action("weather.set") => {
+            "Requests the selected weather and reads the resolved hash back"
+        }
         Entry::Action("weather.random") => "Lets the title pick the next weather",
         Entry::Action("weather.clear") => "Removes the scripted weather override",
         Entry::Toggle("weather.freeze") => "Holds the current weather in place",
@@ -922,11 +1371,19 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("money.take") => "Takes the chosen amount from the player ped's cash",
         Entry::Action("money.set") => "Sets the player ped's cash to the chosen amount",
         Entry::Action("money.undo") => "Puts the cash back to what it was before the last change",
-        Entry::Submenu("Hydra Presets") => "FurrVI-style low/mid/high presets for the live Hydra knobs",
-        Entry::Readout("hydra.preset.status") => "The preset last applied and how many settings it set",
-        Entry::Action("hydra.preset.low") => "Fast preset: low LOD/shadows/volumetrics, VRS, 720p, 60 FPS",
+        Entry::Submenu("Hydra Presets") => {
+            "FurrVI-style low/mid/high presets for the live Hydra knobs"
+        }
+        Entry::Readout("hydra.preset.status") => {
+            "The preset last applied and how many settings it set"
+        }
+        Entry::Action("hydra.preset.low") => {
+            "Fast preset: low LOD/shadows/volumetrics, VRS, 720p, 60 FPS"
+        }
         Entry::Action("hydra.preset.mid") => "Balanced: 1080p, 0.75 render, quality DLSS, 120 FPS",
-        Entry::Action("hydra.preset.high") => "Visuals first: stock LOD/shadows, full ambient, native render, uncapped",
+        Entry::Action("hydra.preset.high") => {
+            "Visuals first: stock LOD/shadows, full ambient, native render, uncapped"
+        }
         Entry::Choice(name) if name.starts_with("vehicle.class.") => {
             "Model to spawn or summon; left and right change it"
         }
@@ -946,21 +1403,61 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Readout("vehicle.status") => "What the last vehicle action did",
         Entry::Readout("vehicle.picked") => "Selected model and whether its 64-bit key is ready",
         Entry::Readout("spawner.status") => "What the last ped/prop spawn action did",
-        Entry::Action("spawner.clone_player") => "Spawns a ped with your player's model in front of you",
+        Entry::Action("spawner.clone_player") => {
+            "Spawns a ped with your player's model in front of you"
+        }
         Entry::Action("spawner.copy_ped") => "Spawns a copy of the nearest NPC ped in front of you",
         Entry::Action("spawner.copy_vehicle") => "Spawns a fresh copy of the nearest vehicle",
-        Entry::Action("spawner.copy_object") => "Creates a prop of the nearest prop's model in front of you (OBJECT_CREATE_AT)",
-        Entry::Choice("spawner.prop_choice") => "Which of the nearby prop models to create (1 = nearest)",
-        Entry::Action("spawner.spawn_prop") => "Creates the chosen prop model at the same spot, and proves it in the pool",
+        Entry::Action("spawner.copy_object") => {
+            "Creates a prop of the nearest prop's model in front of you (OBJECT_CREATE_AT)"
+        }
+        Entry::Choice("spawner.prop_choice") => {
+            "Which of the nearby prop models to create (1 = nearest)"
+        }
+        Entry::Action("spawner.spawn_prop") => {
+            "Creates the chosen prop model at the same spot, and proves it in the pool"
+        }
         Entry::Action("spawner.list_props") => "Shows the model keys the slots point at",
-        Entry::Action("spawner.delete_props") => "Removes the props this menu created and confirms they left the pool",
+        Entry::Action("spawner.delete_props") => {
+            "Removes the props this menu created and confirms they left the pool"
+        }
         Entry::Action("vehicle.bring") => "Brings the nearest vehicle to your feet",
         Entry::Action("vehicle.repair") => "Repairs and cleans the nearest vehicle",
         Entry::Action("vehicle.enter") => "Puts you in the nearest vehicle's driver seat",
         Entry::Action("vehicle.refresh") => "Looks again for the nearest vehicle right now",
         Entry::Submenu("Overlay") => "The FPS box, notifications and the panel's size",
-        Entry::Submenu("Settings") => "Themes, colours, font, sizes and local profiles",
-        Entry::Submenu("Colors") => "Custom highlight and border colours (Theme: custom)",
+        Entry::Submenu("Settings") => {
+            "X-Force-style appearance, layout, colours, text and profiles"
+        }
+        Entry::Submenu("Appearance") => "Theme, banner art, effects and backdrop opacity",
+        Entry::Submenu("Theme") => "The palette; custom unlocks the colour pages",
+        Entry::Submenu("Banner Art") => "Import, export or reset the looping header",
+        Entry::Submenu("Effects") => "Border, particles and the hint band",
+        Entry::Submenu("Layout") => "Position, size and row spacing",
+        Entry::Submenu("Position") => "Free placement and the three snap rows",
+        Entry::Submenu("Size") => "Panel width, opacity and header height",
+        Entry::Submenu("Rows") => "Row spacing, hints and footer",
+        Entry::Submenu("Text") => "Typeface and glyph size",
+        Entry::Submenu("Font") => "The GDI face the panel draws with",
+        Entry::Submenu("Scale") => "Row height and font size",
+        Entry::Submenu("Profiles") => "Ten local slots for the whole look",
+        Entry::Submenu("Config") => "Import, export, open and reset the whole config folder",
+        Entry::Submenu("Colors") => "Selection, border, chrome and text colour pages",
+        Entry::Submenu("Selection Colors") => "Highlighted rows and their gradients",
+        Entry::Submenu("Border Colors") => "The animated edge palette",
+        Entry::Submenu("Chrome Colors") => "Backdrop, strip, title and header band",
+        Entry::Submenu("Text Colors") => "Labels, values, readouts, notes and footer",
+        Entry::Choice("menu.pos.x") => "Free keeps the dragged box; left, center or right snaps it",
+        Entry::Choice("menu.pos.y") => "Free keeps the dragged box; top, middle or bottom snaps it",
+        Entry::Choice("menu.header") => "How much of the panel the banner band takes",
+        Entry::Choice("menu.spacing") => "Air between two rows",
+        Entry::Choice("menu.banner.tint") => "Darkens the banner art behind the panel colours",
+        Entry::Choice("menu.border.width") => "Thickness of the animated edge",
+        Entry::Choice("menu.border.speed") => "How fast the border gradient travels",
+        Entry::Choice("menu.particles.amount") => "How many particles drift over the banner",
+        Entry::Choice("menu.particles.speed") => "How fast the particles drift",
+        Entry::Toggle("menu.hints") => "The one-line description under the list",
+        Entry::Toggle("menu.footer") => "The build and frame-rate line under the list",
         Entry::Choice("menu.theme") => "A whole palette: sunset, vice, mono or custom",
         Entry::Choice("menu.color.sel.a") => "Left end of the selected row's gradient",
         Entry::Choice("menu.color.sel.b") => "Right end of the selected row's gradient",
@@ -974,8 +1471,33 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Choice("menu.profile") => "Which local profile file Save and Load use",
         Entry::Action("menu.profile.save") => "Writes every setting to the chosen slot",
         Entry::Action("menu.profile.load") => "Reads the chosen slot back into the panel",
+        Entry::Action("menu.profile.export") => {
+            "Copies the chosen slot to profiles\\export.cfg and config\\exports"
+        }
+        Entry::Action("menu.profile.import") => {
+            "Loads profiles\\import.cfg or config\\imports\\profile.cfg"
+        }
+        Entry::Action("menu.profile.open") => "Opens the local profile folder in Explorer",
+        Entry::Action("menu.config.export") => {
+            "Writes config\\export.cfg and a timestamped copy in config\\exports"
+        }
+        Entry::Action("menu.config.import") => {
+            "Applies config\\import.cfg or the newest file in config\\imports, then upgrades it"
+        }
+        Entry::Action("menu.config.open") => "Opens the local config folder in Explorer",
+        Entry::Action("menu.config.reset") => "Puts every panel setting back to its default",
+        Entry::Action("menu.banner.import") => {
+            "Loads the newest image in the banners folder and reloads it live"
+        }
+        Entry::Action("menu.banner.export") => {
+            "Writes PNG, JPG and GIF copies of the current header"
+        }
+        Entry::Action("menu.banner.open") => "Opens the local banners folder in Explorer",
+        Entry::Action("menu.banner.reset") => "Deletes the custom header and uses the baked banner",
         Entry::Action("menu.theme.reset") => "Back to sunset, normal text and width",
         Entry::Readout("menu.profile.status") => "What the last save or load did",
+        Entry::Readout("menu.config.status") => "What the last config action did",
+        Entry::Readout("menu.banner.status") => "What the last banner action did",
         Entry::Submenu("Visual") => "How the panel itself is drawn",
         Entry::Submenu("Render") => "The frame meter and this panel's scale",
         Entry::Submenu("Mods") => "What the mod layer has taken over",
@@ -1109,31 +1631,167 @@ pub fn install_default() {
     );
     menu.add_page(
         Page::new("Settings")
+            .with(Entry::Submenu("Appearance"))
+            .with(Entry::Submenu("Layout"))
+            .with(Entry::Submenu("Text"))
             .with(Entry::Submenu("Colors"))
-            .with(Entry::Choice("menu.theme"))
-            .with(Entry::Toggle("menu.banner"))
-            .with(Entry::Toggle("menu.border"))
-            .with(Entry::Toggle("menu.particles"))
+            .with(Entry::Submenu("Profiles"))
+            .with(Entry::Submenu("Config"))
+            .with(Entry::Action("menu.config.open"))
+            .with(Entry::Readout("menu.config.status"))
+            .with(Entry::Action("menu.theme.reset"))
+            .with(Entry::Note(
+                "X-Force-style settings; everything saves locally",
+            )),
+    );
+    menu.add_page(
+        Page::new("Appearance")
+            .with(Entry::Submenu("Theme"))
+            .with(Entry::Submenu("Banner Art"))
+            .with(Entry::Submenu("Effects"))
             .with(Entry::Choice("menu.opacity"))
-            .with(Entry::Choice("menu.font"))
-            .with(Entry::Choice("menu.text"))
+            .with(Entry::Note("visual groups; each one opens its own page")),
+    );
+    menu.add_page(
+        Page::new("Theme")
+            .with(Entry::Choice("menu.theme"))
+            .with(Entry::Note(
+                "set Theme to custom, then open Colors for every palette row",
+            )),
+    );
+    menu.add_page(
+        Page::new("Banner Art")
+            .with(Entry::Toggle("menu.banner"))
+            .with(Entry::Choice("menu.banner.tint"))
+            .with(Entry::Action("menu.banner.import"))
+            .with(Entry::Action("menu.banner.export"))
+            .with(Entry::Action("menu.banner.open"))
+            .with(Entry::Action("menu.banner.reset"))
+            .with(Entry::Readout("menu.banner.status"))
+            .with(Entry::Note(
+                "drop PNG/JPG/GIF/BMP/TIFF/WebP in the banner folder, then Import newest image",
+            )),
+    );
+    menu.add_page(
+        Page::new("Effects")
+            .with(Entry::Toggle("menu.border"))
+            .with(Entry::Choice("menu.border.width"))
+            .with(Entry::Choice("menu.border.speed"))
+            .with(Entry::Toggle("menu.particles"))
+            .with(Entry::Choice("menu.particles.amount"))
+            .with(Entry::Choice("menu.particles.speed"))
+            .with(Entry::Toggle("menu.hints"))
+            .with(Entry::Toggle("menu.footer"))
+            .with(Entry::Note("border, particles and the hint band")),
+    );
+    menu.add_page(
+        Page::new("Layout")
+            .with(Entry::Submenu("Position"))
+            .with(Entry::Submenu("Size"))
+            .with(Entry::Submenu("Rows"))
+            .with(Entry::Note("position, panel size and row air")),
+    );
+    menu.add_page(
+        Page::new("Position")
+            .with(Entry::Choice("menu.pos.x"))
+            .with(Entry::Choice("menu.pos.y"))
+            .with(Entry::Note(
+                "drag the panel to place it freely; these rows snap it",
+            )),
+    );
+    menu.add_page(
+        Page::new("Size")
             .with(Entry::Choice("menu.width"))
+            .with(Entry::Choice("menu.opacity"))
+            .with(Entry::Choice("menu.header"))
+            .with(Entry::Note(
+                "width, backdrop opacity and banner band height",
+            )),
+    );
+    menu.add_page(
+        Page::new("Rows")
+            .with(Entry::Choice("menu.spacing"))
+            .with(Entry::Toggle("menu.hints"))
+            .with(Entry::Toggle("menu.footer"))
+            .with(Entry::Note("row spacing and the two bands below the list")),
+    );
+    menu.add_page(
+        Page::new("Text")
+            .with(Entry::Submenu("Font"))
+            .with(Entry::Submenu("Scale"))
+            .with(Entry::Note("typeface and glyph size")),
+    );
+    menu.add_page(
+        Page::new("Font")
+            .with(Entry::Choice("menu.font"))
+            .with(Entry::Note("the GDI typeface the panel draws with")),
+    );
+    menu.add_page(
+        Page::new("Scale")
+            .with(Entry::Choice("menu.text"))
+            .with(Entry::Note("row height and font size")),
+    );
+    menu.add_page(
+        Page::new("Profiles")
             .with(Entry::Choice("menu.profile"))
             .with(Entry::Action("menu.profile.save"))
             .with(Entry::Action("menu.profile.load"))
-            .with(Entry::Action("menu.theme.reset"))
+            .with(Entry::Action("menu.profile.export"))
+            .with(Entry::Action("menu.profile.import"))
+            .with(Entry::Action("menu.profile.open"))
             .with(Entry::Readout("menu.profile.status"))
-            .with(Entry::Note("profiles are local: %LOCALAPPDATA%\\VIctory\\profiles")),
+            .with(Entry::Note(
+                "profiles are local: %LOCALAPPDATA%\\VIctory\\config\\profiles",
+            )),
+    );
+    menu.add_page(
+        Page::new("Config")
+            .with(Entry::Action("menu.config.export"))
+            .with(Entry::Action("menu.config.import"))
+            .with(Entry::Action("menu.config.open"))
+            .with(Entry::Action("menu.config.reset"))
+            .with(Entry::Readout("menu.config.status"))
+            .with(Entry::Note(
+                "put import.cfg in config\\imports; old versions load, unknown keys skip, then upgrade",
+            )),
     );
     menu.add_page(
         Page::new("Colors")
+            .with(Entry::Submenu("Selection Colors"))
+            .with(Entry::Submenu("Border Colors"))
+            .with(Entry::Submenu("Chrome Colors"))
+            .with(Entry::Submenu("Text Colors"))
+            .with(Entry::Note("set Theme to custom for these colours")),
+    );
+    menu.add_page(
+        Page::new("Selection Colors")
             .with(Entry::Choice("menu.color.sel.a"))
             .with(Entry::Choice("menu.color.sel.b"))
+            .with(Entry::Choice("menu.color.selected"))
+            .with(Entry::Note("the highlighted row and its gradient")),
+    );
+    menu.add_page(
+        Page::new("Border Colors")
             .with(Entry::Choice("menu.color.edge.a"))
             .with(Entry::Choice("menu.color.edge.b"))
+            .with(Entry::Note("the animated edge around the panel")),
+    );
+    menu.add_page(
+        Page::new("Chrome Colors")
             .with(Entry::Choice("menu.color.ink"))
+            .with(Entry::Choice("menu.color.strip"))
+            .with(Entry::Choice("menu.color.title"))
+            .with(Entry::Choice("menu.color.header"))
+            .with(Entry::Note("backdrop, strip, title and header band")),
+    );
+    menu.add_page(
+        Page::new("Text Colors")
             .with(Entry::Choice("menu.color.text"))
-            .with(Entry::Note("set Theme to custom for these colours")),
+            .with(Entry::Choice("menu.color.value"))
+            .with(Entry::Choice("menu.color.readout"))
+            .with(Entry::Choice("menu.color.note"))
+            .with(Entry::Choice("menu.color.footer"))
+            .with(Entry::Note("labels, values, readouts, notes and footer")),
     );
     menu.add_page(
         Page::new("Visual")
@@ -1244,17 +1902,37 @@ pub fn install_default() {
         "overlay.toast.seconds",
         (&["0.5", "1", "1.5", "2", "3"][..], 1),
     );
-    menu.choices.insert(
-        "menu.theme",
-        (&["sunset", "vice", "mono", "custom"][..], 0),
-    );
+    menu.choices
+        .insert("menu.theme", (&["sunset", "vice", "mono", "custom"][..], 0));
     menu.choices
         .insert("menu.opacity", (&["solid", "glass", "clear"][..], 1));
+    menu.choices
+        .insert("menu.pos.x", (&["free", "left", "center", "right"][..], 0));
+    menu.choices
+        .insert("menu.pos.y", (&["free", "top", "middle", "bottom"][..], 0));
+    menu.choices.insert(
+        "menu.header",
+        (&["small", "normal", "large", "tall"][..], 1),
+    );
+    menu.choices
+        .insert("menu.spacing", (&["compact", "normal", "airy"][..], 1));
+    menu.choices.insert(
+        "menu.banner.tint",
+        (&["none", "soft", "medium", "heavy"][..], 0),
+    );
+    menu.choices
+        .insert("menu.border.width", (&["thin", "normal", "thick"][..], 1));
+    menu.choices
+        .insert("menu.border.speed", (&["slow", "normal", "fast"][..], 1));
+    menu.choices
+        .insert("menu.particles.amount", (&["low", "normal", "high"][..], 1));
+    menu.choices
+        .insert("menu.particles.speed", (&["slow", "normal", "fast"][..], 1));
     // Named colours, so a player can build a gradient in the panel without a
     // colour picker: Highlight A/B and Border A/B take any of these.
     let colors: &'static [&'static str] = &[
-        "pink", "magenta", "orange", "gold", "lime", "cyan", "blue", "purple", "red",
-        "white", "ink",
+        "pink", "magenta", "orange", "gold", "lime", "cyan", "blue", "purple", "red", "white",
+        "ink",
     ];
     menu.choices.insert("menu.color.sel.a", (colors, 2));
     menu.choices.insert("menu.color.sel.b", (colors, 3));
@@ -1262,6 +1940,14 @@ pub fn install_default() {
     menu.choices.insert("menu.color.edge.b", (colors, 2));
     menu.choices.insert("menu.color.ink", (colors, 10));
     menu.choices.insert("menu.color.text", (colors, 9));
+    menu.choices.insert("menu.color.strip", (colors, 10));
+    menu.choices.insert("menu.color.title", (colors, 9));
+    menu.choices.insert("menu.color.header", (colors, 2));
+    menu.choices.insert("menu.color.selected", (colors, 10));
+    menu.choices.insert("menu.color.value", (colors, 3));
+    menu.choices.insert("menu.color.readout", (colors, 5));
+    menu.choices.insert("menu.color.note", (colors, 9));
+    menu.choices.insert("menu.color.footer", (colors, 3));
     menu.choices.insert(
         "menu.font",
         (
@@ -1286,8 +1972,10 @@ pub fn install_default() {
         "menu.width",
         (&["narrow", "normal", "wide", "extra wide"][..], 1),
     );
-    menu.choices
-        .insert("menu.profile", (&["1", "2", "3", "4", "5"][..], 0));
+    menu.choices.insert(
+        "menu.profile",
+        (&["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"][..], 0),
+    );
     menu.set_options(
         "player.noclip.speed",
         &["5", "10", "20", "35", "50", "100", "500", "1000"],
@@ -1300,6 +1988,8 @@ pub fn install_default() {
         ("menu.banner", true),
         ("menu.border", true),
         ("menu.particles", true),
+        ("menu.hints", true),
+        ("menu.footer", true),
         ("player.hold", false),
         ("player.god", false),
         ("vehicle.spawn.enter", false),
@@ -1500,6 +2190,71 @@ pub fn width_factor() -> f32 {
     }
 }
 
+/// Banner-band multiplier from the panel's Header height choice.
+pub fn header_factor() -> f32 {
+    match choice("menu.header") {
+        Some("small") => 0.7,
+        Some("large") => 1.2,
+        Some("tall") => 1.45,
+        _ => 1.0,
+    }
+}
+
+/// Row-spacing multiplier, kept separate from the glyph size.
+pub fn spacing_factor() -> f32 {
+    match choice("menu.spacing") {
+        Some("compact") => 0.85,
+        Some("airy") => 1.2,
+        _ => 1.0,
+    }
+}
+
+/// Animated border thickness in pixels.
+pub fn border_width() -> i32 {
+    match choice("menu.border.width") {
+        Some("thin") => 1,
+        Some("thick") => 4,
+        _ => 2,
+    }
+}
+
+/// How fast the border gradient travels.
+pub fn border_speed() -> f32 {
+    match choice("menu.border.speed") {
+        Some("slow") => 0.05,
+        Some("fast") => 0.25,
+        _ => 0.12,
+    }
+}
+
+/// How many particles drift over the banner.
+pub fn particle_amount() -> u32 {
+    match choice("menu.particles.amount") {
+        Some("low") => 14,
+        Some("high") => 64,
+        _ => 34,
+    }
+}
+
+/// Particle drift speed.
+pub fn particle_speed() -> f32 {
+    match choice("menu.particles.speed") {
+        Some("slow") => 0.2,
+        Some("fast") => 0.8,
+        _ => 0.4,
+    }
+}
+
+/// Ink laid over the banner art; 0 leaves it untouched.
+pub fn banner_tint() -> f32 {
+    match choice("menu.banner.tint") {
+        Some("soft") => 0.25,
+        Some("medium") => 0.45,
+        Some("heavy") => 0.7,
+        _ => 0.0,
+    }
+}
+
 /// The readout `name`, as the shared menu has it.
 pub fn readout(name: &str) -> String {
     global().readout(name).to_owned()
@@ -1652,8 +2407,21 @@ mod tests {
         menu.set_toggle("one", true);
         menu.dirty = true;
         menu.autosave();
-        let text = std::fs::read_to_string(dir.join("VIctory").join("menu.cfg")).unwrap();
+        let text =
+            std::fs::read_to_string(dir.join("VIctory").join("config").join("menu.cfg")).unwrap();
         assert!(text.contains("toggle one=1"), "written: {text:?}");
+        assert!(
+            text.contains("format=buns-menu-config"),
+            "written: {text:?}"
+        );
+        assert!(text.contains("version=0.4.8.3"), "written: {text:?}");
+        crate::banner::export_all().expect("banner export");
+        for name in ["export.png", "export.jpg", "export.gif"] {
+            assert!(
+                dir.join("VIctory").join("banners").join(name).is_file(),
+                "{name} was written"
+            );
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1713,6 +2481,41 @@ choice size=gone
             Some("b"),
             "an unknown label keeps the setting"
         );
+    }
+
+    #[test]
+    fn an_old_config_is_applied_then_upgraded() {
+        let mut menu = Menu::new();
+        menu.toggles.insert("menu.banner", true);
+        menu.choices
+            .insert("menu.theme", (&["sunset", "vice", "mono", "custom"][..], 0));
+        let report = menu.apply_settings(
+            "# old build\nformat=buns-menu-config\nversion=0.4.7.9\ntoggle menu.banner=0\nchoice menu.theme=vice\ntoggle future.key=1\n",
+        );
+        assert_eq!(report.version.as_deref(), Some("0.4.7.9"));
+        assert_eq!(report.applied, 2);
+        assert_eq!(report.skipped, 1);
+        assert!(!menu.toggle("menu.banner"));
+        assert_eq!(menu.choice("menu.theme"), Some("vice"));
+
+        // This is what Import config writes after applying the old file.
+        let upgraded = menu.settings_text();
+        assert!(upgraded.contains("format=buns-menu-config"));
+        assert!(upgraded.contains("version=0.4.8.3"));
+        assert!(upgraded.contains("choice menu.theme=vice"));
+        assert!(!upgraded.contains("future.key"), "unknown keys stay out");
+    }
+
+    #[test]
+    fn a_foreign_config_is_not_mistaken_for_settings() {
+        assert!(Menu::looks_like_config(
+            "format=buns-menu-config\nversion=0.4.8.3\n"
+        ));
+        assert!(Menu::looks_like_config("toggle menu.banner=1\n"));
+        assert!(!Menu::looks_like_config("hello=world\n"));
+        assert!(!Menu::looks_like_config(
+            "format=another-app\ntoggle menu.banner=1\n"
+        ));
     }
 
     #[test]
