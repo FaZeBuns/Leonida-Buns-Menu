@@ -166,6 +166,16 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.2
+
+- **4K by default:** with no `VICTORY_OUTPUT`, the runtime now asks the title
+  for 3840x2160 instead of leaving it on its own saved size, so a fresh install
+  no longer comes up in 1080p. Set `VICTORY_OUTPUT` (or the F1 menu's Output
+  row) to override.
+- **Strip says what it could not take off:** after its two passes it reads the
+  ped again and names any item the game kept (`the game kept 1 item(s): 0x…`)
+  instead of reporting a clean strip.
+
 ## What's new in 0.4.1
 
 - **Hair renders by default:** the strand-hair shaders now run unless

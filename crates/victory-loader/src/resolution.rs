@@ -49,7 +49,11 @@ pub const MODES: [(u32, u32); 5] = [(1280, 720), (1664, 936), (1920, 1080), (256
 /// `VICTORY_OUTPUT=<w>x<h>`: one of [`MODES`]. `None` if unset or not one
 /// (said why).
 pub fn asked_output() -> Option<(u32, u32)> {
-    let spec = std::env::var("VICTORY_OUTPUT").ok()?;
+    // 4K is the default: without it the title falls back to its own saved
+    // settings, which is what left fresh installs running at 1080p.
+    let Ok(spec) = std::env::var("VICTORY_OUTPUT") else {
+        return Some((3840, 2160));
+    };
     let size = parse_output(&spec);
     if size.is_none() {
         eprintln!("VIctory: VICTORY_OUTPUT={spec}: expected one of the title's modes: 1920x1080, 2560x1440, 1280x720, 1664x936, 3840x2160");

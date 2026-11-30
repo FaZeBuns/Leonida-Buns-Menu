@@ -1065,9 +1065,19 @@ fn handle_strip_toggle(image: usize, strip: bool) -> String {
     st.stripped = true;
     refresh_readouts(image, ped, &mut st);
 
-    let msg = format!(
-        "stripped {total_removed} clothing slot(s)/item(s) + props (toggle OFF to restore)"
-    );
+    // Read back after the passes: anything still worn is an item the game
+    // refused to take off, so say so instead of reporting a clean strip.
+    let remaining = read_worn_items(image, ped);
+    let msg = if remaining.is_empty() {
+        format!("stripped {total_removed} clothing slot(s)/item(s) + props (toggle OFF to restore)")
+    } else {
+        let list: Vec<String> = remaining.iter().take(4).map(|h| format!("0x{h:08X}")).collect();
+        format!(
+            "stripped {total_removed} slot(s), but the game kept {} item(s): {} (toggle OFF to restore)",
+            remaining.len(),
+            list.join(", ")
+        )
+    };
     crate::scan::log(&format!("wardrobe: {msg}"));
     notify(msg.clone());
     msg
