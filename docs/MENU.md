@@ -62,7 +62,7 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 | **Hydra** | Hydra Visual / Output / Input / Performance / Debug settings, linked live, plus Low-end / Mid-tier / High-end PC presets |
 | **Player** | Heal, keep health full, clear/never wanted, invisible, fast run, plus the address/position readouts, mark/teleport/lift, hold, fly, no-clip speed, health and god mode |
 | **Scan** | Scan status and a manual scan step |
-| **Overlay** | FPS box, corner, size, toast scale/duration, frame time |
+| **Overlay** | FPS box, frame time, corner, size, toast scale/duration and the panel's render scale |
 | **Visual** | Panel theme and the Panel submenu |
 | **Panel** | Banner, border, particles, opacity |
 | **Render** | Render stats and render scale |

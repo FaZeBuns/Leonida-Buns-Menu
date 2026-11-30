@@ -614,13 +614,13 @@ impl LauncherApp {
 
         let right_tag = self
             .installed_version
-            .as_deref()
-            .unwrap_or(concat!("v", env!("CARGO_PKG_VERSION")));
+            .clone()
+            .unwrap_or_else(|| format!("v{}", crate::VERSION));
         paint_overlay_tag(
             painter,
             egui::pos2(rect.right() - 12.0, rect.bottom() - 12.0),
             Align2::RIGHT_BOTTOM,
-            right_tag,
+            &right_tag,
             TEXT_PRIMARY,
         );
     }
@@ -935,7 +935,7 @@ impl LauncherApp {
                 TEXT_SECONDARY,
             );
         } else {
-            let ver = env!("CARGO_PKG_VERSION");
+            let ver = crate::VERSION;
             painter.text(
                 egui::pos2(inner.left() + 17.0, bottom_y),
                 Align2::LEFT_CENTER,

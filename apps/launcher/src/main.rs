@@ -10,9 +10,12 @@ use std::io::Write as _;
 use app::LauncherApp;
 use paths::Paths;
 
+/// The build number a person reads; the runtime's menu shows the same one.
+pub const VERSION: &str = "0.4.8.1";
+
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
-        write_diagnostic(&format!("leonida-launcher {}\n", env!("CARGO_PKG_VERSION")));
+        write_diagnostic(&format!("leonida-launcher {}\n", VERSION));
         return Ok(());
     }
     if std::env::args().any(|arg| arg == "--diagnose") {
@@ -20,7 +23,7 @@ fn main() -> eframe::Result<()> {
         let game = paths.configured_game_dir();
         let report = format!(
             "version={}\nroot={}\nruntime={}\nruntime_ready={}\nd3d12={}\nd3d12_ready={}\ngame_dir={}\ngame_ready={}\ninstalled_version={}\n",
-            env!("CARGO_PKG_VERSION"),
+            VERSION,
             paths.root.display(),
             paths.runtime_exe().display(),
             paths.runtime_ready(),

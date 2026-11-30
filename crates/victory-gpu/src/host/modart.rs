@@ -247,7 +247,16 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
     // The unit is a multiplier of the base menu size, not a whole step: 0.5 is
     // half the panel, 3 is three times it. Every measure rounds from it.
     let mut unit = unit.max(0.25);
-    let longest = lines.iter().map(|l| l.text.chars().count()).max().unwrap_or(1) as f32;
+    // Only the list may widen the panel. The hint under the footer is a
+    // sentence, not a column: counting it here made a long hint shrink every
+    // row a step, which is the size jump that showed as the menu randomly
+    // going smaller. Notes wrap instead.
+    let longest = lines
+        .iter()
+        .filter(|line| line.kind != Kind::Note)
+        .map(|line| line.text.chars().count())
+        .max()
+        .unwrap_or(1) as f32;
     while unit > 0.25 && (longest * 6.0 + 20.0) * unit > panel_w as f32 {
         unit = (unit - 0.25).max(0.25);
     }
@@ -268,9 +277,16 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
     let right_col = if widest_right == 0 { 0 } else { (widest_right + 2) * dot };
     let columns = ((panel_w - 2 * pad - right_col) / dot).max(8) as usize;
     let mut rows = 0usize;
-    for line in lines {
+    for (i, line) in lines.iter().enumerate() {
         let chars = line.text.chars().count();
-        rows += if chars == 0 { 1 } else { chars.div_ceil(columns) };
+        let mut height = if chars == 0 { 1 } else { chars.div_ceil(columns) };
+        // The hint sits in a fixed two-row band under the footer, so moving
+        // the cursor between a one-line and a two-line hint no longer changes
+        // the panel's height.
+        if i + 1 == lines.len() && line.kind == Kind::Note {
+            height = height.max(2);
+        }
+        rows += height;
     }
     // Tight under the banner, a little more air beneath the last line.
     let text_top = header_h + pad / 2;
@@ -811,5 +827,40 @@ mod walk {
             }
         }
         menu::key(Key::Esc);
+    }
+}
+
+#[cfg(test)]
+mod sizing {
+    use super::*;
+
+    fn line(text: &str, kind: Kind) -> Line {
+        Line {
+            text: text.to_owned(),
+            right: String::new(),
+            kind,
+        }
+    }
+
+    /// The hint is a sentence under the list; a long one used to step the whole
+    /// panel down a size. Both hints must lay out at the same type size.
+    #[test]
+    fn a_long_hint_does_not_shrink_the_panel() {
+        let base = vec![
+            line("Home", Kind::Header),
+            line("Close panel", Kind::Item),
+            line("v0.4.8.1 hydra", Kind::Footer),
+        ];
+        let mut short = base.clone();
+        short.push(line("The player, and where the title keeps them", Kind::Note));
+        let mut long = base;
+        long.push(line(
+            "Outfits, naked/strip clothes toggle, model changer & ped spawner",
+            Kind::Note,
+        ));
+        let a = layout(756, 1080, &short, 2.0);
+        let b = layout(756, 1080, &long, 2.0);
+        assert_eq!(a.line_h, b.line_h, "the hint must not shrink the type");
+        assert_eq!(a.panel_h, b.panel_h, "the hint must not resize the panel");
     }
 }

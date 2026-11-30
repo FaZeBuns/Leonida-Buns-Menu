@@ -166,6 +166,18 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.1
+
+- **The panel keeps its size:** the description line under the build number no
+  longer makes the whole menu shrink. A long hint wraps in its own two-row band
+  instead of stepping the scale down, so the panel stays put as the cursor
+  moves.
+- **Overlay page is back on Home:** FPS overlay, frame time, box size and
+  corner, notification size and time, and the panel's own render scale
+  (0.25x to 3x) in one place.
+- Cargo only takes three version numbers, so the packages stay `0.4.8` while
+  the panel and launcher show `0.4.8.1`.
+
 ## What's new in 0.4.8
 
 - **Home, cleaned up:** the root no longer appends a second World tab or the

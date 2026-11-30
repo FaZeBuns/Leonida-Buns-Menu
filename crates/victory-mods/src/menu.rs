@@ -17,6 +17,10 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use crate::hooks;
 use crate::keys::Key;
 
+/// The build number a person reads. Cargo needs three numbers, so the package
+/// stays `0.4.8`; the panel and the launcher show `0.4.8.1`.
+pub const VERSION: &str = "0.4.8.1";
+
 /// What an item is, for navigation and for the renderer's colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Entry {
@@ -585,7 +589,7 @@ impl Menu {
         }
         let fps = fit(self.readout("fps"), 18);
         out.push(Line::both(
-            concat!("v", env!("CARGO_PKG_VERSION"), " hydra"),
+            format!("v{} hydra", VERSION),
             fps,
             Kind::Footer,
         ));
@@ -861,7 +865,7 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("vehicle.repair") => "Repairs and cleans the nearest vehicle",
         Entry::Action("vehicle.enter") => "Puts you in the nearest vehicle's driver seat",
         Entry::Action("vehicle.refresh") => "Looks again for the nearest vehicle right now",
-        Entry::Submenu("Overlay") => "The FPS box drawn over the frame",
+        Entry::Submenu("Overlay") => "The FPS box, notifications and the panel's size",
         Entry::Submenu("Visual") => "How the panel itself is drawn",
         Entry::Submenu("Render") => "The frame meter and this panel's scale",
         Entry::Submenu("Mods") => "What the mod layer has taken over",
@@ -959,6 +963,7 @@ pub fn install_default() {
             .with(Entry::Submenu("World"))
             .with(Entry::Submenu("Emotes"))
             .with(Entry::Submenu("Hydra"))
+            .with(Entry::Submenu("Overlay"))
             .with(Entry::Action("menu.close")),
     );
     menu.add_page(
@@ -993,11 +998,15 @@ pub fn install_default() {
     menu.add_page(
         Page::new("Overlay")
             .with(Entry::Toggle("overlay.fps"))
-            .with(Entry::Choice("overlay.corner"))
+            .with(Entry::Toggle("overlay.frame"))
             .with(Entry::Choice("overlay.size"))
+            .with(Entry::Choice("overlay.corner"))
             .with(Entry::Choice("overlay.toast.scale"))
             .with(Entry::Choice("overlay.toast.seconds"))
-            .with(Entry::Toggle("overlay.frame")),
+            .with(Entry::Choice("render.scale"))
+            .with(Entry::Note(
+                "menu scale resizes this panel; the rest is the FPS box and notifications",
+            )),
     );
     menu.add_page(
         Page::new("Visual")
