@@ -59,7 +59,7 @@
 | :--- | :--- |
 | Windows 10 (`19041+`) or Windows 11, x64 | Running the launcher and runtime |
 | A Direct3D 12 GPU with Shader Model 6.6 and mesh shaders | Rendering |
-| A legal game dump containing `game_scarlett_master.exe` | Running the title |
+| A legal game dump containing files | Running the title |
 | Internet for the first install and updates | Downloading the public runtime and Agility SDK |
 | About 200 MB of free space in `%LOCALAPPDATA%` | Runtime, DirectX 12 DLL and caches |
 
@@ -357,7 +357,7 @@ Use this when you want to build or modify the runtime yourself.
 1. **Get this repository.** Clone it, or use **Code → Download ZIP** and extract
    it somewhere outside your game folder.
 2. **Double-click `Setup-Leonida-Buns-Menu.cmd`.**
-   - It asks for the folder that contains **your own** `game_scarlett_master.exe`.
+   - It asks for the folder that contains **your own** files.
    - It writes the git-ignored `victory.toml` with that path.
    - It checks Rust / Visual Studio C++ Build Tools (and can install them with
      `winget` if you say yes).
@@ -422,7 +422,7 @@ $env:VICTORY_GAME_DIR = 'D:\Games\MyDump'
 .\Run-Leonida-Buns-Menu.cmd
 ```
 
-The folder you select must contain `game_scarlett_master.exe`. The title data
+The folder you select must contain files. The title data
 (`.rpf` files) lives in the same folder or its expected subfolders.
 
 ---
@@ -433,13 +433,13 @@ This project does **not** ship, host or link game data. You supply your own
 legal dump. The folder normally contains:
 
 ```text
-game_scarlett_master.exe
+files
 *.rpf
 ...the rest of your own dump...
 ```
 
 Point the launcher or setup at that folder, not at its parent. If the launcher
-says `game_scarlett_master.exe` was not found, you selected the wrong level.
+says `files` was not found, you selected the wrong level.
 
 ---
 
@@ -450,7 +450,7 @@ says `game_scarlett_master.exe` was not found, you selected the wrong level.
 | SmartScreen blocks `BunsMod.exe` | Choose **More info → Run anyway**. The launcher is unsigned. |
 | Launcher cannot check GitHub | Check your connection; if the runtime is installed, **PLAY** still works. Otherwise **SETUP** tries the direct release download. |
 | Launcher says the runtime file is busy | Close the game, then press **RETRY**/restart the launcher. |
-| `game_scarlett_master.exe` not found | Select the folder that directly contains the exe, not its parent. |
+| `files` not found | Select the folder that directly contains the exe, not its parent. |
 | `cargo` or `link.exe` not found | Run `Setup-Leonida-Buns-Menu.cmd -InstallBuildTools`. |
 | `0x887E0003` at startup | The Agility SDK is missing or the wrong version. Press **SETUP** again or run `.\Get-Agility-SDK.cmd` for a source build. |
 | Menu does not open | Click the game window to focus it, then press **F1** or **F8**. |
