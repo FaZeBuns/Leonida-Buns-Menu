@@ -171,20 +171,40 @@ For how the launcher works and how releases are published, see
 - **In-game menu** (`F1` / `F8`) with mouse and keyboard navigation.
 - **Player tools:** god mode, no-clip, waypoint teleport, bring nearby vehicle,
   position readouts, health probe and player scans.
-- **Wardrobe & characters:** naked/strip toggle, outfit presets, a model changer
-  for story characters or the nearest ped, and a ped spawner that creates a
-  fresh copy on every press instead of reusing one persistent character.
-- **Weapons:** loadout giver (full, melee, fists or knife, default), refill,
-  fill clip, infinite clip and remove all ammo.
+- **Wardrobe & characters:** naked/strip toggle, outfit presets, a ped spawner
+  that creates a fresh copy on every press, and **real character switching** —
+  the game's own `CHANGE_PLAYER_PED` moves the camera, controls and wanted level
+  onto the target ped (the old player is parked, not deleted). The switch is
+  confirmed by reading the player ped back, and the menu says so when the game
+  refuses.
+- **Weapons:** loadout giver (full, melee, fists or knife, default) through the
+  same script-VM item task FurrVI uses — the grant is proven by the owned count
+  going up — plus refill, fill clip, infinite clip, drop, hide, keep on death
+  and remove all ammo.
 - **Vehicles:** a 313-model catalog split by class, a manual nearest-vehicle
   scan, model-key readouts, summon a matching nearby loaded model, spawn the
   selected model (the runtime requests and waits for it to stream), repair/wash
   and enter the nearest vehicle.
 - **Custom Buns Menu artwork:** the animated banner in the launcher, README and
   in-game header, plus the launcher and runtime icons.
+- **Money:** add, take, set and undo on the ped's live wallet through the
+  game's inventory (`currency_cash` add/remove requests), each one followed by
+  a read-back of the new balance. Chapter 1 caps Jason's cash at $20,000; that
+  is the game, not the mod.
+- **Emotes:** twelve base-game clips (club dances, cheer, push-ups, sit-ups,
+  yoga, stretch, selfie, smoke) played through `PLAY_ENTITY_SCRIPTED_ANIM`,
+  with the dictionary streamed first and playback confirmed by read-back. The
+  ported Take the L, Billy Bounce and Twerk rows are listed too; they show the
+  real dance only with the asset-port `anim.rpf` package.
+- **Object spawner:** pick one of the eight nearest prop models (props must
+  already be in memory) and create it with `OBJECT_CREATE_AT`, verified in the
+  object pool; **Delete spawned props** removes everything the menu created and
+  confirms the pointers left the pool.
 - **Hydra settings:** render scale, shadows, LOD/cull, ambient light, DLSS /
   FSR frame generation, overlays and debug switches, linked live to Hydra's
-  `victory-settings.txt` and grouped under **Hydra** in the menu.
+  `victory-settings.txt` and grouped under **Hydra** in the menu. Strand hair
+  runs with `VICTORY_HAIR=1` (otherwise the GPU layer skips the hair shaders
+  and every ped looks bald).
 - **Menu settings:** themes, particles, border and the animated Buns banner.
 - **Mod surface:** hooks, signature scanning, dump/snapshot support, and a
   `mods/` folder for additional DLLs.
@@ -195,14 +215,18 @@ For how the launcher works and how releases are published, see
 
 ### Current status
 
-The menu and runtime are usable, but this is still an experimental port. The
-money tools in this snapshot are a **work in progress**: the source contains
-scan/write experiments, and the drawn HUD cash value is still being connected
-to the live wallet. Do not expect a finished money hack yet. The vehicle
-catalog, summon, spawn, repair and enter actions, the wardrobe with its
-naked/strip toggle and ped spawner, the player model changer, and the weapons
-page all ship in this build. Spawn requests the selected model and waits for it
-to stream; the action reports when it cannot be created.
+The menu and runtime are usable, but this is still an experimental port.
+Verified in-game in this build: the wallet add/take route, the weapon item
+grants (owned count goes up), character switching via `CHANGE_PLAYER_PED`, the
+base-game emotes (playback read-back), the object spawner and its delete
+(pool read-back), and the vehicle catalog, summon, spawn, repair and enter
+actions. Every menu action reports what actually happened instead of failing
+silently.
+
+Known limits: switching to a *model* still needs a live ped of that model to
+take over; the ported emotes need the asset-pack `anim.rpf`; props can only be
+created from a model already in memory; money is capped by the game's chapter
+limits.
 
 For the exact build/test status, including the wider GPU suite's pre-existing
 failures, see [docs/STATUS.md](docs/STATUS.md).
