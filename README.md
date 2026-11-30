@@ -166,6 +166,24 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.0
+
+- **Money works both ways:** add, take, set and undo on the live wallet through
+  the game's inventory item requests, each confirmed by reading the balance
+  back.
+- **Weapon grants are real:** the script-VM item task FurrVI uses, proven by the
+  owned weapon count going up, plus drop, hide and keep-on-death.
+- **Character switching works:** the game's own `CHANGE_PLAYER_PED` takes the
+  camera and controls, with the player ped read back and the old ped parked.
+- **Emotes page:** twelve base-game clips with dictionary streaming and playback
+  read-back, plus the ported Take the L / Billy Bounce / Twerk rows.
+- **Object spawner:** pick one of the nearest eight prop models, create it with
+  `OBJECT_CREATE_AT`, verify it in the pool, and delete spawned props again.
+- **Hair renders:** strand hair needs `VICTORY_HAIR=1`; without it the GPU layer
+  skips the hair shaders and every ped looks bald.
+- Menu root is now Self, Wardrobe, Weapons, Vehicles, Spawners, Money, Weather,
+  World, Emotes and Hydra.
+
 ## What you get
 
 - **In-game menu** (`F1` / `F8`) with mouse and keyboard navigation.

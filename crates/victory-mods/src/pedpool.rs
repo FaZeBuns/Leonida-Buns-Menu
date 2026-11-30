@@ -104,6 +104,19 @@ static SETTER_CALLS: AtomicU32 = AtomicU32::new(0);
 /// (`0x14AB56E38` in the dump, image-relative here). This is the pointer every
 /// other mod starts with, and the one we spent two days guessing at.
 const PLAYER_PED_RVA: usize = 0xAB5_6E38;
+
+/// Overwrite the game's player-ped pointer with `value`. Used by the wardrobe
+/// fallback to hand control to a freshly spawned ped.
+pub(crate) fn set_player_ped(image: usize, value: usize) {
+    if image == 0 || value == 0 {
+        return;
+    }
+    // SAFETY: `image` is the loaded game module and the RVA is the player-ped
+    // global the game itself reads every frame.
+    unsafe {
+        std::ptr::write_volatile((image + PLAYER_PED_RVA) as *mut usize, value);
+    }
+}
 static PLAYER_PED: AtomicUsize = AtomicUsize::new(0);
 
 /// GetBoneMtxByTag: `bool(CEntity*, Matrix34*, u32 boneTag)`, args in
@@ -802,6 +815,34 @@ fn money_stat_write(tid: u32, label: &str, hash: u32, value: i32) {
     }
 }
 
+/// `GET_PED_MONEY(ped)` / `SET_PED_MONEY(ped, amount)`.
+const GET_PED_MONEY_RVA: usize = 0x04BC_D440;
+const SET_PED_MONEY_RVA: usize = 0x04BD_A140;
+
+/// `VICTORY_PED_MONEY_TEST=<seconds>`: reads the ped's cash, adds 1000 through
+/// the native, and reads it back, all on the title thread.
+fn ped_money_test(image: usize) {
+    if image == 0 {
+        say("money: ped test has no image base".to_owned());
+        return;
+    }
+    let Some(ped) = player_ped_ref(image) else {
+        say("money: ped test has no player ped".to_owned());
+        return;
+    };
+    let mut args = [ped[0], ped[1]];
+    let before = invoke_slots(image, GET_PED_MONEY_RVA, &mut args, 1)[0];
+    let target = before.saturating_add(1000);
+    let mut args = [ped[0], ped[1], target];
+    invoke_slots(image, SET_PED_MONEY_RVA, &mut args, 0);
+    let mut args = [ped[0], ped[1]];
+    let after = invoke_slots(image, GET_PED_MONEY_RVA, &mut args, 1)[0];
+    say(format!(
+        "money: ped cash {before} -> set {target} -> reads {after} ({})",
+        if after == target { "applied" } else { "not applied" }
+    ));
+}
+
 /// `apply.money` as \"cash bank\": writing that file applies the amounts. The
 /// watcher renames it so one request runs once.
 fn money_take_apply() -> Option<(i32, i32)> {
@@ -895,12 +936,12 @@ fn say(line: String) {
     tracing::info!(target: "pedpool", "{line}");
 }
 
-fn u64_at(at: usize) -> Option<u64> {
+pub(crate) fn u64_at(at: usize) -> Option<u64> {
     let mut bytes = [0u8; 8];
     player::read_raw(at, &mut bytes).then(|| u64::from_le_bytes(bytes))
 }
 
-fn u32_at(at: usize) -> Option<u32> {
+pub(crate) fn u32_at(at: usize) -> Option<u32> {
     let mut bytes = [0u8; 4];
     player::read_raw(at, &mut bytes).then(|| u32::from_le_bytes(bytes))
 }
@@ -1913,6 +1954,19 @@ fn vehicle_ped_is_using(image: usize, ped_guid: [u64; 2]) -> Option<[u64; 2]> {
     (ret[0] != 0 || ret[1] != 0).then_some([ret[0], ret[1]])
 }
 
+/// The vehicle the local player is in, as a script reference, for the menu's
+/// vehicle tools (boost, flip, doors, windows, invincibility).
+pub(crate) fn player_vehicle_guid(image: usize) -> Option<[u64; 2]> {
+    let ped = player_ped(image)?;
+    let guid = guid_of(image, ped)?;
+    vehicle_ped_is_using(image, guid)
+}
+
+/// The map marker, if the player set one, for the menu's teleport action.
+pub(crate) fn waypoint_coords(image: usize) -> Option<[f32; 3]> {
+    waypoint(image)
+}
+
 // ---------------------------------------------------------------------------
 // Script-thread player & no-clip controller (zero worker/background calls)
 // ---------------------------------------------------------------------------
@@ -2464,6 +2518,15 @@ pub(crate) fn entity_model_hash(entity: usize) -> Option<u32> {
 
 /// The player's ped script reference straight from the game, the same form the
 /// shipped scripts pass to inventory/weapon natives.
+pub(crate) fn u16_at(at: usize) -> Option<u16> {
+    if at < 0x10000 {
+        return None;
+    }
+    // SAFETY: callers pass RVAs inside the loaded game image or live heap
+    // addresses read from it.
+    Some(unsafe { std::ptr::read_unaligned(at as *const u16) })
+}
+
 pub(crate) fn player_ped_ref(image: usize) -> Option<[u64; 2]> {
     let mut args = [];
     let r = invoke_slots(image, PLAYER_PED_ID_RVA, &mut args, 2);
@@ -2818,6 +2881,333 @@ pub fn spawn_nearest_object_copy(image: usize) -> String {
         pos,
         heading_rad,
     )
+}
+
+/// FurrVI's object route: `OBJECT_CREATE_AT(model_key, &matrix, 1, owner)`
+/// creates a prop of a model already in memory (props are never streamed on
+/// demand). The model key comes from the nearest live prop in the object pool;
+/// the created pointer is read back through the same pool.
+pub fn spawn_object_native(image: usize) -> String {
+    const OBJECT_CREATE_AT_RVA: usize = 0x024E_6B90;
+    const SCRIPT_OWNER_DEFAULT_RVA: usize = 0x0AB4_5DF0;
+    #[repr(C, align(32))]
+    struct Mtx([[f32; 4]; 4]);
+
+    let Some(ped) = player_ped(image) else {
+        return "no player ped yet".to_owned();
+    };
+    let Some(origin) = entity_world_pos(image, ped) else {
+        return "player position unreadable".to_owned();
+    };
+    let Some((pos, heading)) = player_spawn_pose(image, 4.0) else {
+        return "player position unreadable".to_owned();
+    };
+    let mut best: Option<(f32, usize)> = None;
+    for obj in live_pool_items(image, OBJECT_POOL_RVA) {
+        let Some(p) = entity_world_pos(image, obj) else {
+            continue;
+        };
+        let d = ((p[0] - origin[0]).powi(2) + (p[1] - origin[1]).powi(2) + (p[2] - origin[2]).powi(2))
+            .sqrt();
+        if d.is_finite() && d <= 60.0 && best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, obj));
+        }
+    }
+    let Some((_, target)) = best else {
+        return "no prop within 60 m to copy".to_owned();
+    };
+    let Some(key) = entity_model_key(image, target) else {
+        return "nearest prop model key unreadable".to_owned();
+    };
+
+    create_prop(image, key, pos, heading)
+}
+
+/// Distinct prop models in the object pool within 100 m of `origin`, nearest first.
+/// Only models with a live prop can be created: props are never streamed on demand.
+fn nearby_prop_models(image: usize, origin: [f32; 3]) -> Vec<(f32, u64)> {
+    let mut models: Vec<(f32, u64)> = Vec::new();
+    for obj in live_pool_items(image, OBJECT_POOL_RVA) {
+        let Some(p) = entity_world_pos(image, obj) else {
+            continue;
+        };
+        let d = ((p[0] - origin[0]).powi(2) + (p[1] - origin[1]).powi(2) + (p[2] - origin[2]).powi(2))
+            .sqrt();
+        if !d.is_finite() || d > 100.0 {
+            continue;
+        }
+        let Some(key) = entity_model_key(image, obj) else {
+            continue;
+        };
+        match models.iter_mut().find(|(_, k)| *k == key) {
+            Some((nearest, _)) if d < *nearest => *nearest = d,
+            Some(_) => {}
+            None => models.push((d, key)),
+        }
+    }
+    models.sort_by(|a, b| a.0.total_cmp(&b.0));
+    models
+}
+
+/// Lists the prop models the slots point at, nearest first (for the readout).
+pub fn prop_model_list(image: usize) -> String {
+    let Some(ped) = player_ped(image) else {
+        return "no player ped yet".to_owned();
+    };
+    let Some(origin) = entity_world_pos(image, ped) else {
+        return "player position unreadable".to_owned();
+    };
+    let models = nearby_prop_models(image, origin);
+    if models.is_empty() {
+        return "no props within 100 m: their models must be in memory to create one".to_owned();
+    }
+    let list: Vec<String> = models
+        .iter()
+        .take(6)
+        .enumerate()
+        .map(|(i, (_, key))| format!("{}: {key:#018X}", i + 1))
+        .collect();
+    format!("{} prop model(s) nearby — {}", models.len(), list.join(", "))
+}
+
+/// Creates a prop of the chosen nearby model (0 = nearest) in front of the player.
+pub fn spawn_prop_slot(image: usize, slot: usize) -> String {
+    let Some(ped) = player_ped(image) else {
+        return "no player ped yet".to_owned();
+    };
+    let Some(origin) = entity_world_pos(image, ped) else {
+        return "player position unreadable".to_owned();
+    };
+    let Some((pos, heading)) = player_spawn_pose(image, 4.0) else {
+        return "player position unreadable".to_owned();
+    };
+    let models = nearby_prop_models(image, origin);
+    let Some((_, key)) = models.get(slot) else {
+        return format!(
+            "slot {} is empty: {} prop model(s) within 100 m",
+            slot + 1,
+            models.len()
+        );
+    };
+    create_prop(image, *key, pos, heading)
+}
+
+/// `OBJECT_CREATE_AT` plus the pool read-back: the pointer must be a live object
+/// of the requested model.
+fn create_prop(image: usize, key: u64, pos: [f32; 3], heading: f32) -> String {
+    const OBJECT_CREATE_AT_RVA: usize = 0x024E_6B90;
+    const SCRIPT_OWNER_DEFAULT_RVA: usize = 0x0AB4_5DF0;
+    #[repr(C, align(32))]
+    struct Mtx([[f32; 4]; 4]);
+
+    // Right, forward, up, then position: the basis the game's own spawners use.
+    let (s, c) = (heading.sin(), heading.cos());
+    let m = Mtx([
+        [c, s, 0.0, 0.0],
+        [-s, c, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [pos[0], pos[1], pos[2], 0.0],
+    ]);
+    let owner = u32_at(image + SCRIPT_OWNER_DEFAULT_RVA).unwrap_or(0);
+    let create: unsafe extern "C" fn(u64, *const Mtx, u32, u32) -> usize =
+        unsafe { std::mem::transmute(image + OBJECT_CREATE_AT_RVA) };
+    let created = unsafe { create(key, &m, 1, owner) };
+    if created == 0 {
+        let line = format!("OBJECT_CREATE_AT refused prop {key:#018X}");
+        notify(line.clone());
+        return line;
+    }
+
+    // Read back: the pointer must be a live object of that model in the pool.
+    let in_pool = live_pool_items(image, OBJECT_POOL_RVA).contains(&created);
+    let model = entity_model_key_raw(created);
+    let same = model == Some(key);
+    if let Ok(mut spawned) = SPAWNED.lock() {
+        spawned.push(created);
+    }
+    let line = format!(
+        "prop {key:#018X} created at {created:#X}: in object pool {in_pool}, model reads {} ({})",
+        model.map(|m| format!("{m:#018X}")).unwrap_or_else(|| "unreadable".to_owned()),
+        if same { "match" } else { "mismatch" }
+    );
+    notify(line.clone());
+    line
+}
+
+/// Objects this builder created, so they can be removed again.
+static SPAWNED: std::sync::Mutex<Vec<usize>> = std::sync::Mutex::new(Vec::new());
+
+/// Deletes every prop this builder spawned (`DELETE_OBJECT`), then confirms
+/// each pointer is gone from the object pool.
+pub fn delete_spawned_props(image: usize) -> String {
+    // FurrVI's `delete_object` uses `OBJECT_DESTROY`, not the native named
+    // DELETE_OBJECT (that one crashed the process with a raw object pointer).
+    const OBJECT_DESTROY_RVA: usize = 0x024E_6C40;
+    let spawned: Vec<usize> = SPAWNED
+        .lock()
+        .map(|mut list| std::mem::take(&mut *list))
+        .unwrap_or_default();
+    if spawned.is_empty() {
+        return "no spawned props to delete".to_owned();
+    }
+    let delete: unsafe extern "C" fn(usize) = unsafe { std::mem::transmute(image + OBJECT_DESTROY_RVA) };
+    for ptr in &spawned {
+        unsafe { delete(*ptr) };
+    }
+    // The game finishes the destruction shortly after the call, so the pool is
+    // read again by `poll_deletions` once it settles.
+    if let Ok(mut pending) = DESTROYED.lock() {
+        *pending = Some((spawned.clone(), std::time::Instant::now()));
+    }
+    let line = format!("destroy requested for {} spawned prop(s)", spawned.len());
+    notify(line.clone());
+    line
+}
+
+/// Destroyed pointers awaiting the pool read-back.
+static DESTROYED: std::sync::Mutex<Option<(Vec<usize>, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
+/// Confirms the destroyed props actually left the object pool (after the game
+/// finishes them). Called from the script thread every tick.
+pub fn poll_deletions(image: usize) {
+    let due = DESTROYED.lock().ok().and_then(|mut pending| {
+        match pending.as_ref() {
+            Some((list, at)) if at.elapsed() >= std::time::Duration::from_secs(1) => pending.take(),
+            _ => None,
+        }
+    });
+    let Some((list, _)) = due else {
+        return;
+    };
+    let live = live_pool_items(image, OBJECT_POOL_RVA);
+    let gone = list.iter().filter(|ptr| !live.contains(ptr)).count();
+    let line = format!(
+        "deleted {gone} of {} spawned prop(s); {} still in the object pool",
+        list.len(),
+        list.len() - gone
+    );
+    notify(line.clone());
+    crate::scan::log(&format!("object: {line}"));
+    crate::menu::set_readout("spawner.status", line);
+}
+
+/// FurrVI's player switch: `CHANGE_PLAYER_PED(0, ped, false, false, false)` moves
+/// the camera, controls and wanted level onto an existing ped. Returns whether the
+/// game accepted it; callers confirm by reading the player ped back.
+pub fn change_player_ped_to(image: usize, entity: usize) -> bool {
+    const CHANGE_PLAYER_PED_RVA: usize = 0x044F_CEA0;
+    const IS_SWITCH_IN_PROGRESS_RVA: usize = 0x0445_FE00;
+    let mut busy = [0u64; 4];
+    if crate::natives::call_or(
+        image,
+        "IS_PLAYER_SWITCH_IN_PROGRESS",
+        IS_SWITCH_IN_PROGRESS_RVA,
+        &mut busy,
+        1,
+    )[0]
+        & 0xFF
+        != 0
+    {
+        return false;
+    }
+    let Some(reference) = guid_of(image, entity) else {
+        return false;
+    };
+    let mut args = [0u64, reference[0], reference[1], 0, 0, 0];
+    crate::natives::call_or(image, "CHANGE_PLAYER_PED", CHANGE_PLAYER_PED_RVA, &mut args, 1)[0] & 0xFF
+        != 0
+}
+
+/// `VICTORY_CPP_TEST=<seconds>`: takes control of the nearest other ped once and
+/// logs the player ped before and after, so the switch is proven by read-back.
+pub fn cpp_selftest(image: usize) {
+    use std::sync::OnceLock;
+    static DONE: OnceLock<bool> = OnceLock::new();
+    static START: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    if DONE.get().is_some() {
+        return;
+    }
+    let Ok(value) = std::env::var("VICTORY_CPP_TEST") else {
+        let _ = DONE.set(true);
+        return;
+    };
+    let secs = value.trim().parse::<u64>().unwrap_or(60);
+    let Ok(mut start) = START.lock() else { return };
+    let at = *start.get_or_insert_with(std::time::Instant::now);
+    if at.elapsed() < std::time::Duration::from_secs(secs) {
+        return;
+    }
+    drop(start);
+    let _ = DONE.set(true);
+
+    let before = player_ped(image).and_then(|p| guid_of(image, p).map(|g| (p, g)));
+    let Some((me, me_ref)) = before else {
+        crate::scan::log("cpp: no player ped yet");
+        return;
+    };
+    let Some(origin) = entity_world_pos(image, me) else {
+        crate::scan::log("cpp: player position unreadable");
+        return;
+    };
+    let mut best: Option<(f32, usize)> = None;
+    for ped in live_pool_items(image, POOL_RVA) {
+        if ped == me {
+            continue;
+        }
+        let Some(p) = entity_world_pos(image, ped) else { continue };
+        let d = ((p[0] - origin[0]).powi(2) + (p[1] - origin[1]).powi(2) + (p[2] - origin[2]).powi(2))
+            .sqrt();
+        if !d.is_finite() || d > 25.0 || d < 0.5 {
+            continue;
+        }
+        if best.is_none_or(|(bd, _)| d < bd) {
+            best = Some((d, ped));
+        }
+    }
+    let Some((dist, target)) = best else {
+        crate::scan::log("cpp: no other ped within 25 m to control");
+        return;
+    };
+    let Some(target_ref) = guid_of(image, target) else {
+        crate::scan::log("cpp: nearest ped has no script GUID");
+        return;
+    };
+    let ok = change_player_ped_to(image, target);
+    let after = player_ped(image);
+    let after_ref = after.and_then(|p| guid_of(image, p));
+    let moved = after_ref == Some(target_ref) && after != Some(me);
+    crate::scan::log(&format!(
+        "cpp: switch to ped {target:#X} at {dist:.1} m returned {ok}; player was {me:#X} {me_ref:X?}, now {} {after_ref:X?} -> {}",
+        after.map(|p| format!("{p:#X}")).unwrap_or_else(|| "none".to_owned()),
+        if moved { "SWITCHED" } else { "not switched" }
+    ));
+}
+
+/// `VICTORY_OBJECT_TEST=<seconds>`: runs the object route once, unattended.
+pub fn object_selftest(image: usize) {
+    use std::sync::OnceLock;
+    static DONE: OnceLock<bool> = OnceLock::new();
+    static START: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+    if DONE.get().is_some() {
+        return;
+    }
+    let Ok(value) = std::env::var("VICTORY_OBJECT_TEST") else {
+        let _ = DONE.set(true);
+        return;
+    };
+    let secs = value.trim().parse::<u64>().unwrap_or(60);
+    let Ok(mut start) = START.lock() else { return };
+    let at = *start.get_or_insert_with(std::time::Instant::now);
+    if at.elapsed() >= std::time::Duration::from_secs(secs) {
+        drop(start);
+        let _ = DONE.set(true);
+        crate::scan::log(&format!("object: models: {}", prop_model_list(image)));
+        let line = spawn_prop_slot(image, 1);
+        crate::scan::log(&format!("object: self-test at {secs} s: {line}"));
+        let removed = delete_spawned_props(image);
+        crate::scan::log(&format!("object: {removed}"));
+    }
 }
 
 /// Repairs and washes the nearest vehicle through the title's own setters.
@@ -3175,6 +3565,12 @@ pub fn hotkeys() {
         // `VICTORY_MONEY_QUIT=1` closes the game afterwards so a launcher can
         // repeat the whole thing.
         let mut apply_at = std::time::Instant::now();
+        let test_start = std::time::Instant::now();
+        let ped_money_at = std::env::var("VICTORY_PED_MONEY_TEST")
+            .ok()
+            .and_then(|value| value.parse::<u64>().ok())
+            .filter(|seconds| *seconds > 0);
+        let mut ped_money_done = false;
         let auto_scan_at = std::env::var("VICTORY_MONEY_SCAN")
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
@@ -3216,6 +3612,12 @@ pub fn hotkeys() {
                     ));
                     *MONEY_QUEUE.lock().unwrap_or_else(|e| e.into_inner()) =
                         Some((cash, bank));
+                }
+            }
+            if let Some(secs) = ped_money_at {
+                if !ped_money_done && test_start.elapsed() >= Duration::from_secs(secs) {
+                    ped_money_done = true;
+                    ped_money_test(crate::scan::image_base());
                 }
             }
             if let Some(at) = auto_scan_at {

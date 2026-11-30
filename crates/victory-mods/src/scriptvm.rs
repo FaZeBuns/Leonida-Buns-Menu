@@ -89,6 +89,9 @@ const CREATE_VEHICLE_ASYNC_RVA: u32 = 0x04A8_0260;
 /// game's own script wrapper so the inventory grant runs inside a real script
 /// program (a direct call from the tick is silently ignored by the engine).
 const GIVE_COLLECTION_RVA: u32 = 0x04A8_7EA0;
+/// `VI_GIVE_ITEM_TO_PED_ASYNC` native handler offset. The trainer's working
+/// weapon route: a 48-byte item block plus a Task type token.
+const ITEM_GIVE_RVA: u32 = 0x04A8_7F20;
 
 /// Program struct offsets (`vi_script.h`).
 const PROG_NAME_HASH: usize = 0x10;
@@ -220,6 +223,8 @@ pub fn install(image_base: usize, image_size: usize) {
     }
     IMAGE_BASE.store(image_base, Ordering::Release);
     resolve_tls_thunk(image_base);
+    // Fingerprint the native table now, before any feature ticks.
+    crate::natives::bind(image_base, image_size);
 
     let link_target = image_base + SCRIPT_PROGRAM_LINK_RVA;
     let call_target = image_base + SCRIPT_CALL_RVA;
@@ -445,6 +450,13 @@ fn maybe_tick(thread: usize) {
             crate::vehicles::script_thread_tick(image);
             crate::wardrobe::script_thread_tick(image);
             crate::weapons::script_thread_tick(image, thread);
+            crate::weather::script_thread_tick(image);
+            crate::money::script_thread_tick(image);
+            crate::emotes::script_thread_tick(image);
+            crate::pedpool::object_selftest(image);
+            crate::pedpool::poll_deletions(image);
+            crate::pedpool::cpp_selftest(image);
+            crate::extras::script_thread_tick(image);
         }
         CURRENT_TICK_THREAD.with(|t| t.set(0));
     }
@@ -560,6 +572,11 @@ pub fn build_vehicle_wrapper(donor: &[u8]) -> Option<[u8; 35]> {
 /// handler. The donor's closed task type is kept: the wrapped native ignores it.
 pub fn build_give_wrapper(donor: &[u8]) -> Option<[u8; 35]> {
     build_native_wrapper(donor, GIVE_COLLECTION_RVA)
+}
+
+/// The same 35-byte wrapper pointed at `VI_GIVE_ITEM_TO_PED_ASYNC`.
+pub fn build_item_wrapper(donor: &[u8]) -> Option<[u8; 35]> {
+    build_native_wrapper(donor, ITEM_GIVE_RVA)
 }
 
 fn build_native_wrapper(donor: &[u8], native_rva: u32) -> Option<[u8; 35]> {
@@ -837,6 +854,40 @@ pub fn give_weapon_collection(
     Ok(())
 }
 
+/// Hands one inventory item (a weapon hash is an item id) to a ped through the
+/// game's async item native, using the trainer's exact 6-cell block:
+/// `b0,b1=0`, `b2=item`, `b3=count | -1<<32`, `b4=reason 0xE4DF46D5<<32`,
+/// `b5=1`, then `0` and the item Task token `0x8000002E`.
+pub fn give_item_to_ped(
+    image: usize,
+    thread: usize,
+    ped: [u64; 2],
+    item: u32,
+    count: i32,
+) -> Result<u64, String> {
+    let program = NATIVE_PROGRAM.load(Ordering::Acquire);
+    if program == 0 {
+        return Err("native script program is not linked yet".to_owned());
+    }
+    let offset = resolve_wrapper_offset(program, ITEM_GIVE_RVA).map_err(str::to_owned)?;
+    let mut args = [0u64; 13];
+    args[0] = ped[0];
+    args[1] = ped[1];
+    args[4] = u64::from(item);
+    args[5] = u64::from(count as u32) | (0xFFFF_FFFFu64 << 32);
+    args[6] = 0xE4DF46_D5u64 << 32;
+    args[7] = 1;
+    args[9] = 0x8000_002E;
+    let mut ret = [0u64; 1];
+    call_script_in_heap2(image, thread, program, offset, &args, &mut ret).map_err(str::to_owned)?;
+    let task = ret[0];
+    let pin = pin_object(image, task).unwrap_or(0);
+    crate::scan::log(&format!(
+        "scriptvm: give item 0x{item:08X} x{count} via item wrapper (offset {offset:#x}, task {task:#x}, pin {pin})"
+    ));
+    Ok(task)
+}
+
 /// Strong table-2 GC handle pool (`0x381A110` / `0x205D410`).
 const PIN_SLOTS: usize = 64;
 
@@ -1023,6 +1074,14 @@ struct ActiveSpawn {
 }
 
 static ACTIVE_SPAWN: Mutex<Option<ActiveSpawn>> = Mutex::new(None);
+
+/// The reference of the most recent successful ped spawn, for the wardrobe's
+/// "spawn then control" fallback.
+static LAST_PED_SPAWN: Mutex<Option<[u64; 2]>> = Mutex::new(None);
+
+pub fn last_ped_spawn() -> Option<[u64; 2]> {
+    LAST_PED_SPAWN.lock().ok().and_then(|slot| *slot)
+}
 
 /// Starts an asynchronous vehicle, ped, or object spawn.
 /// Must be called from the script thread (inside `vehicles::script_thread_tick`).
@@ -1237,6 +1296,11 @@ fn finish_spawn(image: usize, active: &mut ActiveSpawn, made: [u64; 2]) -> Strin
     } else {
         format!("spawned {} in front of you", active.label)
     };
+    if matches!(active.kind, SpawnKind::Ped)
+        && let Ok(mut slot) = LAST_PED_SPAWN.lock()
+    {
+        *slot = Some(made);
+    }
     crate::scan::log(&format!(
         "scriptvm: {} ref {:016X}:{:016X}",
         msg, made[0], made[1]

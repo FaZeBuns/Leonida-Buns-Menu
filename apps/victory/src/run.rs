@@ -356,6 +356,8 @@ pub fn run(
     });
     let wanted = |dll: &str| title_dll(&resolver.host, dll);
     let title_dir = exe.parent().unwrap_or(Path::new("."));
+    // The SHVI command file lives beside the game, like FurrVI's menu expects.
+    victory_mods::shvi_cmd::set_game_dir(&title_dir.to_string_lossy());
     // A missing manifest leaves id 0 and no storage quota.
     let manifest =
         std::fs::read_to_string(title_dir.join("MicrosoftGame.config")).unwrap_or_default();
@@ -517,10 +519,14 @@ pub fn run(
     victory_gpu::hydra::start(image.base(), image.info().size_of_image as usize);
     // Host DLLs named in `VICTORY_LOAD_DLLS` are notified about the mapped
     // title before any title code runs (port of modpapi/scripthook-vi).
-    load_host_dlls(image.base(), image.info().size_of_image as u64, exe);
-    // Install GTA VI script VM hooks (`script_program_link` + `script_call`)
-    // for async vehicle/ped/object spawning before title threads start.
-    victory_mods::scriptvm::install(image.base(), image.info().size_of_image as usize);
+    // ScriptHook VI and this runtime both hook `script_call`. SHVI refuses to
+    // start when the prologue is already patched, and its trainer only ticks
+    // on its own hook, so when a game folder carries SHVI it owns the hook and
+    // our script VM detour is skipped.
+    let shvi = load_host_dlls(image.base(), image.info().size_of_image as u64, exe);
+    if !shvi {
+        victory_mods::scriptvm::install(image.base(), image.info().size_of_image as usize);
+    }
     // SAFETY: imports are bound; from here on we run title code.
     let main = unsafe { Arc::new(image).spawn_main(dlls)? };
     let code = main
@@ -545,7 +551,15 @@ pub unsafe extern "C" fn victory_hydra_register_game(
 /// `victory_on_title_mapped(&TitleInfo)` export, if present. Failures are
 /// logged and skipped; the title runs on (port of modpapi/scripthook-vi).
 #[cfg(windows)]
-fn load_host_dlls(base: usize, size: u64, exe: &Path) {
+fn load_host_dlls(base: usize, size: u64, exe: &Path) -> bool {
+    // Off switch: VICTORY_NO_SHVI=1 keeps the old runtime (our script VM, our
+    // native calls) even when the game folder has ScriptHook VI installed.
+    // Opt-in only until SHVI in this process is proven in game: without
+    // VICTORY_SHVI=1 the runtime keeps its own script VM and native calls.
+    if std::env::var_os("VICTORY_SHVI").is_none() || std::env::var_os("VICTORY_NO_SHVI").is_some() {
+        return false;
+    }
+    let mut started = false;
     use std::os::windows::ffi::OsStrExt;
 
     #[repr(C)]
@@ -564,9 +578,26 @@ fn load_host_dlls(base: usize, size: u64, exe: &Path) {
             name: *const u8,
         ) -> *mut core::ffi::c_void;
     }
-    let Ok(list) = std::env::var("VICTORY_LOAD_DLLS") else {
-        return;
-    };
+    // ScriptHook VI ships a host hook for this runtime (`victory_on_title_mapped`),
+    // so a game folder with `shvi\shvi_core.dll` is started the same way FurrVI's
+    // launcher starts it: its plugins (trainer.asi) then run in our process.
+    let mut list = std::env::var("VICTORY_LOAD_DLLS").unwrap_or_default();
+    if let Some(dir) = exe.parent() {
+        let core = dir.join("shvi").join("shvi_core.dll");
+        if core.is_file() {
+            let core = core.to_string_lossy();
+            if !list.contains(core.as_ref()) {
+                list = if list.trim().is_empty() {
+                    core.into_owned()
+                } else {
+                    format!("{core};{list}")
+                };
+            }
+        }
+    }
+    if list.trim().is_empty() {
+        return false;
+    }
     let wide = |s: &std::ffi::OsStr| -> Vec<u16> { s.encode_wide().chain(Some(0)).collect() };
     let exe_w: &'static [u16] = Vec::leak(wide(exe.as_os_str()));
     for path in list.split(';').map(str::trim).filter(|p| !p.is_empty()) {
@@ -598,7 +629,11 @@ fn load_host_dlls(base: usize, size: u64, exe: &Path) {
             unsafe { std::mem::transmute(entry) };
         let rc = unsafe { entry(&info) };
         eprintln!("VIctory: host dll {path}: victory_on_title_mapped returned {rc}");
+        if rc == 0 {
+            started = true;
+        }
     }
+    started
 }
 
 /// The debugging aids (README): scheduled stack dumps, watched values and

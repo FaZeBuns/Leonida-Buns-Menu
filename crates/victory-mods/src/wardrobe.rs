@@ -33,6 +33,15 @@ const SET_PLAYER_MODEL_RVA: usize = 0x044F_CDC0;
 /// requested player character in the engine's character manager (the live
 /// sibling of `SET_PLAYER_MODEL`'s abandoned request list).
 const SET_PLAYER_CHARACTER_RVA: usize = 0x0450_5720;
+/// `_GET_PERSCHAR_MODEL_NAME(perscharHash)` -> 32-bit model name hash.
+const PERSCHAR_MODEL_NAME_RVA: usize = 0x04BC_DF30;
+/// `VI_GET_SECONDARY_PLAYER_PED()` -> the other lead's ped.
+const SECONDARY_PLAYER_PED_RVA: usize = 0x0450_0980;
+/// `GET_ENTITY_MODEL(entity)` -> `uint`.
+const GET_ENTITY_MODEL_RVA: usize = 0x03C0_A460;
+/// `VI_GET_PERSCHAR_CHARACTER_HASH(ped)` -> the ped's character hash.
+const PERSCHAR_CHARACTER_HASH_RVA: usize = 0x04BC_DE10;
+
 /// `IS_MODEL_VALID(modelKey64)` -> `[1 -> 1]`.
 const IS_MODEL_VALID_RVA: usize = 0x0445_F9B0;
 /// `IS_MODEL_A_PED(modelKey64)` -> `[1 -> 1]`.
@@ -54,6 +63,13 @@ const IS_PERSCHAR_VALID_RVA: usize = 0x04BD_1F90;
 const FORCE_SPAWN_PERSCHAR_RVA: usize = 0x04BC_A310;
 /// `_GET_PERSCHAR_PED_INDEX(perschar)` -> `[2 -> 2]`.
 const GET_PERSCHAR_PED_RVA: usize = 0x04BC_E040;
+/// `VI_GET_SCRIPT_PERSCHAR_BY_NAME(perscharHash)` -> `[1 -> 2]`.
+const SCRIPT_PERSCHAR_BY_NAME_RVA: usize = 0x0446_74F0;
+/// `_SET_PED_ACTIVE_PLAYER_TYPE(ped, uint)` -> `[3 -> 0]`.
+const SET_PED_ACTIVE_PLAYER_TYPE_RVA: usize = 0x04BD_7860;
+/// `TASK_PERSISTENT_CHARACTER(ped)` -> `[2 -> 0]`.
+const TASK_PERSISTENT_CHARACTER_RVA: usize = 0x044C_7850;
+
 /// `_GET_PERSCHAR_INDEX_FROM_PED_INDEX(ped)` -> `[2 -> 2]`.
 const GET_PERSCHAR_FROM_PED_RVA: usize = 0x04BC_DD80;
 /// `VI_GET_PERSCHAR_CHARACTER_HASH(perschar)` -> `[2 -> 1]`.
@@ -226,12 +242,46 @@ static PENDING_CHARACTER_SWAP: Mutex<Option<PendingCharacterSwap>> = Mutex::new(
 struct PendingCharacterChange {
     label: String,
     char_hash: u32,
+    target_model_key: u64,
     deadline: Instant,
     next_check: Instant,
     fallback_started: bool,
 }
 
 static PENDING_CHARACTER_CHANGE: Mutex<Option<PendingCharacterChange>> = Mutex::new(None);
+
+/// Hand control of the player to the ped the fallback spawn created, so the
+/// new character can be driven while the old ped is left standing.
+struct PendingControlSwap {
+    label: String,
+    deadline: Instant,
+    next_check: Instant,
+}
+
+static PENDING_CONTROL_SWAP: Mutex<Option<PendingControlSwap>> = Mutex::new(None);
+
+/// A character brought in as a persistent character, waiting for the player to
+/// take control of its ped. This is the route FurrVI uses for "set model": the
+/// target is a real player-capable character, not a plain spawned ped, so the
+/// camera and controls follow it.
+struct PendingPerscharControl {
+    label: String,
+    perschar: [u64; 2],
+    deadline: Instant,
+    next_check: Instant,
+    attempts: u8,
+}
+
+static PENDING_PERSCHAR_CONTROL: Mutex<Option<PendingPerscharControl>> = Mutex::new(None);
+/// The player ped the run started on, so "restore" can hand control back.
+static ORIGINAL_PLAYER_REF: Mutex<Option<[u64; 2]>> = Mutex::new(None);
+
+/// Peds left behind by a switch: their reference and the spot they were taken
+/// from. FurrVI keeps them out of the world, 2,000 m up, re-applied every
+/// 250 ms, so they can't walk or drive off while you play as someone else.
+static PARKED: Mutex<Vec<([u64; 2], [f32; 3])>> = Mutex::new(Vec::new());
+const PARK_UP_M: f32 = 2_000.0;
+const PARK_MS: u64 = 250;
 
 struct WardrobeState {
     original_model_key: Option<u64>,
@@ -279,6 +329,40 @@ fn queue(req: Request) {
     }
 }
 
+/// `VICTORY_MODEL_TEST=<seconds>:<character>`: one unattended character swap,
+/// used to test the character-manager route without a keyboard.
+fn autotest() {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    if DONE.load(Ordering::Relaxed) {
+        return;
+    }
+    let Some(spec) = std::env::var("VICTORY_MODEL_TEST").ok() else {
+        return;
+    };
+    let Some((secs, label)) = spec.split_once(':') else {
+        return;
+    };
+    let Ok(secs) = secs.trim().parse::<u64>() else {
+        return;
+    };
+    let first = *FIRST.get_or_init(Instant::now);
+    if first.elapsed() < Duration::from_secs(secs) {
+        return;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    match character_by_label(label.trim()) {
+        Some(ch) => {
+            crate::scan::log(&format!("wardrobe: autotest switching to {}", ch.label));
+            queue(Request::SwapToCharacter(ch));
+        }
+        None => crate::scan::log(&format!(
+            "wardrobe: autotest does not know character '{}'",
+            label.trim()
+        )),
+    }
+}
+
 /// Registers the `Wardrobe` submenu (clothing, strip/naked toggle, model
 /// changer, and character ped spawner) on the in-game menu.
 pub fn install(menu: &mut menu::Menu) {
@@ -310,7 +394,53 @@ pub fn install(menu: &mut menu::Menu) {
 
 /// Polled on the present thread: reads menu actions/toggles and queues work
 /// for the script thread without invoking any game native directly.
+/// Parks the ped being left and keeps it parked.
+fn park_ped(image: usize, reference: [u64; 2]) {
+    let Some(home) = crate::pedpool::entity_coords_native(image, reference) else {
+        return;
+    };
+    if let Ok(mut list) = PARKED.lock() {
+        list.retain(|(r, _)| *r != reference);
+        list.push((reference, home));
+    }
+    let up = [home[0], home[1], home[2] + PARK_UP_M];
+    crate::pedpool::warp_entity_ref_no_offset(image, reference, up);
+    crate::scan::log(&format!(
+        "wardrobe: parked the ped you left 2000 m up ({:.0}, {:.0})",
+        home[0], home[1]
+    ));
+}
+
+fn unpark(reference: [u64; 2]) {
+    if let Ok(mut list) = PARKED.lock() {
+        list.retain(|(r, _)| *r != reference);
+    }
+}
+
+/// Re-applies the park every 250 ms, whether or not the panel is open.
+fn keep_parked(image: usize) {
+    use std::time::{Duration, Instant};
+    static LAST: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
+    let last = LAST.get_or_init(|| Mutex::new(None));
+    let Ok(mut guard) = last.lock() else { return };
+    if guard.is_some_and(|at| at.elapsed() < Duration::from_millis(PARK_MS)) {
+        return;
+    }
+    *guard = Some(Instant::now());
+    drop(guard);
+    let list = PARKED.lock().map(|list| list.clone()).unwrap_or_default();
+    for (reference, home) in list {
+        let up = [home[0], home[1], home[2] + PARK_UP_M];
+        crate::pedpool::warp_entity_ref_no_offset(image, reference, up);
+    }
+}
+
 pub fn tick() {
+    autotest();
+    let image = crate::scan::image_base();
+    if image != 0 {
+        keep_parked(image);
+    }
     if !menu::visible() {
         return;
     }
@@ -379,6 +509,25 @@ pub fn script_thread_tick(image: usize) {
     //    `SET_PLAYER_MODEL` request, and resolve a story-character swap that is
     //    waiting for its spawned ped.
     step_pending_character_change(image);
+    step_pending_control_swap(image);
+    step_perschar_control(image);
+    if pointer_test() {
+        swap_player_pointer(image);
+    }
+    if pool_probe_test() {
+        pool_probe(image);
+    }
+    if hash_test() {
+        start_hash_test(image);
+    }
+    step_hash_test(image);
+    if player_type_test() {
+        start_player_type_test();
+    }
+    step_player_type_test(image);
+    if model_info_swap_test() {
+        let _ = swap_model_info(image);
+    }
     step_pending_character_swap(image);
     step_pending_model_swap(image);
 
@@ -1116,7 +1265,7 @@ fn begin_model_swap(
                 attempts: 1,
             });
         }
-        apply_player_model(image, 0, Some(hash), 0);
+        apply_player_model(image, 0, Some(hash));
         let msg = format!("changing player model to {label}...");
         notify(msg.clone());
         return msg;
@@ -1146,33 +1295,54 @@ fn begin_model_swap(
     msg
 }
 
-fn apply_player_model(image: usize, model_key: u64, model_hash: Option<u32>, attempt: u8) {
-    // Model natives take the full 64-bit key in this build (the generated
-    // wrapper only looks 32-bit because it types models as Hash). Try the key
-    // first; the hash is the fallback for the rare case where only that is
-    // known.
-    let value = if model_key == 0 {
-        u64::from(model_hash.unwrap_or(0))
-    } else if attempt < 2 {
-        model_key
-    } else {
-        model_hash.map(u64::from).filter(|v| *v != 0).unwrap_or(model_key)
-    };
+fn apply_player_model(image: usize, model_key: u64, model_hash: Option<u32>) {
+    // The table gives `SET_PLAYER_MODEL(int, **uint**, bool)`: the model slot is
+    // 32-bit. Writing the 64-bit key there made the engine read a truncated
+    // value and refuse the swap, which is why every attempt logged "refused".
+    // Prefer the id the engine itself holds for the other lead's ped, which is
+    // the exact 32-bit value that helper expects, then fall back to the low
+    // word of the key and to the table hash.
+    let ped_model = other_lead_model(image).map(|m| m as u32);
+    let value = ped_model
+        .map(u64::from)
+        .or_else(|| (model_key != 0).then(|| model_key as u32 as u64))
+        .or_else(|| model_hash.map(u64::from))
+        .unwrap_or(0);
     if value == 0 {
         return;
     }
     let mut idx_args = [];
     let player_idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
-    // The reference trainer sends false; the old code's true was only ever
-    // tried with an invalid hash. Keep false for the first attempts and use
-    // true as the last fallback so both interpretations are covered.
-    let flag = u64::from(attempt >= 2);
-    let mut set_args = [player_idx as u64, value, flag];
-    invoke_slots(image, SET_PLAYER_MODEL_RVA, &mut set_args, 0);
+    let mut set_args = [player_idx as u64, value, 0];
+    crate::natives::call_or(
+        image,
+        "SET_PLAYER_MODEL",
+        SET_PLAYER_MODEL_RVA,
+        &mut set_args,
+        0,
+    );
     crate::scan::log(&format!(
-        "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, model=0x{value:016X}, flag={flag}) attempt {}",
-        attempt.saturating_add(1)
+        "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, model=0x{value:08X}, from={})",
+        if ped_model.is_some() {
+            "ped"
+        } else if model_key != 0 {
+            "key-low"
+        } else {
+            "table-hash"
+        }
     ));
+}
+
+/// The 32-bit model id of the other lead's ped, read from the engine.
+fn other_lead_model(image: usize) -> Option<u64> {
+    let mut args = [];
+    let ped = invoke_slots(image, SECONDARY_PLAYER_PED_RVA, &mut args, 2);
+    if ped[0] == 0 && ped[1] == 0 {
+        return None;
+    }
+    let mut model_args = [ped[0], ped[1]];
+    let model = invoke_slots(image, GET_ENTITY_MODEL_RVA, &mut model_args, 1)[0];
+    (model != 0).then_some(model)
 }
 
 fn store_pending_swap(swap: PendingModelSwap) {
@@ -1198,7 +1368,7 @@ fn step_pending_model_swap(image: usize) {
             let loaded =
                 (invoke_slots(image, HAS_MODEL_LOADED_RVA, &mut load_args, 1)[0] & 0xFF) != 0;
             if loaded {
-                apply_player_model(image, swap.model_key, swap.model_hash, swap.attempts);
+                apply_player_model(image, swap.model_key, swap.model_hash);
                 swap.stage = SwapStage::WaitingApply(Instant::now());
                 swap.attempts = swap.attempts.saturating_add(1);
                 store_pending_swap(swap);
@@ -1206,8 +1376,8 @@ fn step_pending_model_swap(image: usize) {
             }
 
             if swap.requested_at.elapsed() >= MODEL_LOAD_TIMEOUT {
-                let mut rel_args = [swap.model_key];
-                invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
+                // Leave the model resident: a spawned-ped swap may be the only
+                // reference keeping it loaded.
                 let msg = format!("timed out loading model {}", swap.label);
                 menu::set_readout("wardrobe.status", msg.clone());
                 notify(msg);
@@ -1220,13 +1390,15 @@ fn step_pending_model_swap(image: usize) {
             let ped = player_ped(image);
             let cur_key = ped.and_then(|p| entity_model_key(image, p)).unwrap_or(0);
             let cur_hash = ped.and_then(entity_model_hash);
-            let done = (swap.model_key != 0 && cur_key == swap.model_key)
+            // `GET_ENTITY_MODEL` returns a 32-bit model id, so compare the same
+            // width the setter takes; the high word is not part of the id.
+            let done = (swap.model_key != 0 && (cur_key as u32) == (swap.model_key as u32))
                 || (swap.model_hash.is_some() && cur_hash == swap.model_hash);
             if done || applied_at.elapsed() >= Duration::from_secs(8) {
-                if swap.model_key != 0 {
-                    let mut rel_args = [swap.model_key];
-                    invoke_slots(image, SET_MODEL_NO_LONGER_NEEDED_RVA, &mut rel_args, 0);
-                }
+                // Do not release the model here. When the swap came from the
+                // spawned-ped fallback, this request's reference can be the
+                // only one keeping the new model loaded; releasing it crashed
+                // the renderer on the first frame after the swap.
                 if let Ok(mut st) = state().lock() {
                     st.last_model_key = 0;
                     st.outfits.clear();
@@ -1253,7 +1425,7 @@ fn step_pending_model_swap(image: usize) {
             // A queued swap can be dropped; the reference sequence sends it
             // once the model is resident, and re-sending is harmless.
             if applied_at.elapsed() >= Duration::from_millis(1200) && swap.attempts < 3 {
-                apply_player_model(image, swap.model_key, swap.model_hash, swap.attempts);
+                apply_player_model(image, swap.model_key, swap.model_hash);
                 swap.attempts = swap.attempts.saturating_add(1);
                 swap.stage = SwapStage::WaitingApply(Instant::now());
                 store_pending_swap(swap);
@@ -1266,18 +1438,44 @@ fn step_pending_model_swap(image: usize) {
 }
 
 fn handle_swap_character(image: usize, ch: &'static CharacterEntry) -> String {
-    // The engine's character manager is the only live route: `SET_PLAYER_MODEL`
-    // writes to a request list this build never reads. Ask for the character,
-    // then confirm it through `VI_GET_PLAYER_CHARACTER_HASH`.
+    // The other lead already exists in the world as a real player ped (parked
+    // off-world), so taking control of it is the route this build accepts.
+    // `SET_PLAYER_MODEL` and `SET_PLAYER_CHARACTER` are both refused at runtime;
+    // FurrVI's "bring the character, then you take control" does the same thing.
+    if player_character_hash(image) != Some(ch.perschar_hash)
+        && let Some(msg) = take_control_of_lead(image, ch)
+    {
+        return msg;
+    }
+
+    // Fall back to the engine's character manager, then confirm it through
+    // `VI_GET_PLAYER_CHARACTER_HASH`.
     let before = player_character_hash(image);
+    let model_before = player_model_key(image);
     set_player_character(image, ch.perschar_hash);
-    let after = player_character_hash(image);
+    // `SET_PLAYER_CHARACTER` may want the model name hash rather than the
+    // persistent-character hash; try both and log which one is which.
+    let model_hash = perschar_model_hash(image, ch.perschar_hash);
+    if model_hash != 0 && model_hash != ch.perschar_hash {
+        set_player_character(image, model_hash);
+        crate::scan::log(&format!(
+            "wardrobe: also asked for model-name hash 0x{model_hash:08X}"
+        ));
+    }
+    let secondary = secondary_character_hash(image);
     crate::scan::log(&format!(
-        "wardrobe: character hash before {} after {} (target {:08X})",
+        "wardrobe: character hash before {} after {}, ped model {:X?} -> {:X?}, target char {:08X} model-name {:08X}, secondary char {:X?}",
         before.map(|h| format!("{h:08X}")).unwrap_or_else(|| "none".to_owned()),
-        after.map(|h| format!("{h:08X}")).unwrap_or_else(|| "none".to_owned()),
-        ch.perschar_hash
+        player_character_hash(image)
+            .map(|h| format!("{h:08X}"))
+            .unwrap_or_else(|| "none".to_owned()),
+        model_before,
+        player_model_key(image),
+        ch.perschar_hash,
+        model_hash,
+        secondary
     ));
+    let after = player_character_hash(image);
     if after == Some(ch.perschar_hash) && before != after {
         let msg = format!("switched player character to {}", ch.label);
         crate::scan::log(&format!("wardrobe: {msg}"));
@@ -1288,7 +1486,8 @@ fn handle_swap_character(image: usize, ch: &'static CharacterEntry) -> String {
         *slot = Some(PendingCharacterChange {
             label: ch.label.to_owned(),
             char_hash: ch.perschar_hash,
-            deadline: Instant::now() + Duration::from_secs(12),
+            target_model_key: perschar_model_key(image, ch.perschar_hash).unwrap_or(0),
+            deadline: Instant::now() + Duration::from_secs(5),
             next_check: Instant::now() + Duration::from_millis(250),
             fallback_started: false,
         });
@@ -1296,6 +1495,708 @@ fn handle_swap_character(image: usize, ch: &'static CharacterEntry) -> String {
     let msg = format!("asked the engine to switch to {} — waiting...", ch.label);
     notify(msg.clone());
     msg
+}
+
+const POOL_MULT_RVA: usize = 0x0ABB_EECC;
+const POOL_TABLE_RVA: usize = 0x0ABB_EED8;
+const POOL_MANAGER_RVA: usize = 0x0ABB_EEE8;
+
+fn pool_probe_test() -> bool {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    if DONE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(secs) = std::env::var("VICTORY_POOL_PROBE")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    else {
+        return false;
+    };
+    let first = *FIRST.get_or_init(Instant::now);
+    if first.elapsed() < Duration::from_secs(secs) {
+        return false;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    true
+}
+
+/// Read-only: map a ped reference to a pool entry the same way the game's own
+/// handle resolver does, so a later control swap can write a real pointer.
+fn pool_probe(image: usize) {
+    use crate::pedpool::{player_ped, player_ped_ref, u16_at, u32_at, u64_at};
+    let Some(ped) = player_ped(image) else {
+        crate::scan::log("wardrobe: pool probe has no player ped");
+        return;
+    };
+    let Some(reference) = player_ped_ref(image) else {
+        crate::scan::log("wardrobe: pool probe has no player ped ref");
+        return;
+    };
+    let handle = u32_at(ped + 0x9c).unwrap_or(0);
+    let slot = ((reference[1] >> 32) & 0xFFFF) as usize;
+    let mult = u32_at(image + POOL_MULT_RVA).unwrap_or(0) as usize;
+    let table = u64_at(image + POOL_TABLE_RVA).unwrap_or(0) as usize;
+    let manager = u64_at(image + POOL_MANAGER_RVA).unwrap_or(0) as usize;
+    let base = u64_at(manager.wrapping_add(0x260)).unwrap_or(0) as usize;
+    let stride = u64_at(manager.wrapping_add(0x268)).unwrap_or(1) as usize;
+    let row = u16_at(table.wrapping_add((slot.wrapping_mul(mult).wrapping_add(0x26)) * 2))
+        .unwrap_or(0xFFFF) as usize;
+    let entry = base.wrapping_add(row.wrapping_mul(stride));
+    let found = u64_at(entry.wrapping_add(0x18)).unwrap_or(0) as usize;
+    let mut target_line = String::from("no spawned ped");
+    if let Some(target) = crate::scriptvm::last_ped_spawn() {
+        let tslot = ((target[1] >> 32) & 0xFFFF) as usize;
+        let trow = u16_at(table.wrapping_add((tslot.wrapping_mul(mult).wrapping_add(0x26)) * 2))
+            .unwrap_or(0xFFFF) as usize;
+        let tentry = base.wrapping_add(trow.wrapping_mul(stride));
+        let tfound = u64_at(tentry.wrapping_add(0x18)).unwrap_or(0) as usize;
+        target_line = format!(
+            "target {target:016X?} slot {tslot:X} row {trow:X} entry {tentry:X} entry+18 {tfound:X}"
+        );
+    }
+    crate::scan::log(&format!(
+        "wardrobe: pool probe ped {ped:X} handle {handle:X} ref {reference:X?} slot {slot:X} mult {mult:X} table {table:X} manager {manager:X} base {base:X} stride {stride:X} row {row:X} entry {entry:X} entry+18 {found:X} | {target_line}"
+    ));
+}
+
+fn model_info_swap_test() -> bool {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    if DONE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(secs) = std::env::var("VICTORY_MODEL_INFO_SWAP")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    else {
+        return false;
+    };
+    let first = *FIRST.get_or_init(Instant::now);
+    if first.elapsed() < Duration::from_secs(secs) {
+        return false;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    true
+}
+
+/// Swap only the existing player ped's model-info pointer for the spawned
+/// character's. The player object, camera and controls keep their own ped, so
+/// this is the one model change that does not replace the player entity.
+static SWAPPED_INFO: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static SWAPPED_AT: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+
+pub(crate) fn swapped_model_info() -> usize {
+    SWAPPED_INFO.load(Ordering::Acquire)
+}
+
+pub(crate) fn swapped_at() -> Option<std::time::Instant> {
+    SWAPPED_AT.get().copied()
+}
+
+fn swap_model_info(image: usize) -> bool {
+    let Some(target) = crate::scriptvm::last_ped_spawn() else {
+        crate::scan::log("wardrobe: model-info swap has no spawned ped yet");
+        return false;
+    };
+    let Some(player) = crate::pedpool::player_ped(image) else {
+        crate::scan::log("wardrobe: model-info swap has no player ped");
+        return false;
+    };
+    let target_ptr = resolve_ref(image, target);
+    if target_ptr == 0 {
+        crate::scan::log("wardrobe: model-info swap target did not resolve");
+        return false;
+    }
+    use crate::pedpool::{entity_model_key_raw, u64_at};
+    let Some(target_info) = u64_at(target_ptr.wrapping_add(0x20)) else {
+        return false;
+    };
+    let Some(old_info) = u64_at(player.wrapping_add(0x20)) else {
+        return false;
+    };
+    crate::scan::log(&format!(
+        "wardrobe: model-info swap player {player:X} info {old_info:X} key {:X?}, target {target_ptr:X} info {target_info:X} key {:X?}",
+        entity_model_key_raw(player),
+        entity_model_key_raw(target_ptr)
+    ));
+    if target_info == 0 || target_info == old_info {
+        crate::scan::log("wardrobe: model-info swap target has no distinct model info");
+        return false;
+    }
+    // SAFETY: `player + 0x20` is the ped's live model-info pointer; the target
+    // model info belongs to the spawned ped and stays loaded with it.
+    unsafe {
+        std::ptr::write_volatile(
+            player.wrapping_add(0x20) as *mut usize,
+            target_info as usize,
+        );
+    }
+    SWAPPED_INFO.store(target_info as usize, Ordering::Release);
+    let _ = SWAPPED_AT.set(std::time::Instant::now());
+    // The source ped is left spawned for the life of the process (nothing here
+    // deletes it), and the model info is a shared game asset rather than the
+    // ped's own allocation, so the player's pointer stays valid.
+    let key = entity_model_key_raw(player);
+    let ch = player_character_hash(image);
+    crate::scan::log(&format!(
+        "wardrobe: model-info swap done: player model {:X?}, character {:X?}, source ped left spawned for the process",
+        key, ch
+    ));
+    let msg = format!("model info -> {:X?}, character {:X?}", key, ch);
+    menu::set_readout("wardrobe.status", msg.clone());
+    notify(msg);
+    true
+}
+
+struct PlayerTypeTest {
+    start: Instant,
+    next: Instant,
+    attempts: u8,
+}
+
+static PLAYER_TYPE_TEST: Mutex<Option<PlayerTypeTest>> = Mutex::new(None);
+
+fn player_type_test() -> bool {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    if DONE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(secs) = std::env::var("VICTORY_PLAYER_TYPE_TEST")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    else {
+        return false;
+    };
+    let first = *FIRST.get_or_init(Instant::now);
+    if first.elapsed() < Duration::from_secs(secs) {
+        return false;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    true
+}
+
+fn start_player_type_test() {
+    if let Ok(mut slot) = PLAYER_TYPE_TEST.lock() {
+        *slot = Some(PlayerTypeTest {
+            start: Instant::now(),
+            next: Instant::now(),
+            attempts: 0,
+        });
+    }
+}
+
+/// Mark the spawned ped as an active player type and a persistent character,
+/// then hand the player global to it. These are the two engine-side hooks that
+/// might give a plain ped the component the camera needs.
+fn step_player_type_test(image: usize) {
+    let pending = match PLAYER_TYPE_TEST.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(_) => None,
+    };
+    let Some(mut pending) = pending else {
+        return;
+    };
+    let now = Instant::now();
+    if now < pending.next {
+        if let Ok(mut slot) = PLAYER_TYPE_TEST.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    if pending.start.elapsed() > Duration::from_secs(25) {
+        crate::scan::log("wardrobe: player type test timed out");
+        return;
+    }
+    let Some(target) = crate::scriptvm::last_ped_spawn() else {
+        pending.next = now + Duration::from_millis(500);
+        if let Ok(mut slot) = PLAYER_TYPE_TEST.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    };
+    if pending.attempts == 0 {
+        let mut type_args = [target[0], target[1], 0];
+        invoke_slots(image, SET_PED_ACTIVE_PLAYER_TYPE_RVA, &mut type_args, 0);
+        let mut task_args = [target[0], target[1]];
+        invoke_slots(image, TASK_PERSISTENT_CHARACTER_RVA, &mut task_args, 0);
+        crate::scan::log(&format!(
+            "wardrobe: marked spawned ped {:016X}:{:016X} as active player type + persistent character",
+            target[0], target[1]
+        ));
+        pending.attempts = 1;
+        pending.next = now + Duration::from_millis(1500);
+        if let Ok(mut slot) = PLAYER_TYPE_TEST.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    let Some(old_ref) = crate::pedpool::player_ped_ref(image) else {
+        return;
+    };
+    let Some(old) = crate::pedpool::player_ped(image) else {
+        return;
+    };
+    if resolve_ref(image, old_ref) != old {
+        crate::scan::log("wardrobe: player type resolver mismatch; not swapping");
+        return;
+    }
+    let target_ptr = resolve_ref(image, target);
+    if target_ptr == 0 || target_ptr == old {
+        crate::scan::log("wardrobe: player type target did not resolve; not swapping");
+        return;
+    }
+    crate::pedpool::set_player_ped(image, target_ptr);
+    crate::scan::log(&format!(
+        "wardrobe: player-type swap global {target_ptr:X}, id {:X?}, model {:X?}",
+        crate::pedpool::player_ped_ref(image),
+        player_model_key(image)
+    ));
+    let msg = "player-type swap applied".to_owned();
+    menu::set_readout("wardrobe.status", msg.clone());
+    notify(msg);
+}
+
+struct HashTest {
+    label: String,
+    hash: u32,
+    key: u64,
+    phase: u8,
+    at: Instant,
+}
+
+static HASH_TEST: Mutex<Option<HashTest>> = Mutex::new(None);
+
+fn hash_test() -> bool {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    if DONE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(secs) = std::env::var("VICTORY_MODEL_HASH_TEST")
+        .ok()
+        .and_then(|value| value.split(':').next()?.trim().parse::<u64>().ok())
+    else {
+        return false;
+    };
+    let first = *FIRST.get_or_init(Instant::now);
+    if first.elapsed() < Duration::from_secs(secs) {
+        return false;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    true
+}
+
+fn start_hash_test(image: usize) {
+    let label = std::env::var("VICTORY_MODEL_HASH_TEST")
+        .ok()
+        .and_then(|value| value.split(':').nth(1).map(str::to_owned))
+        .unwrap_or_else(|| "Lucia".to_owned());
+    let Some(ch) = character_by_label(&label) else {
+        crate::scan::log(&format!("wardrobe: hash test has no character '{label}'"));
+        return;
+    };
+    let hash = perschar_model_hash(image, ch.perschar_hash);
+    if hash == 0 {
+        crate::scan::log("wardrobe: hash test found no model name hash");
+        return;
+    }
+    // Spawn keys in this build are the perschar prefix plus the name hash.
+    let key = (0x6B13_B6B4u64 << 32) | u64::from(hash);
+    let mut req = [u64::from(key), 0];
+    invoke_slots(image, REQUEST_MODEL_RVA, &mut req, 0);
+    crate::scan::log(&format!(
+        "wardrobe: hash test {label}: name hash 0x{hash:08X}, key 0x{key:016X}, requested"
+    ));
+    if let Ok(mut slot) = HASH_TEST.lock() {
+        *slot = Some(HashTest {
+            label: ch.label.to_owned(),
+            hash,
+            key,
+            phase: 0,
+            at: Instant::now() + Duration::from_millis(500),
+        });
+    }
+}
+
+fn step_hash_test(image: usize) {
+    let pending = match HASH_TEST.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(_) => None,
+    };
+    let Some(mut pending) = pending else {
+        return;
+    };
+    let now = Instant::now();
+    if now < pending.at {
+        if let Ok(mut slot) = HASH_TEST.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    match pending.phase {
+        0 => {
+            let mut args = [pending.key];
+            let loaded = (invoke_slots(image, HAS_MODEL_LOADED_RVA, &mut args, 1)[0] & 0xFF) != 0;
+            crate::scan::log(&format!(
+                "wardrobe: hash test HAS_MODEL_LOADED(0x{:016X}) = {loaded}",
+                pending.key
+            ));
+            if loaded {
+                let mut idx_args = [];
+                let idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0];
+                // The task's explicit form: the truncated 32-bit model hash.
+                let mut set = [idx, u64::from(pending.hash), 0];
+                invoke_slots(image, SET_PLAYER_MODEL_RVA, &mut set, 0);
+                crate::scan::log(&format!(
+                    "wardrobe: hash test SET_PLAYER_MODEL({idx}, 0x{:08X}, false)",
+                    pending.hash
+                ));
+                pending.phase = 1;
+                pending.at = now + Duration::from_secs(1);
+            } else if now.duration_since(pending.at) > Duration::from_secs(6) {
+                crate::scan::log("wardrobe: hash test model never loaded; stopping");
+                return;
+            }
+        }
+        1 => {
+            let key = player_model_key(image);
+            let ch = player_character_hash(image);
+            crate::scan::log(&format!(
+                "wardrobe: hash test {} result model {:X?}, character {:X?}, target hash 0x{:08X}",
+                pending.label, key, ch, pending.hash
+            ));
+            let msg = format!(
+                "32-bit SET_PLAYER_MODEL: model {:X?}, character {:X?}",
+                key, ch
+            );
+            menu::set_readout("wardrobe.status", msg.clone());
+            notify(msg);
+            return;
+        }
+        _ => return,
+    }
+    if let Ok(mut slot) = HASH_TEST.lock() {
+        *slot = Some(pending);
+    }
+}
+
+struct PerscharSwap {
+    label: String,
+    perschar_hash: u32,
+    deadline: Instant,
+    next: Instant,
+    phase: u8,
+    perschar: Option<[u64; 2]>,
+    ped: Option<[u64; 2]>,
+}
+
+static PERSCHAR_SWAP: Mutex<Option<PerscharSwap>> = Mutex::new(None);
+
+fn perschar_swap_test() -> bool {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    if DONE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(secs) = std::env::var("VICTORY_PERSCHAR_SWAP_TEST")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    else {
+        return false;
+    };
+    let first = *FIRST.get_or_init(Instant::now);
+    if first.elapsed() < Duration::from_secs(secs) {
+        return false;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    true
+}
+
+/// The game's own persistent-character spawn: `VI_GET_SCRIPT_PERSCHAR_BY_NAME`
+/// returns the story character, `_FORCE_SPAWN_PERSCHAR` gives her ped. Then (and
+/// only then) point the player global at that ped.
+fn start_perschar_swap(image: usize) {
+    let label = std::env::var("VICTORY_MODEL_HASH_TEST")
+        .ok()
+        .and_then(|value| value.split(':').nth(1).map(str::to_owned))
+        .unwrap_or_else(|| "Lucia".to_owned());
+    let Some(ch) = character_by_label(&label) else {
+        crate::scan::log(&format!("wardrobe: perschar swap has no character '{label}'"));
+        return;
+    };
+    if let Ok(mut slot) = PERSCHAR_SWAP.lock() {
+        *slot = Some(PerscharSwap {
+            label: ch.label.to_owned(),
+            perschar_hash: ch.perschar_hash,
+            deadline: Instant::now() + Duration::from_secs(25),
+            next: Instant::now(),
+            phase: 0,
+            perschar: None,
+            ped: None,
+        });
+    }
+    crate::scan::log(&format!(
+        "wardrobe: perschar swap for {} (hash 0x{:08X}) started",
+        ch.label, ch.perschar_hash
+    ));
+}
+
+fn step_perschar_swap(image: usize) {
+    let pending = match PERSCHAR_SWAP.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(_) => None,
+    };
+    let Some(mut pending) = pending else {
+        return;
+    };
+    let now = Instant::now();
+    if now < pending.next {
+        if let Ok(mut slot) = PERSCHAR_SWAP.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    if now >= pending.deadline {
+        crate::scan::log(&format!("wardrobe: perschar swap for {} timed out", pending.label));
+        return;
+    }
+
+    match pending.phase {
+        0 => {
+            let mut by_name = [u64::from(pending.perschar_hash)];
+            let mut perschar =
+                invoke_slots(image, SCRIPT_PERSCHAR_BY_NAME_RVA, &mut by_name, 2);
+            crate::scan::log(&format!(
+                "wardrobe: perschar by name 0x{:08X} -> {:016X}:{:016X}",
+                pending.perschar_hash, perschar[0], perschar[1]
+            ));
+            if perschar[0] == 0 && perschar[1] == 0 {
+                let mut create = [u64::from(pending.perschar_hash)];
+                perschar = invoke_slots(image, CREATE_PERSCHAR_RVA, &mut create, 2);
+                crate::scan::log(&format!(
+                    "wardrobe: created perschar -> {:016X}:{:016X}",
+                    perschar[0], perschar[1]
+                ));
+            }
+            if perschar[0] == 0 && perschar[1] == 0 {
+                crate::scan::log("wardrobe: no perschar for this character; stopping");
+                return;
+            }
+            pending.perschar = Some([perschar[0], perschar[1]]);
+            pending.phase = 1;
+            pending.next = now + Duration::from_millis(300);
+            if let Ok(mut slot) = PERSCHAR_SWAP.lock() {
+                *slot = Some(pending);
+            }
+        }
+        1 => {
+            let Some(perschar) = pending.perschar else {
+                return;
+            };
+            let mut args = [perschar[0], perschar[1]];
+            let ped = invoke_slots(image, FORCE_SPAWN_PERSCHAR_RVA, &mut args, 2);
+            crate::scan::log(&format!(
+                "wardrobe: force spawn perschar -> {:016X}:{:016X}",
+                ped[0], ped[1]
+            ));
+            if ped[0] == 0 && ped[1] == 0 {
+                crate::scan::log("wardrobe: perschar did not produce a ped; stopping");
+                return;
+            }
+            pending.ped = Some([ped[0], ped[1]]);
+            pending.phase = 2;
+            pending.next = now + Duration::from_secs(1);
+            if let Ok(mut slot) = PERSCHAR_SWAP.lock() {
+                *slot = Some(pending);
+            }
+        }
+        _ => {
+            let Some(target) = pending.ped else {
+                return;
+            };
+            let Some(old_ref) = crate::pedpool::player_ped_ref(image) else {
+                return;
+            };
+            let Some(old) = crate::pedpool::player_ped(image) else {
+                return;
+            };
+            if resolve_ref(image, old_ref) != old {
+                crate::scan::log("wardrobe: perschar resolver mismatch; not swapping");
+                return;
+            }
+            let target_ptr = resolve_ref(image, target);
+            if target_ptr == 0 || target_ptr == old {
+                crate::scan::log(&format!(
+                    "wardrobe: perschar ped {:016X}:{:016X} did not resolve; not swapping",
+                    target[0], target[1]
+                ));
+                return;
+            }
+            crate::pedpool::set_player_ped(image, target_ptr);
+            crate::scan::log(&format!(
+                "wardrobe: perschar player global {target_ptr:X}, id {:X?}, model {:X?}",
+                crate::pedpool::player_ped_ref(image),
+                player_model_key(image)
+            ));
+            let msg = format!("perschar swap: controlling {} ({target_ptr:X})", pending.label);
+            menu::set_readout("wardrobe.status", msg.clone());
+            notify(msg);
+        }
+    }
+}
+
+fn pointer_test() -> bool {
+    static DONE: AtomicBool = AtomicBool::new(false);
+    static FIRST: OnceLock<Instant> = OnceLock::new();
+    if DONE.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(secs) = std::env::var("VICTORY_PLAYER_POINTER_TEST")
+        .ok()
+        .and_then(|value| value.trim().parse::<u64>().ok())
+    else {
+        return false;
+    };
+    let first = *FIRST.get_or_init(Instant::now);
+    if first.elapsed() < Duration::from_secs(secs) {
+        return false;
+    }
+    DONE.store(true, Ordering::Relaxed);
+    true
+}
+
+/// `0x350170(ref*)` -> entity pointer. This is the resolver every entity
+/// native uses, so it works for any ped reference.
+const RESOLVE_REF_RVA: usize = 0x0350_170;
+
+pub(crate) fn resolve_ref(image: usize, reference: [u64; 2]) -> usize {
+    if image == 0 {
+        return 0;
+    }
+    // SAFETY: the RVA is the game's own ref-to-pointer resolver and `reference`
+    // lives for the whole call.
+    let resolve: unsafe extern "system" fn(*const [u64; 2]) -> usize =
+        unsafe { std::mem::transmute(image + RESOLVE_REF_RVA) };
+    unsafe { resolve(&reference) }
+}
+
+/// Point the game's player-ped global at the spawned character's ped and read
+/// back both the pointer and the native ped id.
+fn swap_player_pointer(image: usize) {
+    let Some(old_ref) = crate::pedpool::player_ped_ref(image) else {
+        crate::scan::log("wardrobe: pointer swap has no player ped ref");
+        return;
+    };
+    let Some(old) = crate::pedpool::player_ped(image) else {
+        crate::scan::log("wardrobe: pointer swap has no player ped");
+        return;
+    };
+    let resolved_old = resolve_ref(image, old_ref);
+    crate::scan::log(&format!(
+        "wardrobe: ref resolver player {old:X} -> {resolved_old:X} (ref {old_ref:X?})"
+    ));
+    if resolved_old != old {
+        crate::scan::log("wardrobe: ref resolver disagrees with the player global; not writing");
+        return;
+    }
+    let Some(target) = crate::scriptvm::last_ped_spawn() else {
+        crate::scan::log("wardrobe: pointer swap has no spawned ped yet");
+        return;
+    };
+    let target_ptr = resolve_ref(image, target);
+    crate::scan::log(&format!(
+        "wardrobe: ref resolver spawned {target:016X?} -> {target_ptr:X}"
+    ));
+    if target_ptr == 0 || target_ptr == old {
+        crate::scan::log("wardrobe: spawned ped did not resolve to a pointer; not writing");
+        return;
+    }
+    crate::pedpool::set_player_ped(image, target_ptr);
+    crate::scan::log(&format!(
+        "wardrobe: player global now {:X?}, ped id {:X?}, model {:X?}",
+        crate::pedpool::player_ped(image),
+        crate::pedpool::player_ped_ref(image),
+        player_model_key(image)
+    ));
+}
+
+fn step_pending_control_swap(image: usize) {
+    let pending = match PENDING_CONTROL_SWAP.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(_) => None,
+    };
+    let Some(mut pending) = pending else {
+        return;
+    };
+    let now = Instant::now();
+    if now < pending.next_check {
+        if let Ok(mut slot) = PENDING_CONTROL_SWAP.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+
+    let Some(target) = crate::scriptvm::last_ped_spawn() else {
+        crate::scan::log(&format!(
+            "wardrobe: control swap for {} is waiting for the spawned ped",
+            pending.label
+        ));
+        if now < pending.deadline
+            && let Ok(mut slot) = PENDING_CONTROL_SWAP.lock()
+        {
+            pending.next_check = now + Duration::from_millis(500);
+            *slot = Some(pending);
+        }
+        return;
+    };
+
+    // The spawned ped is a plain ped, not a player ped: pointing the game's
+    // player global at it changes the reported model but leaves the player
+    // object/camera on the old ped, and the game faults on the next frames.
+    // Keep the old, working player ped and report the spawn instead. The
+    // pointer-swap probe below stays opt-in for experiments only.
+    // Swap the existing player ped's model info for the spawned character's.
+    // The player entity (and therefore camera/controls) is unchanged, which is
+    // the stable counterpart of the crashing global-ped swap.
+    let swapped = swap_model_info(image);
+    let msg = if swapped {
+        format!(
+            "swapped the player model to {} (model {:X?}); character id {:X?}",
+            pending.label,
+            player_model_key(image),
+            player_character_hash(image)
+        )
+    } else {
+        format!(
+            "spawned {} at {:016X}:{:016X}; the game kept the old player model",
+            pending.label, target[0], target[1]
+        )
+    };
+    crate::scan::log(&format!("wardrobe: {msg}"));
+    menu::set_readout("wardrobe.status", msg.clone());
+    notify(msg);
+}
+
+fn player_model_key(image: usize) -> Option<u64> {
+    crate::pedpool::entity_model_key(image, crate::pedpool::player_ped(image)?)
+}
+
+fn perschar_model_hash(image: usize, perschar_hash: u32) -> u32 {
+    let mut args = [u64::from(perschar_hash)];
+    invoke_slots(image, PERSCHAR_MODEL_NAME_RVA, &mut args, 1)[0] as u32
+}
+
+fn secondary_character_hash(image: usize) -> Option<u32> {
+    let mut args = [];
+    let ped = invoke_slots(image, SECONDARY_PLAYER_PED_RVA, &mut args, 2);
+    if ped[0] == 0 && ped[1] == 0 {
+        return None;
+    }
+    let mut args = [ped[0], ped[1]];
+    let hash = invoke_slots(image, PERSCHAR_CHARACTER_HASH_RVA, &mut args, 1)[0] as u32;
+    (hash != 0).then_some(hash)
 }
 
 fn player_character_hash(image: usize) -> Option<u32> {
@@ -1316,6 +2217,179 @@ fn set_player_character(image: usize, char_hash: u32) {
     ));
 }
 
+/// Takes control of the other lead's existing player ped, after moving it to
+/// where the player stands. Returns `None` when that ped is not the requested
+/// character, so the caller can fall back to the engine's own routes.
+fn take_control_of_lead(image: usize, ch: &'static CharacterEntry) -> Option<String> {
+    let mut args = [];
+    let secondary = invoke_slots(image, SECONDARY_PLAYER_PED_RVA, &mut args, 2);
+    if secondary[0] == 0 && secondary[1] == 0 {
+        return None;
+    }
+    let target = [secondary[0], secondary[1]];
+    let mut hash_args = [target[0], target[1]];
+    let hash = invoke_slots(image, GET_PERSCHAR_CHAR_HASH_RVA, &mut hash_args, 1)[0] as u32;
+    if hash != ch.perschar_hash {
+        crate::scan::log(&format!(
+            "wardrobe: other lead is 0x{hash:08X}, not {} (0x{:08X})",
+            ch.label, ch.perschar_hash
+        ));
+        return None;
+    }
+    let Some(old_ref) = crate::pedpool::player_ped_ref(image) else {
+        return None;
+    };
+    let ptr = resolve_ref(image, target);
+    if ptr == 0 {
+        return None;
+    }
+    // Park the incoming lead where the player stands, then make it the ped the
+    // camera and controls follow.
+    if let Some(here) = crate::pedpool::entity_coords_native(image, old_ref) {
+        crate::pedpool::warp_entity_ref_no_offset(image, target, here);
+    }
+    if let Ok(mut slot) = ORIGINAL_PLAYER_REF.lock()
+        && slot.is_none()
+    {
+        *slot = Some(old_ref);
+    }
+    // FurrVI's own player switch: `CHANGE_PLAYER_PED(0, ped, false, false, false)`.
+    // The old native routes (active-player-type + persistent character) crashed.
+    if !crate::pedpool::change_player_ped_to(image, ptr) {
+        return Some(format!("{}: the game refused the player switch", ch.label));
+    }
+    if crate::pedpool::player_ped_ref(image) != Some(target) {
+        return Some(format!(
+            "{}: switch returned but the player ped is still {:X?}",
+            ch.label,
+            crate::pedpool::player_ped_ref(image)
+        ));
+    }
+    // FurrVI parks the ped it leaves rather than deleting it.
+    park_ped(image, old_ref);
+    let msg = format!(
+        "Now playing as {} (ped {:X?}, model {:X?})",
+        ch.label,
+        crate::pedpool::player_ped_ref(image),
+        player_model_key(image)
+    );
+    crate::scan::log(&format!("wardrobe: {msg}"));
+    notify(msg.clone());
+    Some(msg)
+}
+
+/// Brings a story character in as a persistent character, marks its ped as a
+/// player-capable ped, then hands control to it. This is the "bring the
+/// character, then you take control" route FurrVI's menu uses; a plain spawned
+/// ped cannot carry the camera.
+fn begin_perschar_control(image: usize, ch: &'static CharacterEntry) -> String {
+    let mut args = [ch.perschar_hash as u64];
+    let pc = invoke_slots(image, CREATE_PERSCHAR_RVA, &mut args, 2);
+    if pc[0] == 0 && pc[1] == 0 {
+        return format!("{} has no persistent character right now", ch.label);
+    }
+    let mut valid_args = [pc[0], pc[1]];
+    if (invoke_slots(image, IS_PERSCHAR_VALID_RVA, &mut valid_args, 1)[0] & 0xFF) == 0 {
+        return format!("{} is not available in this chapter", ch.label);
+    }
+    let mut ped_args = [pc[0], pc[1]];
+    let mut ped = invoke_slots(image, GET_PERSCHAR_PED_RVA, &mut ped_args, 2);
+    if ped[0] == 0 && ped[1] == 0 {
+        let mut force_args = [pc[0], pc[1]];
+        invoke_slots(image, FORCE_SPAWN_PERSCHAR_RVA, &mut force_args, 2);
+        let mut ped_args = [pc[0], pc[1]];
+        ped = invoke_slots(image, GET_PERSCHAR_PED_RVA, &mut ped_args, 2);
+    }
+    if let Ok(mut slot) = ORIGINAL_PLAYER_REF.lock()
+        && slot.is_none()
+    {
+        *slot = crate::pedpool::player_ped_ref(image);
+    }
+    if let Ok(mut slot) = PENDING_PERSCHAR_CONTROL.lock() {
+        *slot = Some(PendingPerscharControl {
+            label: ch.label.to_owned(),
+            perschar: [pc[0], pc[1]],
+            deadline: Instant::now() + Duration::from_secs(20),
+            next_check: Instant::now() + Duration::from_millis(600),
+            attempts: 0,
+        });
+    }
+    crate::scan::log(&format!(
+        "wardrobe: brought {} in as perschar {:016X}:{:016X}, ped {:016X}:{:016X}; taking control next",
+        ch.label, pc[0], pc[1], ped[0], ped[1]
+    ));
+    let msg = format!("Brought {} in; taking control...", ch.label);
+    notify(msg.clone());
+    msg
+}
+
+fn step_perschar_control(image: usize) {
+    let pending = match PENDING_PERSCHAR_CONTROL.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(_) => None,
+    };
+    let Some(mut pending) = pending else {
+        return;
+    };
+    let now = Instant::now();
+    if now < pending.next_check {
+        if let Ok(mut slot) = PENDING_PERSCHAR_CONTROL.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    if now > pending.deadline {
+        crate::scan::log(&format!(
+            "wardrobe: taking control of {} timed out",
+            pending.label
+        ));
+        return;
+    }
+    let mut ped_args = [pending.perschar[0], pending.perschar[1]];
+    let ped = invoke_slots(image, GET_PERSCHAR_PED_RVA, &mut ped_args, 2);
+    if ped[0] == 0 && ped[1] == 0 {
+        pending.next_check = now + Duration::from_millis(500);
+        if let Ok(mut slot) = PENDING_PERSCHAR_CONTROL.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    if pending.attempts == 0 {
+        let mut type_args = [ped[0], ped[1], 0];
+        invoke_slots(image, SET_PED_ACTIVE_PLAYER_TYPE_RVA, &mut type_args, 0);
+        let mut task_args = [ped[0], ped[1]];
+        invoke_slots(image, TASK_PERSISTENT_CHARACTER_RVA, &mut task_args, 0);
+        crate::scan::log(
+            "wardrobe: perschar ped marked as active player type + persistent character",
+        );
+        pending.attempts = 1;
+        pending.next_check = now + Duration::from_millis(900);
+        if let Ok(mut slot) = PENDING_PERSCHAR_CONTROL.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    let target = [ped[0], ped[1]];
+    let ptr = resolve_ref(image, target);
+    if ptr == 0 {
+        pending.next_check = now + Duration::from_millis(500);
+        if let Ok(mut slot) = PENDING_PERSCHAR_CONTROL.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    crate::pedpool::set_player_ped(image, ptr);
+    let msg = format!(
+        "Now playing as {} (ped {:X?}, model {:X?})",
+        pending.label,
+        crate::pedpool::player_ped_ref(image),
+        player_model_key(image)
+    );
+    crate::scan::log(&format!("wardrobe: {msg}"));
+    menu::set_readout("wardrobe.status", msg.clone());
+    notify(msg);
+}
+
 fn step_pending_character_change(image: usize) {
     let pending = match PENDING_CHARACTER_CHANGE.lock() {
         Ok(mut slot) => slot.take(),
@@ -1334,8 +2408,14 @@ fn step_pending_character_change(image: usize) {
     }
     pending.next_check = now + Duration::from_millis(250);
 
-    if let Some(hash) = player_character_hash(image).filter(|&h| h == pending.char_hash) {
-        let msg = format!("switched player character to {} (character {hash:08X})", pending.label);
+    let character_changed = player_character_hash(image) == Some(pending.char_hash);
+    let model_changed = pending.target_model_key != 0
+        && player_model_key(image) == Some(pending.target_model_key);
+    if character_changed || model_changed {
+        let msg = format!(
+            "switched player character to {} (hash changed: {character_changed}, model changed: {model_changed})",
+            pending.label
+        );
         crate::scan::log(&format!("wardrobe: {msg}"));
         menu::set_readout("wardrobe.status", msg.clone());
         notify(msg);
@@ -1344,12 +2424,15 @@ fn step_pending_character_change(image: usize) {
 
     if now >= pending.deadline && !pending.fallback_started {
         crate::scan::log(&format!(
-            "wardrobe: character request for '{}' did not apply in 12 s; trying the model path",
+            "wardrobe: character request for '{}' did not apply in 5 s; spawning a controllable ped",
             pending.label
         ));
         pending.fallback_started = true;
         if let Some(ch) = character_by_label(&pending.label) {
-            let msg = begin_character_model_swap(image, ch);
+            // The character manager refused. Bring the character in as a real
+            // persistent character and take control of that ped, the way
+            // FurrVI does, instead of pointing the player at a plain ped.
+            let msg = begin_perschar_control(image, ch);
             menu::set_readout("wardrobe.status", msg.clone());
             notify(msg);
         }
@@ -1553,6 +2636,26 @@ fn handle_swap_nearest_ped(image: usize) -> String {
 }
 
 fn handle_restore_original_model(image: usize) -> String {
+    // If control was handed to a brought-in character, give it back first.
+    let original = ORIGINAL_PLAYER_REF.lock().ok().and_then(|slot| *slot);
+    if let Some(original) = original {
+        let ptr = resolve_ref(image, original);
+        if ptr != 0 {
+            unpark(original);
+            crate::pedpool::set_player_ped(image, ptr);
+            if let Ok(mut slot) = ORIGINAL_PLAYER_REF.lock() {
+                *slot = None;
+            }
+            let msg = format!(
+                "restored the original character (model {:X?})",
+                player_model_key(image)
+            );
+            crate::scan::log(&format!("wardrobe: {msg}"));
+            menu::set_readout("wardrobe.status", msg.clone());
+            notify(msg.clone());
+            return msg;
+        }
+    }
     let orig = state()
         .lock()
         .ok()

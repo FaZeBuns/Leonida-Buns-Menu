@@ -35,7 +35,7 @@ pub static SETTINGS_MENU_OPEN: std::sync::atomic::AtomicBool =
 /// the title (true) or the panel is keeping them (false).
 pub static MENU_RELEASES_INPUT: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-#[cfg(all(windows, feature = "diagnostics"))]
+#[cfg(windows)]
 mod capture;
 #[cfg(windows)]
 mod compose;

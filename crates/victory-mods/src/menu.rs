@@ -627,7 +627,11 @@ fn label(entry: &Entry) -> String {
         "spawner.clone_player" => "Clone player ped".to_owned(),
         "spawner.copy_ped" => "Spawn copy of nearest ped".to_owned(),
         "spawner.copy_vehicle" => "Spawn copy of nearest car".to_owned(),
-        "spawner.copy_object" => "Spawn copy of nearest prop".to_owned(),
+        "spawner.copy_object" => "Spawn prop (nearest model)".to_owned(),
+        "spawner.prop_choice" => "Prop to spawn".to_owned(),
+        "spawner.spawn_prop" => "Spawn chosen prop".to_owned(),
+        "spawner.list_props" => "List nearby prop models".to_owned(),
+        "spawner.delete_props" => "Delete spawned props".to_owned(),
         "wardrobe.status" => "Result".to_owned(),
         "wardrobe.outfit" => "Outfit".to_owned(),
         "wardrobe.worn" => "Worn items".to_owned(),
@@ -644,6 +648,26 @@ fn label(entry: &Entry) -> String {
         "wardrobe.model.nearest" => "Become nearest ped".to_owned(),
         "wardrobe.model.restore" => "Restore original model".to_owned(),
         "wardrobe.ped.spawn" => "Spawn selected character".to_owned(),
+        "weather.status" => "Result".to_owned(),
+        "weather.type" => "Weather".to_owned(),
+        "weather.set" => "Set weather".to_owned(),
+        "weather.random" => "Random weather".to_owned(),
+        "weather.clear" => "Clear weather override".to_owned(),
+        "weather.freeze" => "Freeze weather".to_owned(),
+        "weather.time" => "Time of day".to_owned(),
+        "weather.time.set" => "Set time".to_owned(),
+        "weather.time.hold" => "Hold clock".to_owned(),
+        "weather.time.status" => "Clock".to_owned(),
+        "money.status" => "Result".to_owned(),
+        "money.amount" => "Amount".to_owned(),
+        "money.add" => "Add cash".to_owned(),
+        "money.take" => "Take cash".to_owned(),
+        "money.set" => "Set exact cash".to_owned(),
+        "money.undo" => "Undo last change".to_owned(),
+        "hydra.preset.status" => "Preset".to_owned(),
+        "hydra.preset.low" => "Low-end PC preset".to_owned(),
+        "hydra.preset.mid" => "Mid-tier PC preset".to_owned(),
+        "hydra.preset.high" => "High-end PC preset".to_owned(),
         "weapons.status" => "Result".to_owned(),
         "weapons.collection" => "Loadout".to_owned(),
         "weapons.give.collection" => "Give selected loadout".to_owned(),
@@ -699,6 +723,38 @@ fn label(entry: &Entry) -> String {
         "hooks" => "Installed".to_owned(),
         "build" => "Build".to_owned(),
         "uptime" => "Uptime".to_owned(),
+        "extras.status" => "Result".to_owned(),
+        "extras.heal" => "Heal".to_owned(),
+        "extras.autoheal" => "Keep health full".to_owned(),
+        "extras.wanted.clear" => "Clear wanted level".to_owned(),
+        "extras.wanted.never" => "Never wanted".to_owned(),
+        "extras.invisible" => "Invisible".to_owned(),
+        "extras.moverate" => "Fast-run speed".to_owned(),
+        "extras.fastrun" => "Fast run".to_owned(),
+        "extras.vehicle.status" => "Result".to_owned(),
+        "extras.vehicle.boost" => "Boost".to_owned(),
+        "extras.vehicle.flip" => "Flip upright".to_owned(),
+        "extras.vehicle.invincible" => "Invincible vehicle".to_owned(),
+        "extras.vehicle.tyres" => "Bulletproof tyres".to_owned(),
+        "extras.vehicle.doors" => "Close all doors".to_owned(),
+        "extras.vehicle.windows" => "Remove windows".to_owned(),
+        "extras.world.status" => "Result".to_owned(),
+        "extras.timescale" => "Slow motion".to_owned(),
+        "extras.timescale.apply" => "Set game speed".to_owned(),
+        "extras.timescale.hold" => "Hold game speed".to_owned(),
+        "extras.radius" => "Radius".to_owned(),
+        "extras.area.clear" => "Clear area".to_owned(),
+        "extras.explode.ahead" => "Explosion ahead".to_owned(),
+        "extras.chaos.status" => "Result".to_owned(),
+        "extras.chaos.heal" => "Full heal".to_owned(),
+        "extras.chaos.god" => "God mode (30 s)".to_owned(),
+        "extras.chaos.invisible" => "Invisible (20 s)".to_owned(),
+        "extras.chaos.sprint" => "Super sprint (30 s)".to_owned(),
+        "extras.chaos.strike" => "Air strike".to_owned(),
+        "extras.chaos.sweep" => "Clean sweep".to_owned(),
+        "extras.chaos.wanted" => "Cops forgive you".to_owned(),
+        "extras.chaos.weather" => "Random weather".to_owned(),
+        "extras.chaos.teleport" => "Teleport to waypoint".to_owned(),
         _ => {
             let mut out = String::new();
             for (i, word) in name.split(['.', '-', '_']).enumerate() {
@@ -726,6 +782,8 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Submenu("Vehicles") => "Spawn vehicles, summon, repair and enter",
         Entry::Submenu("Spawners") => "Clone player, spawn nearby peds, cars and props",
         Entry::Submenu("Wardrobe") => "Outfits, naked/strip clothes toggle, model changer & ped spawner",
+        Entry::Submenu("Weather") => "Weather type, time of day and the held clock",
+        Entry::Submenu("Money") => "Cash on the player ped, with a read-back",
         Entry::Submenu("Weapons") => "Loadouts, ammunition and infinite clip",
         Entry::Readout("weapons.status") => "What the last weapon action did",
         Entry::Choice("weapons.collection") => "Loadout the game hands over; left/right changes it",
@@ -751,6 +809,27 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("wardrobe.model.nearest") => "Changes your local player model to the nearest NPC ped",
         Entry::Action("wardrobe.model.restore") => "Restores your original player model",
         Entry::Action("wardrobe.ped.spawn") => "Spawns the selected story character in front of you",
+        Entry::Readout("weather.status") => "What the last weather action did",
+        Entry::Choice("weather.type") => "Weather type to request; left/right changes it",
+        Entry::Action("weather.set") => "Requests the selected weather and reads the resolved hash back",
+        Entry::Action("weather.random") => "Lets the title pick the next weather",
+        Entry::Action("weather.clear") => "Removes the scripted weather override",
+        Entry::Toggle("weather.freeze") => "Holds the current weather in place",
+        Entry::Choice("weather.time") => "Hour to set; left/right changes it",
+        Entry::Action("weather.time.set") => "Sets the clock and reads the hour/minute back",
+        Entry::Toggle("weather.time.hold") => "Re-sets the clock once a second; no PAUSE_CLOCK",
+        Entry::Readout("weather.time.status") => "The clock the title reports after the last set",
+        Entry::Readout("money.status") => "What the last cash action did",
+        Entry::Choice("money.amount") => "Amount added, taken or set; left/right changes it",
+        Entry::Action("money.add") => "Adds the chosen amount to the player ped's cash",
+        Entry::Action("money.take") => "Takes the chosen amount from the player ped's cash",
+        Entry::Action("money.set") => "Sets the player ped's cash to the chosen amount",
+        Entry::Action("money.undo") => "Puts the cash back to what it was before the last change",
+        Entry::Submenu("Hydra Presets") => "FurrVI-style low/mid/high presets for the live Hydra knobs",
+        Entry::Readout("hydra.preset.status") => "The preset last applied and how many settings it set",
+        Entry::Action("hydra.preset.low") => "Fast preset: low LOD/shadows/volumetrics, VRS, 720p, 60 FPS",
+        Entry::Action("hydra.preset.mid") => "Balanced: 1080p, 0.75 render, quality DLSS, 120 FPS",
+        Entry::Action("hydra.preset.high") => "Visuals first: stock LOD/shadows, full ambient, native render, uncapped",
         Entry::Choice(name) if name.starts_with("vehicle.class.") => {
             "Model to spawn or summon; left and right change it"
         }
@@ -773,7 +852,11 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("spawner.clone_player") => "Spawns a ped with your player's model in front of you",
         Entry::Action("spawner.copy_ped") => "Spawns a copy of the nearest NPC ped in front of you",
         Entry::Action("spawner.copy_vehicle") => "Spawns a fresh copy of the nearest vehicle",
-        Entry::Action("spawner.copy_object") => "Spawns a copy of the nearest prop in front of you",
+        Entry::Action("spawner.copy_object") => "Creates a prop of the nearest prop's model in front of you (OBJECT_CREATE_AT)",
+        Entry::Choice("spawner.prop_choice") => "Which of the nearby prop models to create (1 = nearest)",
+        Entry::Action("spawner.spawn_prop") => "Creates the chosen prop model at the same spot, and proves it in the pool",
+        Entry::Action("spawner.list_props") => "Shows the model keys the slots point at",
+        Entry::Action("spawner.delete_props") => "Removes the props this menu created and confirms they left the pool",
         Entry::Action("vehicle.bring") => "Brings the nearest vehicle to your feet",
         Entry::Action("vehicle.repair") => "Repairs and cleans the nearest vehicle",
         Entry::Action("vehicle.enter") => "Puts you in the nearest vehicle's driver seat",
@@ -837,7 +920,7 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Readout("build") => "This runtime's own version",
         Entry::Readout("uptime") => "How long this run has lasted",
         Entry::Note(_) => "A note, not an item",
-        _ => "",
+        _ => crate::extras::describe(entry).unwrap_or(""),
     }
 }
 
@@ -862,7 +945,8 @@ pub fn install_default() {
     if !menu.pages.is_empty() {
         return;
     }
-    // The root: the player, vehicles and Hydra's own settings first.
+    // The root, cut to the pages this build ships: self, wardrobe, vehicles,
+    // spawner, money, weather, world and Hydra. Everything else stays out.
     menu.add_page(
         Page::new("Home")
             .with(Entry::Submenu("Self"))
@@ -870,27 +954,15 @@ pub fn install_default() {
             .with(Entry::Submenu("Weapons"))
             .with(Entry::Submenu("Vehicles"))
             .with(Entry::Submenu("Spawners"))
+            .with(Entry::Submenu("Money"))
+            .with(Entry::Submenu("Weather"))
+            .with(Entry::Submenu("World"))
+            .with(Entry::Submenu("Emotes"))
             .with(Entry::Submenu("Hydra"))
-            .with(Entry::Submenu("Overlay"))
-            .with(Entry::Submenu("Visual"))
-            .with(Entry::Submenu("Render"))
-            .with(Entry::Submenu("Mods"))
-            .with(Entry::Submenu("Session"))
-            .with(Entry::Submenu("Keys"))
-            .with(Entry::Submenu("Diagnostics"))
-            .with(Entry::Submenu("System"))
-            .with(Entry::Submenu("Menu"))
-            .with(Entry::Submenu("About"))
             .with(Entry::Action("menu.close")),
     );
     menu.add_page(
         Page::new("Self")
-            .with(Entry::Submenu("Player"))
-            .with(Entry::Submenu("Scan"))
-            .with(Entry::Action("box.reset")),
-    );
-    menu.add_page(
-        Page::new("Player")
             .with(Entry::Readout("player"))
             .with(Entry::Readout("player.address"))
             .with(Entry::Action("player.next"))
@@ -1004,6 +1076,12 @@ pub fn install_default() {
     crate::vehicles::install(&mut menu);
     crate::wardrobe::install(&mut menu);
     crate::weapons::install(&mut menu);
+    crate::weather::install(&mut menu);
+    crate::money::install(&mut menu);
+    crate::extras::install(&mut menu);
+    crate::emotes::install(&mut menu);
+    // The eight root pages carry the full feature set each module installs:
+    // the same natives FurrVI's trainer sends, all fingerprinted in this build.
     menu.choices.insert(
         "render.scale",
         (

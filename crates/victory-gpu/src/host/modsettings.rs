@@ -69,6 +69,125 @@ const GROUPS: &[(&str, &[&str])] = &[
     ("Hydra Debug", &["VICTORY_PIX", "VICTORY_PROF"]),
 ];
 
+struct Preset {
+    action: &'static str,
+    label: &'static str,
+    values: &'static [(&'static str, &'static str)],
+}
+
+/// FurrVI's launcher ships low/mid/high presets over the game's settings.xml
+/// plus host switches. These are the same idea for the knobs this engine
+/// exposes live in Hydra: one action sets the whole supported set, and the
+/// normal sync path applies it (live now, or saved for the next start when the
+/// knob is restart-only).
+const PRESETS: &[Preset] = &[
+    Preset {
+        action: "hydra.preset.low",
+        label: "Low-end PC",
+        values: &[
+            ("VICTORY_MENU_OUTPUT", "1280x720"),
+            ("VICTORY_RENDER_SCALE", "0.667"),
+            ("VICTORY_MENU_DLSS", "performance"),
+            ("VICTORY_DLSS_PRESET", ""),
+            ("VICTORY_MENU_FRAMEGEN", "0"),
+            ("VICTORY_MENU_FG_TYPE", "auto"),
+            ("VICTORY_MENU_FPS", "60"),
+            ("VICTORY_AMBIENT", "constant:0.8"),
+            ("VICTORY_AMBIENT_SPECULAR", "0"),
+            ("VICTORY_AMBIENT_SPECULAR_ALPHA", "0"),
+            ("VICTORY_AMBIENT_ONCE", "1"),
+            ("VICTORY_AMBIENT_AIR", "0"),
+            ("VICTORY_AMBIENT_REFLECT", "0"),
+            ("VICTORY_WATER_LIGHT", "0"),
+            ("VICTORY_LOW_SHADOWS", "2"),
+            ("VICTORY_LOW_VOLUMETRIC", "1"),
+            ("VICTORY_LOD_SCALE", "0.15"),
+            ("VICTORY_SMALL_CULL", "4.5"),
+            ("VICTORY_VEHICLE_LOD_BIAS", "1.0"),
+            ("VICTORY_VRS", "2x2"),
+            ("VICTORY_TEXTURE_NO_WAIT", "1"),
+            ("VICTORY_ROOT_BIND_CACHE", "1"),
+            ("VICTORY_WC_NO_BACK", "1"),
+            ("VICTORY_GPU_DETILE", "1"),
+            ("VICTORY_EARLY_DEPTH", "1"),
+            ("VICTORY_SKIP_RT_TRACE", "1"),
+            ("VICTORY_LEAVE_OUT", "02384a60fda6f2d0,731a39171b568298"),
+            ("VICTORY_FPS_LINE", "1"),
+            ("VICTORY_PANEL", "0"),
+        ],
+    },
+    Preset {
+        action: "hydra.preset.mid",
+        label: "Mid-tier PC",
+        values: &[
+            ("VICTORY_MENU_OUTPUT", "1920x1080"),
+            ("VICTORY_RENDER_SCALE", "0.75"),
+            ("VICTORY_MENU_DLSS", "quality"),
+            ("VICTORY_DLSS_PRESET", "k"),
+            ("VICTORY_MENU_FRAMEGEN", "0"),
+            ("VICTORY_MENU_FG_TYPE", "auto"),
+            ("VICTORY_MENU_FPS", "120"),
+            ("VICTORY_AMBIENT", "0.8"),
+            ("VICTORY_AMBIENT_SPECULAR", "0.6"),
+            ("VICTORY_AMBIENT_SPECULAR_ALPHA", "0"),
+            ("VICTORY_AMBIENT_ONCE", "0"),
+            ("VICTORY_AMBIENT_AIR", "1.5"),
+            ("VICTORY_AMBIENT_REFLECT", "0"),
+            ("VICTORY_WATER_LIGHT", "1"),
+            ("VICTORY_LOW_SHADOWS", "1"),
+            ("VICTORY_LOW_VOLUMETRIC", "0"),
+            ("VICTORY_LOD_SCALE", "0.35"),
+            ("VICTORY_SMALL_CULL", "2.0"),
+            ("VICTORY_VEHICLE_LOD_BIAS", "0.5"),
+            ("VICTORY_VRS", "0"),
+            ("VICTORY_TEXTURE_NO_WAIT", "0"),
+            ("VICTORY_ROOT_BIND_CACHE", "1"),
+            ("VICTORY_WC_NO_BACK", "1"),
+            ("VICTORY_GPU_DETILE", "1"),
+            ("VICTORY_EARLY_DEPTH", "1"),
+            ("VICTORY_SKIP_RT_TRACE", "1"),
+            ("VICTORY_LEAVE_OUT", ""),
+            ("VICTORY_FPS_LINE", "1"),
+            ("VICTORY_PANEL", "0"),
+        ],
+    },
+    Preset {
+        action: "hydra.preset.high",
+        label: "High-end PC",
+        values: &[
+            ("VICTORY_MENU_OUTPUT", "2560x1440"),
+            ("VICTORY_RENDER_SCALE", "1.0"),
+            ("VICTORY_MENU_DLSS", "dlaa"),
+            ("VICTORY_DLSS_PRESET", "k"),
+            ("VICTORY_MENU_FRAMEGEN", "0"),
+            ("VICTORY_MENU_FG_TYPE", "auto"),
+            ("VICTORY_MENU_FPS", "0"),
+            ("VICTORY_AMBIENT", "1.0"),
+            ("VICTORY_AMBIENT_SPECULAR", "1"),
+            ("VICTORY_AMBIENT_SPECULAR_ALPHA", "1"),
+            ("VICTORY_AMBIENT_ONCE", "0"),
+            ("VICTORY_AMBIENT_AIR", "1.0"),
+            ("VICTORY_AMBIENT_REFLECT", "1.0"),
+            ("VICTORY_WATER_LIGHT", "1"),
+            ("VICTORY_LOW_SHADOWS", "0"),
+            ("VICTORY_LOW_VOLUMETRIC", "0"),
+            ("VICTORY_LOD_SCALE", "0"),
+            ("VICTORY_SMALL_CULL", "0"),
+            ("VICTORY_VEHICLE_LOD_BIAS", "0"),
+            ("VICTORY_VRS", "0"),
+            ("VICTORY_TEXTURE_NO_WAIT", "0"),
+            ("VICTORY_ROOT_BIND_CACHE", "1"),
+            ("VICTORY_WC_NO_BACK", "1"),
+            ("VICTORY_GPU_DETILE", "1"),
+            ("VICTORY_EARLY_DEPTH", "0"),
+            ("VICTORY_SKIP_RT_TRACE", "0"),
+            ("VICTORY_LEAVE_OUT", ""),
+            ("VICTORY_FPS_LINE", "1"),
+            ("VICTORY_PANEL", "0"),
+        ],
+    },
+];
+
 /// Labels and values per variable, kept for the sync.
 static TABLE: OnceLock<Vec<(&'static str, &'static [&'static str], &'static [&'static str])>> =
     OnceLock::new();
@@ -90,7 +209,9 @@ pub(super) fn install(menu: &mut hydra::Menu) {
         for (name, _) in GROUPS {
             hub = hub.with(Entry::Submenu(name));
         }
-        hub = hub.with(Entry::Note("Linked live to Hydra's own settings"));
+        hub = hub
+            .with(Entry::Submenu("Hydra Presets"))
+            .with(Entry::Note("Linked live to Hydra's own settings"));
         shared.add_page(hub);
         for (name, vars) in GROUPS {
             let mut page = Page::new(name);
@@ -117,6 +238,19 @@ pub(super) fn install(menu: &mut hydra::Menu) {
             }
             shared.add_page(page);
         }
+        let mut presets = Page::new("Hydra Presets")
+            .with(Entry::Readout("hydra.preset.status"));
+        for preset in PRESETS {
+            presets = presets.with(Entry::Action(preset.action));
+        }
+        presets = presets.with(Entry::Note(
+            "one action sets the live Hydra knobs; restart-only values save for next start",
+        ));
+        shared.add_page(presets);
+        shared.set_readout(
+            "hydra.preset.status",
+            "choose a preset; restart-only values save for next start".to_owned(),
+        );
     }
     let _ = TABLE.set(table);
 }
@@ -125,7 +259,30 @@ pub(super) fn install(menu: &mut hydra::Menu) {
 /// panel is open; a setting only moves when the value actually differs.
 pub(super) fn sync(menu: &mut hydra::Menu) {
     let Some(table) = TABLE.get() else { return };
-    let shared = menu::global();
+    let mut shared = menu::global();
+    for preset in PRESETS {
+        if !shared.take_action(preset.action) {
+            continue;
+        }
+        let mut applied = 0u32;
+        for (var, value) in preset.values {
+            let Some((_, labels, values)) = table.iter().find(|row| row.0 == *var) else {
+                continue;
+            };
+            let Some(at) = values.iter().position(|known| *known == *value) else {
+                continue;
+            };
+            shared.set_choice(*var, labels[at]);
+            applied += 1;
+        }
+        menu::set_readout(
+            "hydra.preset.status",
+            format!(
+                "{}: {applied} settings; restart-only saved for next start",
+                preset.label
+            ),
+        );
+    }
     for (var, labels, values) in table {
         let Some(label) = shared.choice(var) else { continue };
         let Some(at) = labels.iter().position(|known| *known == label) else {
@@ -158,6 +315,7 @@ mod tests {
             "Hydra Input",
             "Hydra Performance",
             "Hydra Debug",
+            "Hydra Presets",
         ] {
             assert!(names.contains(&wanted), "missing {wanted}: {names:?}");
         }

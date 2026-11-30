@@ -184,9 +184,13 @@ pub fn install(menu: &mut menu::Menu) {
             .with(Entry::Action("spawner.clone_player"))
             .with(Entry::Action("spawner.copy_ped"))
             .with(Entry::Action("spawner.copy_vehicle"))
-            .with(Entry::Action("spawner.copy_object"))
-            .with(Entry::Note("async VM spawner (vehicles, peds, and props)")),
+            .with(Entry::Choice("spawner.prop_choice"))
+            .with(Entry::Action("spawner.spawn_prop"))
+            .with(Entry::Action("spawner.list_props"))
+            .with(Entry::Action("spawner.delete_props"))
+            .with(Entry::Note("props are created from a model already in memory")),
     );
+    menu.set_options("spawner.prop_choice", PROP_SLOTS);
 
     for group in GROUPS {
         let mut page = Page::new(group);
@@ -293,6 +297,19 @@ pub fn tick() {
         if menu.take_action("spawner.copy_object") {
             requested = Some(Action::SpawnNearestObjectCopy);
         }
+        if menu.take_action("spawner.spawn_prop") {
+            let slot = menu
+                .choice("spawner.prop_choice")
+                .and_then(|label| PROP_SLOTS.iter().position(|s| *s == label))
+                .unwrap_or(0);
+            requested = Some(Action::SpawnPropSlot(slot));
+        }
+        if menu.take_action("spawner.list_props") {
+            requested = Some(Action::ListProps);
+        }
+        if menu.take_action("spawner.delete_props") {
+            requested = Some(Action::DeleteSpawnedProps);
+        }
         if menu.take_action("vehicle.refresh") {
             refresh = true;
         }
@@ -365,7 +382,10 @@ pub fn script_thread_tick(image: usize) {
                 }
                 Action::ClonePlayerPed => crate::pedpool::spawn_player_clone(image),
                 Action::SpawnNearestPedCopy => crate::pedpool::spawn_nearest_ped_copy(image),
-                Action::SpawnNearestObjectCopy => crate::pedpool::spawn_nearest_object_copy(image),
+                Action::SpawnNearestObjectCopy => crate::pedpool::spawn_object_native(image),
+                Action::SpawnPropSlot(slot) => crate::pedpool::spawn_prop_slot(image, slot),
+                Action::ListProps => crate::pedpool::prop_model_list(image),
+                Action::DeleteSpawnedProps => crate::pedpool::delete_spawned_props(image),
             };
             menu::set_readout(readout, result);
             if readout == "vehicle.status" {
@@ -398,6 +418,9 @@ enum Request {
     Action(Action),
 }
 
+/// The prop-picker slots: the nearby prop models, nearest first.
+pub(crate) const PROP_SLOTS: &[&str] = &["1 (nearest)", "2", "3", "4", "5", "6", "7", "8"];
+
 enum Action {
     Bring,
     Repair,
@@ -411,6 +434,9 @@ enum Action {
     ClonePlayerPed,
     SpawnNearestPedCopy,
     SpawnNearestObjectCopy,
+    SpawnPropSlot(usize),
+    ListProps,
+    DeleteSpawnedProps,
 }
 
 impl Action {

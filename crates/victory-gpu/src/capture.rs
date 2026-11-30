@@ -142,8 +142,20 @@ pub(crate) fn frame_drew(frame: u64, drawn: u64) {
     }
 }
 
+/// `VICTORY_CAPTURE_REQUESTS_ONLY=1`: only frames the mod asks for (the
+/// menu walk's before and after pictures), not the powers of two.
+fn requests_only() -> bool {
+    static ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ONLY.get_or_init(|| {
+        std::env::var_os("VICTORY_CAPTURE_REQUESTS_ONLY").is_some_and(|v| v == "1")
+    })
+}
+
 /// Whether frame `n` is saved.
 pub(crate) fn wanted(n: u64) -> bool {
+    if requests_only() {
+        return folder().is_some() && victory_mods::selfdrive::capture_requested(n);
+    }
     let first = WORLD.load(std::sync::atomic::Ordering::Relaxed);
     static WORLD_ONLY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *WORLD_ONLY.get_or_init(|| std::env::var_os("VICTORY_CAPTURE_WORLD_ONLY").is_some_and(|v| v == "1")) {
@@ -369,15 +381,18 @@ pub(crate) fn save_read_back(
 /// structure: floats scaled by their largest value, depth by its range).
 /// The host copies are held: the title may release a target before the
 /// frame is presented.
+#[cfg(feature = "diagnostics")]
 static TARGETS: std::sync::Mutex<Vec<(usize, std::sync::Arc<crate::resource::HostTexture>)>> =
     std::sync::Mutex::new(Vec::new());
 
+#[cfg(feature = "diagnostics")]
 fn dump_on() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| folder().is_some() && crate::switch::on("VICTORY_DUMP_TARGETS"))
 }
 
 /// Notes a title texture the frame being built renders to or writes.
+#[cfg(feature = "diagnostics")]
 pub(crate) fn note_target(resource: crate::object::This) {
     if resource.is_null() || !dump_on() || !listed(crate::queue::presented() + 1) {
         return;
@@ -391,6 +406,7 @@ pub(crate) fn note_target(resource: crate::object::This) {
 }
 
 /// At the present of frame `frame`: saves the noted targets.
+#[cfg(feature = "diagnostics")]
 pub(crate) fn dump_targets(frame: u64) {
     use std::sync::atomic::Ordering::Relaxed;
     let targets = std::mem::take(&mut *TARGETS.lock().unwrap_or_else(|e| e.into_inner()));
@@ -408,6 +424,7 @@ pub(crate) fn dump_targets(frame: u64) {
     }
 }
 
+#[cfg(feature = "diagnostics")]
 fn dump_one(
     host: &crate::host::Host,
     texture: &ID3D12Resource,
