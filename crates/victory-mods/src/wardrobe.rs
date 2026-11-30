@@ -630,23 +630,18 @@ pub fn joaat(name: &str) -> u32 {
 /// Core metaped body-part category names that must NEVER be stripped (removing
 /// them makes the player's head, torso, arms, or legs invisible while leaving
 /// floating clothes behind).
+/// Upper/lower body garment categories are deliberately NOT protected: the
+/// shirt/top slot lives there, and protecting it is why Strip left the top on.
 const PROTECTED_BODY_CATEGORIES: &[&str] = &[
     "heads",
     "head",
     "face",
-    "bodies_upper",
-    "bodies_lower",
-    "body_upper",
-    "body_lower",
-    "upper_body",
-    "lower_body",
     "body",
-    "torso",
+    "skin",
     "arms",
     "hands",
     "legs",
     "feet",
-    "skin",
     "hair",
     "head_hair",
     "facial_hair",
@@ -2609,14 +2604,11 @@ fn handle_swap_nearest_ped(image: usize) -> String {
 
     // Never call `guid_of` inside the ped pool loop (avoids exhausting the
     // `fwScriptGuid` pool at `0x098F84A0`).
-    let mut best: Option<(f32, u64, Option<u32>)> = None;
+    let mut best: Option<(f32, usize)> = None;
     for ped in live_pool_items(image, POOL_RVA) {
         if ped == player {
             continue;
         }
-        let Some(key) = entity_model_key_raw(ped) else {
-            continue;
-        };
         let Some(pos) = entity_world_pos_raw(image, ped) else {
             continue;
         };
@@ -2624,15 +2616,38 @@ fn handle_swap_nearest_ped(image: usize) -> String {
             + (pos[1] - p_pos[1]).powi(2)
             + (pos[2] - p_pos[2]).powi(2))
         .sqrt();
-        if d.is_finite() && best.map(|(bd, _, _)| d < bd).unwrap_or(true) {
-            best = Some((d, key, entity_model_hash(ped)));
+        if d.is_finite() && d > 0.5 && best.map(|(bd, _)| d < bd).unwrap_or(true) {
+            best = Some((d, ped));
         }
     }
 
-    let Some((dist, key, hash)) = best else {
+    let Some((dist, target)) = best else {
         return "no nearby NPC ped found".to_owned();
     };
-    begin_model_swap(image, format!("nearest ped ({dist:.0} m)"), key, hash)
+    // Take control through the game's own switch (`CHANGE_PLAYER_PED`); the old
+    // model-swap route never moved the camera, which is why it looked dead.
+    let Some(old_ref) = crate::pedpool::player_ped_ref(image) else {
+        return "the player ped has no script GUID".to_owned();
+    };
+    let Some(target_ref) = crate::pedpool::guid_of(image, target) else {
+        return "the nearest ped has no script GUID".to_owned();
+    };
+    if let Ok(mut slot) = ORIGINAL_PLAYER_REF.lock()
+        && slot.is_none()
+    {
+        *slot = Some(old_ref);
+    }
+    if !crate::pedpool::change_player_ped_to(image, target) {
+        return format!("the game refused the switch to the ped {dist:.0} m away");
+    }
+    if crate::pedpool::player_ped_ref(image) != Some(target_ref) {
+        return "switch returned, but the player ped did not change".to_owned();
+    }
+    park_ped(image, old_ref);
+    let msg = format!("Now controlling the ped {dist:.0} m away (was {old_ref:X?})");
+    crate::scan::log(&format!("wardrobe: {msg}"));
+    notify(msg.clone());
+    msg
 }
 
 fn handle_restore_original_model(image: usize) -> String {

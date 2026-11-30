@@ -166,6 +166,16 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.1
+
+- **Hair renders by default:** the strand-hair shaders now run unless
+  `VICTORY_NO_HAIR=1` is set, so a fresh install no longer shows every ped bald.
+- **Strip takes the top off:** upper/lower body *garment* categories are no
+  longer protected, so Strip leaves only the head, skin and hair.
+- **Switch to nearest ped uses the real switch:** it goes through
+  `CHANGE_PLAYER_PED` and reports when the game refuses, instead of the old
+  model-swap route that never moved the camera.
+
 ## What's new in 0.4.0
 
 - **Money works both ways:** add, take, set and undo on the live wallet through
