@@ -166,6 +166,13 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.6
+
+- **Old launchers can't pin 2/3 any more:** launchers before 0.4.5 send
+  `VICTORY_RENDER_SCALE=0.667` on every launch; the runtime now treats that
+  exact value as the legacy default and renders at full output (1.0), so
+  `hydra-patch.log` shows the 1.0 render-scale patch instead of `0.6668`.
+
 ## What's new in 0.4.5
 
 - **Strip back to the pass that worked:** the bulk garment-table sweep made the

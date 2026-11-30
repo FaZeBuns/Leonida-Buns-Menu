@@ -82,6 +82,12 @@ pub fn asked_render_scale() -> Option<f32> {
     if scale.is_none() {
         eprintln!("VIctory: VICTORY_RENDER_SCALE={spec}: expected 0.5 to 1.0");
     }
+    // 0.667 is the old launcher profile's value. Launchers before 0.4.5 send it
+    // on every launch, which pinned the title to an upscaled 2/3 buffer; treat
+    // it as the full-output default unless the user asks for 0.6/0.5.
+    if scale == Some(2.0 / 3.0) || scale.is_some_and(|s| (s - 0.667).abs() < 0.001) {
+        return Some(1.0);
+    }
     scale
 }
 
