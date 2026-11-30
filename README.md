@@ -166,6 +166,18 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.4
+
+- **Strip uses FurrVI's garment table:** the 7,084 item hashes FurrVI's
+  `clothing_data` classifies as garments are now the strip list, removed a
+  batch per tick after the slot pass, so items the slot reader missed (the
+  crop top) are taken off too.
+- **No crash when Strip is turned off:** the strip watch stops before the game
+  rebuilds the outfit, and only the ped's own saved outfit is re-applied.
+- **Hair is opt-in again:** `VICTORY_HAIR=1` renders strand hair, which some
+  programs translate imperfectly (see-through hair); without it peds are bald
+  but never transparent.
+
 ## What's new in 0.4.3
 
 - **Strip keeps itself stripped:** a stripped ped is checked every tick and

@@ -28,6 +28,7 @@ pub mod keys;
 pub mod menu;
 pub mod money;
 pub mod emotes;
+pub mod garments;
 pub mod native_ids;
 pub mod natives;
 pub mod shvi_cmd;

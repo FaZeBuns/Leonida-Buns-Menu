@@ -146,9 +146,10 @@ fn hair_strands(container: &[u8]) -> bool {
         b"CS_CullMaskPass",
         b"CS_LodBlend",
     ];
-    // Hair runs by default: skipping these shaders is what made every ped
-    // render bald. `VICTORY_NO_HAIR` restores the old behaviour.
-    if *RUN.get_or_init(|| std::env::var_os("VICTORY_NO_HAIR").is_none()) {
+    // Opt-in again: some of these programs do not translate, and running them
+    // by default gave see-through hair. `VICTORY_HAIR=1` runs them (hair
+    // instead of bald peds, with those translation artefacts).
+    if *RUN.get_or_init(|| std::env::var_os("VICTORY_HAIR").is_none()) {
         return false;
     }
     const END: &[u8] = b"_Wrapped";

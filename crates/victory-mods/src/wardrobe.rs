@@ -1003,24 +1003,30 @@ fn handle_reset_outfit(image: usize) -> String {
     let Some(ped_guid) = guid_of(image, ped) else {
         return "could not resolve player ped ref".to_owned();
     };
-    let mut args = [ped_guid[0], ped_guid[1]];
-    invoke_slots(image, RESET_PED_OUTFIT_RVA, &mut args, 1);
-
-    if let Ok(mut st) = state().lock() {
-        refresh_readouts(image, ped, &mut st);
-        // Re-apply saved outfit (or the ped's first valid preset outfit) via all
-        // known appliers to actively rebuild body + clothing slots.
-        let restore_hash = st
-            .saved_outfit_hash
-            .or_else(|| st.outfits.first().copied());
-        if let Some(outfit) = restore_hash {
-            apply_outfit_hash(image, ped_guid, outfit);
-        }
+    // Stop the strip watch BEFORE the game rebuilds the outfit: removing a
+    // garment while the restore is rebuilding the ped crashed the game.
+    let saved_outfit = if let Ok(mut st) = state().lock() {
         st.stripped = false;
         st.remove_cursor = 0;
-        if let Ok(mut w) = STRIP_WATCH.lock() {
-            *w = None;
-        }
+        st.saved_outfit_hash
+    } else {
+        None
+    };
+    if let Ok(mut w) = STRIP_WATCH.lock() {
+        *w = None;
+    }
+    if let Ok(mut c) = STRIP_CURSOR.lock() {
+        *c = 0;
+    }
+
+    let mut args = [ped_guid[0], ped_guid[1]];
+    invoke_slots(image, RESET_PED_OUTFIT_RVA, &mut args, 1);
+    // Only the outfit this ped wore before the strip is safe to re-apply; an
+    // arbitrary table entry can belong to another model.
+    if let Some(outfit) = saved_outfit {
+        apply_outfit_hash(image, ped_guid, outfit);
+    }
+    if let Ok(mut st) = state().lock() {
         refresh_readouts(image, ped, &mut st);
     }
     menu::global().set_toggle("wardrobe.strip", false);
@@ -1070,6 +1076,9 @@ fn handle_strip_toggle(image: usize, strip: bool) -> String {
     if let Ok(mut w) = STRIP_WATCH.lock() {
         *w = None;
     }
+    if let Ok(mut c) = STRIP_CURSOR.lock() {
+        *c = 0;
+    }
     refresh_readouts(image, ped, &mut st);
 
     // Read back after the passes: anything still worn is an item the game
@@ -1092,6 +1101,8 @@ fn handle_strip_toggle(image: usize, strip: bool) -> String {
 
 /// The last re-strip attempt: when, and the item set seen then.
 static STRIP_WATCH: Mutex<Option<(std::time::Instant, Vec<u32>)>> = Mutex::new(None);
+/// How far through FurrVI's garment table the strip sweep has got.
+static STRIP_CURSOR: Mutex<usize> = Mutex::new(0);
 
 /// Re-strips garments the game puts back on a stripped ped (a ped rebuild after
 /// moving re-applies the outfit, which is why the top came back). Runs every
@@ -1103,6 +1114,25 @@ pub fn poll_strip(image: usize) {
     let Some(ped) = player_ped(image) else {
         return;
     };
+    let Some(ped_guid) = guid_of(image, ped) else {
+        return;
+    };
+    // FurrVI's route: sweep its garment table and remove every garment hash,
+    // a batch per tick, so nothing the slot reader missed is left on.
+    let start = match STRIP_CURSOR.lock() {
+        Ok(mut c) => {
+            let start = *c;
+            *c = (start + 96).min(crate::garments::GARMENTS.len());
+            start
+        }
+        Err(_) => return,
+    };
+    if start < crate::garments::GARMENTS.len() {
+        for &hash in &crate::garments::GARMENTS[start..(start + 96).min(crate::garments::GARMENTS.len())] {
+            remove_clothing_item(image, ped_guid, hash);
+        }
+        return;
+    }
     let worn = read_worn_items(image, ped);
     if worn.is_empty() {
         if let Ok(mut w) = STRIP_WATCH.lock() {
@@ -1122,9 +1152,6 @@ pub fn poll_strip(image: usize) {
         }
         *w = Some((std::time::Instant::now(), worn.clone()));
     }
-    let Some(ped_guid) = guid_of(image, ped) else {
-        return;
-    };
     for &hash in &worn {
         remove_clothing_item(image, ped_guid, hash);
     }
