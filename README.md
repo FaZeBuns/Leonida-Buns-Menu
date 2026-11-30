@@ -144,8 +144,7 @@ menu has its own keyboard and controller navigation.
    and put it anywhere you like, such as your Desktop.
 2. Run it. The launcher shows the animated Buns Menu banner, keybinds and the
    current install state, including the Hydra settings status.
-3. Press **SETUP** once, then select the folder that directly contains
-   `game_scarlett_master.exe`. The launcher downloads the runtime and Agility SDK
+3. Press **SETUP** once, then select the folder. The launcher downloads the runtime and Agility SDK
    and marks each row **READY**.
 4. Press **PLAY**. The launcher closes and the game starts with the menu loaded.
    Press **F1** or **F8** in game.
