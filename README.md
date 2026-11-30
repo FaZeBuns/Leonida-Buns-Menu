@@ -166,6 +166,13 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.7
+
+- **Fixed the launch crash:** forcing the render scale to 1.0 at 4K made the
+  title hit a breakpoint at `title+0x2219650` a few seconds in. The scale is
+  back to what the environment asks for (launcher profile 0.667); 0.75 works as
+  a middle ground via `VICTORY_RENDER_SCALE=0.75`.
+
 ## What's new in 0.4.6
 
 - **Old launchers can't pin 2/3 any more:** launchers before 0.4.5 send

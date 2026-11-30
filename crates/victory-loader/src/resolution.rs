@@ -73,20 +73,14 @@ pub fn parse_output(spec: &str) -> Option<(u32, u32)> {
 /// (+0x94, max(2/3, scale)) stays at 2/3. `None` if unset or out of range
 /// (said why).
 pub fn asked_render_scale() -> Option<f32> {
-    // Full-output rendering by default (Series X quality); without it the
-    // title renders at 2/3 and upscales, which reads as soft 1080p-ish 4K.
-    let Ok(spec) = std::env::var("VICTORY_RENDER_SCALE") else {
-        return Some(1.0);
-    };
+    // 1.0 at 4K crashes this title build (breakpoint at title+0x2219650, ~3 s
+    // in), so the scale is only what the environment asks for; 0.667 (the
+    // launcher profile) renders 2/3 and upscales. Quality over stability is
+    // not a trade this build can make yet.
+    let spec = std::env::var("VICTORY_RENDER_SCALE").ok()?;
     let scale = parse_render_scale(&spec);
     if scale.is_none() {
         eprintln!("VIctory: VICTORY_RENDER_SCALE={spec}: expected 0.5 to 1.0");
-    }
-    // 0.667 is the old launcher profile's value. Launchers before 0.4.5 send it
-    // on every launch, which pinned the title to an upscaled 2/3 buffer; treat
-    // it as the full-output default unless the user asks for 0.6/0.5.
-    if scale == Some(2.0 / 3.0) || scale.is_some_and(|s| (s - 0.667).abs() < 0.001) {
-        return Some(1.0);
     }
     scale
 }

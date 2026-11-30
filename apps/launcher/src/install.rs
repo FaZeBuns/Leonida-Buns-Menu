@@ -86,7 +86,7 @@ const HYDRA_PROFILE: &[(&str, &str)] = &[
     ("VICTORY_KBM_GTA", "1"),
     ("VICTORY_FRAME_INTERVAL_MS", "0"),
     ("VICTORY_OUTPUT", "3840x2160"),
-    ("VICTORY_RENDER_SCALE", "1.0"),
+    ("VICTORY_RENDER_SCALE", "0.667"),
 ];
 
 /// Downloads the two files the runtime needs. Both are replaced atomically, so
