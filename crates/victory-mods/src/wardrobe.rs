@@ -29,6 +29,10 @@ const GET_PLAYER_INDEX_RVA: usize = 0x0450_1320;
 const GET_PLAYER_CHAR_HASH_RVA: usize = 0x0450_0A90;
 /// `SET_PLAYER_MODEL(playerIdx, modelKey64, bool p2)` -> `[3 -> 0]`.
 const SET_PLAYER_MODEL_RVA: usize = 0x044F_CDC0;
+/// `_0x19029EC4DFC9512D(playerIdx, characterHash)` -> `[2 -> 0]`. Records the
+/// requested player character in the engine's character manager (the live
+/// sibling of `SET_PLAYER_MODEL`'s abandoned request list).
+const SET_PLAYER_CHARACTER_RVA: usize = 0x0450_5720;
 /// `IS_MODEL_VALID(modelKey64)` -> `[1 -> 1]`.
 const IS_MODEL_VALID_RVA: usize = 0x0445_F9B0;
 /// `IS_MODEL_A_PED(modelKey64)` -> `[1 -> 1]`.
@@ -217,6 +221,18 @@ struct PendingCharacterSwap {
 
 static PENDING_CHARACTER_SWAP: Mutex<Option<PendingCharacterSwap>> = Mutex::new(None);
 
+/// A character switch the engine has been asked for, waiting to be confirmed
+/// by `VI_GET_PLAYER_CHARACTER_HASH`.
+struct PendingCharacterChange {
+    label: String,
+    char_hash: u32,
+    deadline: Instant,
+    next_check: Instant,
+    fallback_started: bool,
+}
+
+static PENDING_CHARACTER_CHANGE: Mutex<Option<PendingCharacterChange>> = Mutex::new(None);
+
 struct WardrobeState {
     original_model_key: Option<u64>,
     original_model_hash: Option<u32>,
@@ -359,8 +375,10 @@ pub fn script_thread_tick(image: usize) {
         return;
     }
 
-    // 1. Advance any in-flight asynchronous `SET_PLAYER_MODEL` request, and
-    //    resolve a story-character swap that is waiting for its spawned ped.
+    // 1. Advance a requested character switch, then any in-flight asynchronous
+    //    `SET_PLAYER_MODEL` request, and resolve a story-character swap that is
+    //    waiting for its spawned ped.
+    step_pending_character_change(image);
     step_pending_character_swap(image);
     step_pending_model_swap(image);
 
@@ -1248,6 +1266,104 @@ fn step_pending_model_swap(image: usize) {
 }
 
 fn handle_swap_character(image: usize, ch: &'static CharacterEntry) -> String {
+    // The engine's character manager is the only live route: `SET_PLAYER_MODEL`
+    // writes to a request list this build never reads. Ask for the character,
+    // then confirm it through `VI_GET_PLAYER_CHARACTER_HASH`.
+    let before = player_character_hash(image);
+    set_player_character(image, ch.perschar_hash);
+    let after = player_character_hash(image);
+    crate::scan::log(&format!(
+        "wardrobe: character hash before {} after {} (target {:08X})",
+        before.map(|h| format!("{h:08X}")).unwrap_or_else(|| "none".to_owned()),
+        after.map(|h| format!("{h:08X}")).unwrap_or_else(|| "none".to_owned()),
+        ch.perschar_hash
+    ));
+    if after == Some(ch.perschar_hash) && before != after {
+        let msg = format!("switched player character to {}", ch.label);
+        crate::scan::log(&format!("wardrobe: {msg}"));
+        notify(msg.clone());
+        return msg;
+    }
+    if let Ok(mut slot) = PENDING_CHARACTER_CHANGE.lock() {
+        *slot = Some(PendingCharacterChange {
+            label: ch.label.to_owned(),
+            char_hash: ch.perschar_hash,
+            deadline: Instant::now() + Duration::from_secs(12),
+            next_check: Instant::now() + Duration::from_millis(250),
+            fallback_started: false,
+        });
+    }
+    let msg = format!("asked the engine to switch to {} — waiting...", ch.label);
+    notify(msg.clone());
+    msg
+}
+
+fn player_character_hash(image: usize) -> Option<u32> {
+    let mut idx_args = [];
+    let player_idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0];
+    let mut args = [player_idx];
+    let hash = invoke_slots(image, GET_PLAYER_CHAR_HASH_RVA, &mut args, 1)[0] as u32;
+    (hash != 0).then_some(hash)
+}
+
+fn set_player_character(image: usize, char_hash: u32) {
+    let mut idx_args = [];
+    let player_idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
+    let mut args = [u64::from(player_idx), u64::from(char_hash)];
+    invoke_slots(image, SET_PLAYER_CHARACTER_RVA, &mut args, 0);
+    crate::scan::log(&format!(
+        "wardrobe: SET_PLAYER_CHARACTER(idx={player_idx}, char=0x{char_hash:08X})"
+    ));
+}
+
+fn step_pending_character_change(image: usize) {
+    let pending = match PENDING_CHARACTER_CHANGE.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(_) => None,
+    };
+    let Some(mut pending) = pending else {
+        return;
+    };
+
+    let now = Instant::now();
+    if now < pending.next_check {
+        if let Ok(mut slot) = PENDING_CHARACTER_CHANGE.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    pending.next_check = now + Duration::from_millis(250);
+
+    if let Some(hash) = player_character_hash(image).filter(|&h| h == pending.char_hash) {
+        let msg = format!("switched player character to {} (character {hash:08X})", pending.label);
+        crate::scan::log(&format!("wardrobe: {msg}"));
+        menu::set_readout("wardrobe.status", msg.clone());
+        notify(msg);
+        return;
+    }
+
+    if now >= pending.deadline && !pending.fallback_started {
+        crate::scan::log(&format!(
+            "wardrobe: character request for '{}' did not apply in 12 s; trying the model path",
+            pending.label
+        ));
+        pending.fallback_started = true;
+        if let Some(ch) = character_by_label(&pending.label) {
+            let msg = begin_character_model_swap(image, ch);
+            menu::set_readout("wardrobe.status", msg.clone());
+            notify(msg);
+        }
+        return;
+    }
+
+    if let Ok(mut slot) = PENDING_CHARACTER_CHANGE.lock() {
+        *slot = Some(pending);
+    }
+}
+
+/// The model-key route kept as a timeout fallback for a character the engine's
+/// character manager refuses.
+fn begin_character_model_swap(image: usize, ch: &'static CharacterEntry) -> String {
     let Some(model_value) = perschar_model_key(image, ch.perschar_hash) else {
         return format!("{} has no resolved model hash right now", ch.label);
     };

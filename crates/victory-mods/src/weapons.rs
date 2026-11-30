@@ -204,13 +204,13 @@ fn queue(request: Request) {
 
 /// Runs queued weapon actions and the infinite-clip hold strictly on the
 /// genuine idle game script thread (`scriptvm::maybe_tick`).
-pub fn script_thread_tick(image: usize) {
+pub fn script_thread_tick(image: usize, thread: usize) {
     if image == 0 {
         return;
     }
 
     hold_infinite_clip(image);
-    step_collection_scan(image);
+    step_collection_scan(image, thread);
 
     if !PENDING_FLAG.swap(false, Ordering::AcqRel) {
         return;
@@ -224,8 +224,8 @@ pub fn script_thread_tick(image: usize) {
     };
 
     let msg = match request {
-        Request::GiveSelected => give_selected(image),
-        Request::GiveFull => start_collection_scan(image),
+        Request::GiveSelected => give_selected(image, thread),
+        Request::GiveFull => start_collection_scan(image, thread),
         Request::Refill => refill(image),
         Request::FillClip => fill_clip(image),
         Request::RemoveAmmo => remove_ammo(image),
@@ -265,33 +265,50 @@ fn inventory_ped_ref(image: usize) -> Option<[u64; 2]> {
     player_ped_ref(image).or_else(|| player_guid(image))
 }
 
-fn give_selected(image: usize) -> String {
+fn give_selected(image: usize, thread: usize) -> String {
     let Some(label) = menu::global().choice("weapons.collection") else {
         return "no loadout selected".to_owned();
     };
     let Some(entry) = COLLECTIONS.iter().find(|c| c.label == label) else {
         return "no loadout selected".to_owned();
     };
-    give_collection(image, entry.hash, entry.label)
+    give_collection(image, thread, entry.hash, entry.label)
 }
 
-fn give_collection(image: usize, collection: u32, label: &str) -> String {
-    if !give_collection_now(image, collection, label) {
+fn give_collection(image: usize, thread: usize, collection: u32, label: &str) -> String {
+    if !give_collection_now(image, thread, collection, label) {
         return "no player ped yet".to_owned();
     }
     format!("gave {label} — weapons arrive over a few seconds")
 }
 
-/// Sends one collection to the game. Returns false when there is no ped ref.
-fn give_collection_now(image: usize, collection: u32, label: &str) -> bool {
+/// Sends one collection to the game through the script VM, falling back to a
+/// direct handler call when the script wrapper is unavailable. Returns false
+/// when there is no ped ref.
+fn give_collection_now(image: usize, thread: usize, collection: u32, label: &str) -> bool {
     let Some(guid) = inventory_ped_ref(image) else {
         return false;
     };
-    let mut args = [guid[0], guid[1], collection as u64, LOADOUT_REASON];
-    invoke_slots(image, GIVE_WEAPON_COLLECTION_RVA, &mut args, 0);
+    let mut via = "direct";
+    match crate::scriptvm::give_weapon_collection(
+        image,
+        thread,
+        guid,
+        collection,
+        LOADOUT_REASON as u32,
+    ) {
+        Ok(()) => via = "scriptvm",
+        Err(err) => crate::scan::log(&format!(
+            "weapons: script wrapper failed for '{label}': {err}; calling the handler directly"
+        )),
+    }
+    if via == "direct" {
+        let mut args = [guid[0], guid[1], collection as u64, LOADOUT_REASON];
+        invoke_slots(image, GIVE_WEAPON_COLLECTION_RVA, &mut args, 0);
+    }
     crate::scan::log(&format!(
-        "weapons: collection '{}' (0x{collection:08X}) on {:016x}:{:016x}",
-        label, guid[0], guid[1]
+        "weapons: collection '{label}' (0x{collection:08X}) on {:016x}:{:016x} via {via}",
+        guid[0], guid[1]
     ));
     true
 }
@@ -313,12 +330,12 @@ fn carried_weapon_count(image: usize) -> u32 {
 /// The default collection is not the full one. The reference trainer proves
 /// collections work in game by applying each and counting the weapons that
 /// follow, so do the same here and finish on the largest one found.
-fn start_collection_scan(image: usize) -> String {
+fn start_collection_scan(image: usize, thread: usize) -> String {
     if inventory_ped_ref(image).is_none() {
         return "no player ped yet".to_owned();
     }
     let first = SCAN_ORDER[0];
-    give_collection_now(image, COLLECTIONS[first].hash, COLLECTIONS[first].label);
+    give_collection_now(image, thread, COLLECTIONS[first].hash, COLLECTIONS[first].label);
     if let Ok(mut scan) = SCAN.lock() {
         *scan = Some(CollectionScan {
             next: 1,
@@ -335,7 +352,7 @@ fn start_collection_scan(image: usize) -> String {
     msg
 }
 
-fn step_collection_scan(image: usize) {
+fn step_collection_scan(image: usize, thread: usize) {
     let mut scan = match SCAN.lock() {
         Ok(mut slot) => slot.take(),
         Err(_) => None,
@@ -364,7 +381,7 @@ fn step_collection_scan(image: usize) {
     if scan.next < SCAN_ORDER.len() {
         let idx = SCAN_ORDER[scan.next];
         let entry = &COLLECTIONS[idx];
-        give_collection_now(image, entry.hash, entry.label);
+        give_collection_now(image, thread, entry.hash, entry.label);
         scan.next += 1;
         scan.next_at = Instant::now() + SCAN_STEP;
         let msg = format!(
@@ -382,7 +399,7 @@ fn step_collection_scan(image: usize) {
 
     let (best_idx, best_count) = scan.best.unwrap_or((SCAN_ORDER[0], 0));
     let best = &COLLECTIONS[best_idx];
-    give_collection_now(image, best.hash, best.label);
+    give_collection_now(image, thread, best.hash, best.label);
     let msg = if best_count > 0 {
         format!(
             "gave {} — {best_count} known weapons carried (loadout settles now)",

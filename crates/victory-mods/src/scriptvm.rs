@@ -85,6 +85,10 @@ const OBJECT_WRAPPER_OFFSET: u32 = 0x1BE38;
 const VEHICLE_TASK_TYPE: u32 = 0x0AFA;
 /// `VI_CREATE_VEHICLE_ASYNC` native handler offset relative to `script_native_base`.
 const CREATE_VEHICLE_ASYNC_RVA: u32 = 0x04A8_0260;
+/// `_GIVE_WEAPON_COLLECTION_TO_PED` native handler offset. Called through the
+/// game's own script wrapper so the inventory grant runs inside a real script
+/// program (a direct call from the tick is silently ignored by the engine).
+const GIVE_COLLECTION_RVA: u32 = 0x04A8_7EA0;
 
 /// Program struct offsets (`vi_script.h`).
 const PROG_NAME_HASH: usize = 0x10;
@@ -177,7 +181,7 @@ static EPOCH: OnceLock<Instant> = OnceLock::new();
 /// Keep installed hooks alive for the lifetime of the process.
 static HOOKS: OnceLock<(Hook, Hook)> = OnceLock::new();
 static PROGRAMS: OnceLock<Mutex<HashMap<u32, usize>>> = OnceLock::new();
-static VEHICLE_STUBS: OnceLock<Mutex<HashMap<usize, (usize, u32)>>> = OnceLock::new();
+static VEHICLE_STUBS: OnceLock<Mutex<HashMap<(usize, u32), (usize, u32)>>> = OnceLock::new();
 
 thread_local! {
     static CALL_DEPTH: Cell<u32> = const { Cell::new(0) };
@@ -440,7 +444,7 @@ fn maybe_tick(thread: usize) {
             step_active_spawns(image, thread, now);
             crate::vehicles::script_thread_tick(image);
             crate::wardrobe::script_thread_tick(image);
-            crate::weapons::script_thread_tick(image);
+            crate::weapons::script_thread_tick(image, thread);
         }
         CURRENT_TICK_THREAD.with(|t| t.set(0));
     }
@@ -549,12 +553,22 @@ pub fn encode_operand_u32(value: u32) -> [u8; 4] {
 /// `VI_CREATE_PED_ASYNC` donor wrapper (`native + 0x18247`). Returns `None` if
 /// the donor bytes do not match verbatim.
 pub fn build_vehicle_wrapper(donor: &[u8]) -> Option<[u8; 35]> {
+    build_native_wrapper(donor, CREATE_VEHICLE_ASYNC_RVA)
+}
+
+/// Synthesizes the same 35-byte wrapper pointing at another synchronous native
+/// handler. The donor's closed task type is kept: the wrapped native ignores it.
+pub fn build_give_wrapper(donor: &[u8]) -> Option<[u8; 35]> {
+    build_native_wrapper(donor, GIVE_COLLECTION_RVA)
+}
+
+fn build_native_wrapper(donor: &[u8], native_rva: u32) -> Option<[u8; 35]> {
     if donor != PED_WRAPPER_DONOR {
         return None;
     }
     let mut bytes = PED_WRAPPER_DONOR;
     bytes[19 + 2..19 + 6].copy_from_slice(&encode_operand_u32(VEHICLE_TASK_TYPE));
-    bytes[25 + 2..25 + 6].copy_from_slice(&encode_operand_u32(CREATE_VEHICLE_ASYNC_RVA));
+    bytes[25 + 2..25 + 6].copy_from_slice(&encode_operand_u32(native_rva));
     Some(bytes)
 }
 
@@ -562,7 +576,7 @@ pub fn build_vehicle_wrapper(donor: &[u8]) -> Option<[u8; 35]> {
 /// synthesized 35-byte vehicle wrapper within `+u32::MAX` of `program.code`
 /// without touching any existing game bytecode.
 #[cfg(windows)]
-fn resolve_vehicle_wrapper_offset(program: usize) -> Result<u32, &'static str> {
+fn resolve_wrapper_offset(program: usize, native_rva: u32) -> Result<u32, &'static str> {
     use windows_sys::Win32::System::Memory::{
         MEM_COMMIT, MEM_FREE, MEM_RELEASE, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_READONLY,
         PAGE_READWRITE, VirtualAlloc, VirtualFree, VirtualProtect, VirtualQuery,
@@ -596,12 +610,12 @@ fn resolve_vehicle_wrapper_offset(program: usize) -> Result<u32, &'static str> {
     if !player::read_raw(code + PED_WRAPPER_OFFSET as usize, &mut donor) {
         return Err("donor wrapper unreadable");
     }
-    let wrapper = build_vehicle_wrapper(&donor).ok_or("donor wrapper bytes differ")?;
+    let wrapper = build_native_wrapper(&donor, native_rva).ok_or("donor wrapper bytes differ")?;
 
     // Check standalone cache first.
     let cache = VEHICLE_STUBS.get_or_init(|| Mutex::new(HashMap::new()));
     if let Ok(guard) = cache.lock()
-        && let Some(&(cached_code, cached_off)) = guard.get(&program)
+        && let Some(&(cached_code, cached_off)) = guard.get(&(program, native_rva))
         && cached_code == code
     {
         return Ok(cached_off);
@@ -642,10 +656,10 @@ fn resolve_vehicle_wrapper_offset(program: usize) -> Result<u32, &'static str> {
                     if unsafe { VirtualProtect(ptr, PAGE_SIZE, PAGE_READONLY, &mut old) } != 0 {
                         let offset = (addr - code) as u32;
                         if let Ok(mut guard) = cache.lock() {
-                            guard.insert(program, (code, offset));
+                            guard.insert((program, native_rva), (code, offset));
                         }
                         crate::scan::log(&format!(
-                            "scriptvm: standalone vehicle wrapper placed at {addr:#x} (offset {offset:#x})"
+                            "scriptvm: native wrapper 0x{native_rva:08X} placed at {addr:#x} (offset {offset:#x})"
                         ));
                         return Ok(offset);
                     }
@@ -708,7 +722,7 @@ fn resolve_vehicle_wrapper_offset(program: usize) -> Result<u32, &'static str> {
             return Err("could not write vehicle wrapper to tail");
         }
         crate::scan::log(&format!(
-            "scriptvm: vehicle wrapper placed in zero tail at {stub:#x} (offset {:#x})",
+            "scriptvm: native wrapper 0x{native_rva:08X} placed in zero tail at {stub:#x} (offset {:#x})",
             stub - code
         ));
     }
@@ -717,7 +731,7 @@ fn resolve_vehicle_wrapper_offset(program: usize) -> Result<u32, &'static str> {
 }
 
 #[cfg(not(windows))]
-fn resolve_vehicle_wrapper_offset(_program: usize) -> Result<u32, &'static str> {
+fn resolve_wrapper_offset(_program: usize, _native_rva: u32) -> Result<u32, &'static str> {
     Err("Windows only")
 }
 
@@ -792,6 +806,35 @@ fn call_script_in_heap2(
     _ret: &mut [u64],
 ) -> Result<(), &'static str> {
     Err("Windows only")
+}
+
+/// Hands a weapon collection to a ped through the game's own `native` script
+/// wrapper. The collection native only takes effect when it runs inside a
+/// script program; a direct handler call from the tick is silently ignored.
+pub fn give_weapon_collection(
+    image: usize,
+    thread: usize,
+    ped: [u64; 2],
+    collection: u32,
+    reason: u32,
+) -> Result<(), String> {
+    let program = NATIVE_PROGRAM.load(Ordering::Acquire);
+    if program == 0 {
+        return Err("native script program is not linked yet".to_owned());
+    }
+    let offset = resolve_wrapper_offset(program, GIVE_COLLECTION_RVA).map_err(str::to_owned)?;
+    let mut args = [0u64; 13];
+    args[0] = ped[0];
+    args[1] = ped[1];
+    args[2] = u64::from(collection);
+    args[3] = u64::from(reason);
+    let mut ret = [0u64; 1];
+    call_script_in_heap2(image, thread, program, offset, &args, &mut ret).map_err(str::to_owned)?;
+    crate::scan::log(&format!(
+        "scriptvm: give collection 0x{collection:08X} through the script VM (offset {offset:#x}, ret {:#x})",
+        ret[0]
+    ));
+    Ok(())
 }
 
 /// Strong table-2 GC handle pool (`0x381A110` / `0x205D410`).
@@ -1086,7 +1129,7 @@ fn attempt_dispatch(image: usize, thread: usize, active: &mut ActiveSpawn, now: 
 
     let mut ret = [0u64; 1];
     let call_res = match active.kind {
-        SpawnKind::Vehicle { .. } => match resolve_vehicle_wrapper_offset(program) {
+        SpawnKind::Vehicle { .. } => match resolve_wrapper_offset(program, CREATE_VEHICLE_ASYNC_RVA) {
             Ok(offset) => {
                 let args = build_vehicle_spawn_args(active.model_key, active.pos, active.heading_rad);
                 call_script_in_heap2(image, thread, program, offset, &args, &mut ret)
