@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use crate::menu::{self, Entry, Page};
 use crate::pedpool::{
-    POOL_RVA, entity_model_hash, entity_model_key, entity_model_key_raw, entity_world_pos_raw,
-    guid_of, invoke_slots, live_pool_items, notify, player_ped, player_spawn_pose,
-    warp_entity_ref_no_offset,
+    POOL_RVA, entity_model_hash, entity_model_key, entity_model_key_raw, entity_model_key_ref,
+    entity_world_pos_raw, guid_of, invoke_slots, live_pool_items, notify, player_ped,
+    player_spawn_pose, warp_entity_ref_no_offset,
 };
 use crate::player;
 use crate::scriptvm::{SpawnKind, start_spawn};
@@ -1260,6 +1260,11 @@ fn handle_swap_character(image: usize, ch: &'static CharacterEntry) -> String {
     // Use a live ped of that character to read its real 64-bit model key; the
     // hash alone cannot be validated or streamed.
     let model_hash = model_value as u32;
+    // The persistent-character table can give us the character's live ped ref
+    // directly; its model key is the exact 64-bit key SET_PLAYER_MODEL wants.
+    if let Some(key) = perschar_live_model_key(image, ch.perschar_hash) {
+        return begin_model_swap(image, ch.label.to_owned(), key, Some(model_hash));
+    }
     if let Some(key) = find_ped_model_key(image, model_hash) {
         return begin_model_swap(image, ch.label.to_owned(), key, Some(model_hash));
     }
@@ -1278,6 +1283,33 @@ fn handle_swap_character(image: usize, ch: &'static CharacterEntry) -> String {
     let msg = format!("{spawn_msg}; changing model once {} is in the world", ch.label);
     notify(msg.clone());
     msg
+}
+
+/// Returns the full model key of a persistent character's live ped. If the
+/// character has no ped yet, force-spawn it once; the key is all we need.
+fn perschar_live_model_key(image: usize, char_hash: u32) -> Option<u64> {
+    let mut c_args = [char_hash as u64];
+    let pc = invoke_slots(image, CREATE_PERSCHAR_RVA, &mut c_args, 2);
+    if pc[0] == 0 && pc[1] == 0 {
+        return None;
+    }
+    let mut v_args = [pc[0], pc[1]];
+    if (invoke_slots(image, IS_PERSCHAR_VALID_RVA, &mut v_args, 1)[0] & 0xFF) == 0 {
+        return None;
+    }
+
+    let mut p_args = [pc[0], pc[1]];
+    let mut ped = invoke_slots(image, GET_PERSCHAR_PED_RVA, &mut p_args, 2);
+    if ped[0] == 0 && ped[1] == 0 {
+        let mut f_args = [pc[0], pc[1]];
+        invoke_slots(image, FORCE_SPAWN_PERSCHAR_RVA, &mut f_args, 2);
+        let mut p_args = [pc[0], pc[1]];
+        ped = invoke_slots(image, GET_PERSCHAR_PED_RVA, &mut p_args, 2);
+    }
+    if ped[0] == 0 && ped[1] == 0 {
+        return None;
+    }
+    entity_model_key_ref(image, [ped[0], ped[1]])
 }
 
 /// Finds a live ped of the given 32-bit model hash and returns its full model
