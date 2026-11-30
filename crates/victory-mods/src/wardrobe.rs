@@ -638,6 +638,8 @@ const PROTECTED_BODY_CATEGORIES: &[&str] = &[
     "head",
     "face",
     "body",
+    "bodies_upper",
+    "bodies_lower",
     "skin",
     "arms",
     "hands",
