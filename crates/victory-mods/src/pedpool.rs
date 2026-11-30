@@ -1718,6 +1718,9 @@ fn teleport_test(image: usize, entry: usize, distance: f32) {
 /// rebuilt while the world streams, so an address saved before a teleport can be
 /// stale a second later while the same ped still exists somewhere else.
 /// The local player's ped, straight from the engine's own global.
+/// `PLAYER_PED_ID()` -> `[0 -> 2]` (Ped).
+const PLAYER_PED_ID_RVA: usize = 0x0450_4480;
+
 pub(crate) fn player_ped(image: usize) -> Option<usize> {
     let ped = u64_at(image + PLAYER_PED_RVA)? as usize;
     (ped != 0 && ped > 0x1_0000).then_some(ped)
@@ -2457,6 +2460,14 @@ pub(crate) fn entity_model_hash(entity: usize) -> Option<u32> {
     }
     let hash = u32_at(model_info + 0x68)?;
     (hash != 0).then_some(hash)
+}
+
+/// The player's ped script reference straight from the game, the same form the
+/// shipped scripts pass to inventory/weapon natives.
+pub(crate) fn player_ped_ref(image: usize) -> Option<[u64; 2]> {
+    let mut args = [];
+    let r = invoke_slots(image, PLAYER_PED_ID_RVA, &mut args, 2);
+    (r[0] != 0 || r[1] != 0).then_some([r[0], r[1]])
 }
 
 /// Reads an entity's 64-bit model key from its 16-byte script reference.

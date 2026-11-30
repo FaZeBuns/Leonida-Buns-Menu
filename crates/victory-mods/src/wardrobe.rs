@@ -33,6 +33,8 @@ const SET_PLAYER_MODEL_RVA: usize = 0x044F_CDC0;
 const IS_MODEL_VALID_RVA: usize = 0x0445_F9B0;
 /// `IS_MODEL_A_PED(modelKey64)` -> `[1 -> 1]`.
 const IS_MODEL_A_PED_RVA: usize = 0x0446_04E0;
+/// `IS_PED_MODEL(ped, modelHash)` -> `[3 -> 1]`.
+const IS_PED_MODEL_RVA: usize = 0x04BD_11A0;
 /// `REQUEST_MODEL(modelKey64, bool p1)` -> `[2 -> 0]`.
 const REQUEST_MODEL_RVA: usize = 0x0446_1060;
 /// `HAS_MODEL_LOADED(modelKey64)` -> `[1 -> 1]`.
@@ -203,6 +205,18 @@ struct PendingModelSwap {
     attempts: u8,
 }
 
+/// A "become this character" request whose 64-bit model key is not exposed by
+/// `_GET_PERSCHAR_MODEL_NAME` (that native returns a 32-bit model hash). We
+/// spawn the character, wait for its ped, and use the ped's real key.
+struct PendingCharacterSwap {
+    label: String,
+    model_hash: u32,
+    deadline: Instant,
+    next_check: Instant,
+}
+
+static PENDING_CHARACTER_SWAP: Mutex<Option<PendingCharacterSwap>> = Mutex::new(None);
+
 struct WardrobeState {
     original_model_key: Option<u64>,
     original_model_hash: Option<u32>,
@@ -345,7 +359,9 @@ pub fn script_thread_tick(image: usize) {
         return;
     }
 
-    // 1. Advance any in-flight asynchronous `SET_PLAYER_MODEL` request.
+    // 1. Advance any in-flight asynchronous `SET_PLAYER_MODEL` request, and
+    //    resolve a story-character swap that is waiting for its spawned ped.
+    step_pending_character_swap(image);
     step_pending_model_swap(image);
 
     // 2. Process one queued menu request if present.
@@ -1113,26 +1129,30 @@ fn begin_model_swap(
 }
 
 fn apply_player_model(image: usize, model_key: u64, model_hash: Option<u32>, attempt: u8) {
-    // Try the documented 32-bit hash first; if the engine keeps the old model,
-    // later attempts fall back to the full 64-bit key.
+    // Model natives take the full 64-bit key in this build (the generated
+    // wrapper only looks 32-bit because it types models as Hash). Try the key
+    // first; the hash is the fallback for the rare case where only that is
+    // known.
     let value = if model_key == 0 {
         u64::from(model_hash.unwrap_or(0))
     } else if attempt < 2 {
-        model_hash.map(u64::from).filter(|v| *v != 0).unwrap_or(model_key)
-    } else {
         model_key
+    } else {
+        model_hash.map(u64::from).filter(|v| *v != 0).unwrap_or(model_key)
     };
     if value == 0 {
         return;
     }
     let mut idx_args = [];
     let player_idx = invoke_slots(image, GET_PLAYER_INDEX_RVA, &mut idx_args, 1)[0] as u32;
-    // The third argument is false in every known working call; passing true
-    // queued the swap without the engine ever applying it.
-    let mut set_args = [player_idx as u64, value, 0];
+    // The reference trainer sends false; the old code's true was only ever
+    // tried with an invalid hash. Keep false for the first attempts and use
+    // true as the last fallback so both interpretations are covered.
+    let flag = u64::from(attempt >= 2);
+    let mut set_args = [player_idx as u64, value, flag];
     invoke_slots(image, SET_PLAYER_MODEL_RVA, &mut set_args, 0);
     crate::scan::log(&format!(
-        "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, model=0x{value:08X}, flag=0) attempt {}",
+        "wardrobe: SET_PLAYER_MODEL(idx={player_idx}, model=0x{value:016X}, flag={flag}) attempt {}",
         attempt.saturating_add(1)
     ));
 }
@@ -1228,18 +1248,124 @@ fn step_pending_model_swap(image: usize) {
 }
 
 fn handle_swap_character(image: usize, ch: &'static CharacterEntry) -> String {
-    let Some(model_key) = perschar_model_key(image, ch.perschar_hash) else {
+    let Some(model_value) = perschar_model_key(image, ch.perschar_hash) else {
         return format!("{} has no resolved model hash right now", ch.label);
     };
-    // The perschar table exposes the 32-bit model hash, which is exactly what
-    // `SET_PLAYER_MODEL` takes; keep the full value as a fallback if this build
-    // ever returns a 64-bit key here.
-    begin_model_swap(
-        image,
-        ch.label.to_owned(),
-        model_key,
-        Some(model_key as u32),
-    )
+    if crate::pedpool::model_valid_key(image, model_value) {
+        // Some chapters expose the full key here.
+        return begin_model_swap(image, ch.label.to_owned(), model_value, None);
+    }
+
+    // `_GET_PERSCHAR_MODEL_NAME` returns the 32-bit model hash in this build.
+    // Use a live ped of that character to read its real 64-bit model key; the
+    // hash alone cannot be validated or streamed.
+    let model_hash = model_value as u32;
+    if let Some(key) = find_ped_model_key(image, model_hash) {
+        return begin_model_swap(image, ch.label.to_owned(), key, Some(model_hash));
+    }
+
+    // No copy exists yet: spawn the selected character and finish the swap as
+    // soon as its ped shows up.
+    let spawn_msg = handle_spawn_character(image, ch);
+    if let Ok(mut slot) = PENDING_CHARACTER_SWAP.lock() {
+        *slot = Some(PendingCharacterSwap {
+            label: ch.label.to_owned(),
+            model_hash,
+            deadline: Instant::now() + Duration::from_secs(15),
+            next_check: Instant::now(),
+        });
+    }
+    let msg = format!("{spawn_msg}; changing model once {} is in the world", ch.label);
+    notify(msg.clone());
+    msg
+}
+
+/// Finds a live ped of the given 32-bit model hash and returns its full model
+/// key. `IS_PED_MODEL` covers chapters where the model-info hash does not line
+/// up with the perschar model name.
+fn find_ped_model_key(image: usize, model_hash: u32) -> Option<u64> {
+    let player = player_ped(image);
+    let player_pos = player.and_then(|p| entity_world_pos_raw(image, p));
+    for ped in live_pool_items(image, POOL_RVA) {
+        if Some(ped) == player {
+            continue;
+        }
+        let matches = entity_model_hash(ped) == Some(model_hash) || {
+            // `guid_of` is expensive and the guid pool is small; only look up
+            // peds near the player (the spawn point is four metres ahead).
+            let near = player_pos
+                .and_then(|pp| entity_world_pos_raw(image, ped).map(|p| {
+                    ((p[0] - pp[0]).powi(2)
+                        + (p[1] - pp[1]).powi(2)
+                        + (p[2] - pp[2]).powi(2))
+                    .sqrt()
+                        < 25.0
+                }))
+                .unwrap_or(false);
+            if !near {
+                continue;
+            }
+            let Some(guid) = guid_of(image, ped) else {
+                continue;
+            };
+            let mut args = [guid[0], guid[1], model_hash as u64];
+            (invoke_slots(image, IS_PED_MODEL_RVA, &mut args, 1)[0] & 0xFF) != 0
+        };
+        if matches
+            && let Some(key) = entity_model_key_raw(ped)
+            && crate::pedpool::model_valid_key(image, key)
+        {
+            return Some(key);
+        }
+    }
+    None
+}
+
+fn step_pending_character_swap(image: usize) {
+    let pending = match PENDING_CHARACTER_SWAP.lock() {
+        Ok(mut slot) => slot.take(),
+        Err(_) => None,
+    };
+    let Some(mut pending) = pending else {
+        return;
+    };
+
+    let now = Instant::now();
+    let expired = now >= pending.deadline;
+    if !expired && now < pending.next_check {
+        if let Ok(mut slot) = PENDING_CHARACTER_SWAP.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+    pending.next_check = now + Duration::from_millis(500);
+
+    let key = find_ped_model_key(image, pending.model_hash);
+    if key.is_none() && !expired {
+        if let Ok(mut slot) = PENDING_CHARACTER_SWAP.lock() {
+            *slot = Some(pending);
+        }
+        return;
+    }
+
+    let msg = match key {
+        Some(key) => begin_model_swap(
+            image,
+            pending.label.clone(),
+            key,
+            Some(pending.model_hash),
+        ),
+        // Last resort for a character whose ped never appeared: let the engine
+        // try the 32-bit hash on its own.
+        None => begin_model_swap(
+            image,
+            pending.label.clone(),
+            pending.model_hash as u64,
+            Some(pending.model_hash),
+        ),
+    };
+    menu::set_readout("wardrobe.status", msg.clone());
+    notify(msg);
 }
 
 fn handle_swap_nearest_ped(image: usize) -> String {
