@@ -18,8 +18,8 @@ use crate::hooks;
 use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
-/// stays `0.4.8`; the panel and the launcher show `0.4.8.1`.
-pub const VERSION: &str = "0.4.8.1";
+/// stays `0.4.8`; the panel and the launcher show `0.4.8.2`.
+pub const VERSION: &str = "0.4.8.2";
 
 /// What an item is, for navigation and for the renderer's colours.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -341,9 +341,24 @@ impl Menu {
                 tracing::info!(feature = name, on = *value, "menu toggle");
             }
             Entry::Action(name) => {
-                if name == "menu.close" {
-                    self.open = false;
-                    return;
+                match name {
+                    "menu.close" => {
+                        self.open = false;
+                        return;
+                    }
+                    "menu.profile.save" => {
+                        let line = self.save_profile();
+                        self.set_readout("menu.profile.status", line);
+                    }
+                    "menu.profile.load" => {
+                        let line = self.load_profile();
+                        self.set_readout("menu.profile.status", line);
+                    }
+                    "menu.theme.reset" => {
+                        self.reset_theme();
+                        self.set_readout("menu.profile.status", "theme reset to sunset");
+                    }
+                    _ => {}
                 }
                 self.actions.insert(name, true);
                 tracing::info!(action = name, "menu action");
@@ -355,11 +370,75 @@ impl Menu {
 
     /// Where the settings are kept, beside the panel's box position: outside
     /// the build, so a new exe opens with the settings the player left.
-    fn settings_path() -> std::path::PathBuf {
+    fn settings_dir() -> std::path::PathBuf {
         let base = std::env::var_os("LOCALAPPDATA")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        base.join("VIctory").join("menu.cfg")
+        base.join("VIctory")
+    }
+
+    fn settings_path() -> std::path::PathBuf {
+        Self::settings_dir().join("menu.cfg")
+    }
+
+    /// The profile files: one plain-text copy of the settings per slot, kept
+    /// beside `menu.cfg` so they survive a new build. Editing one by hand is
+    /// the same as changing the row in the panel.
+    fn profile_path(&self) -> std::path::PathBuf {
+        let slot = self.choice("menu.profile").unwrap_or("1");
+        Self::settings_dir()
+            .join("profiles")
+            .join(format!("slot{slot}.cfg"))
+    }
+
+    fn save_profile(&mut self) -> String {
+        let path = self.profile_path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let text = self.settings_text();
+        match std::fs::write(&path, text) {
+            Ok(()) => format!("saved {}", path.display()),
+            Err(e) => format!("save failed: {e}"),
+        }
+    }
+
+    fn load_profile(&mut self) -> String {
+        let path = self.profile_path();
+        match std::fs::read_to_string(&path) {
+            Ok(text) => {
+                self.apply_settings(&text);
+                self.dirty = true;
+                format!("loaded {}", path.display())
+            }
+            Err(e) => format!("no profile at {} ({e})", path.display()),
+        }
+    }
+
+    fn reset_theme(&mut self) {
+        for (name, value) in [
+            ("menu.theme", "sunset"),
+            ("menu.color.sel.a", "orange"),
+            ("menu.color.sel.b", "gold"),
+            ("menu.color.edge.a", "pink"),
+            ("menu.color.edge.b", "orange"),
+            ("menu.color.ink", "ink"),
+            ("menu.color.text", "white"),
+            ("menu.font", "bahnschrift"),
+            ("menu.text", "normal"),
+            ("menu.width", "normal"),
+            ("menu.opacity", "glass"),
+        ] {
+            self.set_choice(name, value);
+        }
+        for (name, on) in [
+            ("menu.banner", true),
+            ("menu.border", true),
+            ("menu.particles", true),
+        ] {
+            self.set_toggle(name, on);
+        }
+        self.dirty = true;
     }
 
     /// Every toggle and choice as text, one per line.
@@ -694,6 +773,20 @@ fn label(entry: &Entry) -> String {
         "menu.particles" => "Particles".to_owned(),
         "menu.theme" => "Theme".to_owned(),
         "menu.opacity" => "Opacity".to_owned(),
+        "menu.color.sel.a" => "Highlight A".to_owned(),
+        "menu.color.sel.b" => "Highlight B".to_owned(),
+        "menu.color.edge.a" => "Border A".to_owned(),
+        "menu.color.edge.b" => "Border B".to_owned(),
+        "menu.color.ink" => "Background".to_owned(),
+        "menu.color.text" => "Text".to_owned(),
+        "menu.font" => "Font".to_owned(),
+        "menu.text" => "Text size".to_owned(),
+        "menu.width" => "Menu width".to_owned(),
+        "menu.profile" => "Profile slot".to_owned(),
+        "menu.profile.save" => "Save profile".to_owned(),
+        "menu.profile.load" => "Load profile".to_owned(),
+        "menu.profile.status" => "Profile".to_owned(),
+        "menu.theme.reset" => "Reset theme".to_owned(),
         "menu.close" => "Close panel".to_owned(),
         "box.reset" => "Reset position".to_owned(),
         "aim" => "Model table".to_owned(),
@@ -866,6 +959,23 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("vehicle.enter") => "Puts you in the nearest vehicle's driver seat",
         Entry::Action("vehicle.refresh") => "Looks again for the nearest vehicle right now",
         Entry::Submenu("Overlay") => "The FPS box, notifications and the panel's size",
+        Entry::Submenu("Settings") => "Themes, colours, font, sizes and local profiles",
+        Entry::Submenu("Colors") => "Custom highlight and border colours (Theme: custom)",
+        Entry::Choice("menu.theme") => "A whole palette: sunset, vice, mono or custom",
+        Entry::Choice("menu.color.sel.a") => "Left end of the selected row's gradient",
+        Entry::Choice("menu.color.sel.b") => "Right end of the selected row's gradient",
+        Entry::Choice("menu.color.edge.a") => "Start of the animated border",
+        Entry::Choice("menu.color.edge.b") => "End of the animated border",
+        Entry::Choice("menu.color.ink") => "The panel's backdrop colour",
+        Entry::Choice("menu.color.text") => "Menu text colour in the custom theme",
+        Entry::Choice("menu.font") => "The GDI typeface the panel draws with",
+        Entry::Choice("menu.text") => "Row height and font size",
+        Entry::Choice("menu.width") => "How wide the panel is drawn",
+        Entry::Choice("menu.profile") => "Which local profile file Save and Load use",
+        Entry::Action("menu.profile.save") => "Writes every setting to the chosen slot",
+        Entry::Action("menu.profile.load") => "Reads the chosen slot back into the panel",
+        Entry::Action("menu.theme.reset") => "Back to sunset, normal text and width",
+        Entry::Readout("menu.profile.status") => "What the last save or load did",
         Entry::Submenu("Visual") => "How the panel itself is drawn",
         Entry::Submenu("Render") => "The frame meter and this panel's scale",
         Entry::Submenu("Mods") => "What the mod layer has taken over",
@@ -945,6 +1055,7 @@ fn fit(text: &str, max: usize) -> String {
 /// Call once, before the title presents its first frame. Calling it again
 /// replaces the pages but keeps the switches as they were.
 pub fn install_default() {
+    crate::banner::install();
     let mut menu = global();
     if !menu.pages.is_empty() {
         return;
@@ -964,30 +1075,18 @@ pub fn install_default() {
             .with(Entry::Submenu("Emotes"))
             .with(Entry::Submenu("Hydra"))
             .with(Entry::Submenu("Overlay"))
+            .with(Entry::Submenu("Settings"))
             .with(Entry::Action("menu.close")),
     );
+    // The old probe rows (position, address, candidates, spot, lift, health and
+    // the two flight steps) were scaffolding. What is left are the live knobs.
     menu.add_page(
         Page::new("Self")
-            .with(Entry::Readout("player"))
-            .with(Entry::Readout("player.address"))
-            .with(Entry::Action("player.next"))
-            .with(Entry::Action("player.probe"))
-            .with(Entry::Readout("player.check"))
-            .with(Entry::Action("player.holdup"))
-            .with(Entry::Action("player.pin"))
-            .with(Entry::Readout("player.spot"))
-            .with(Entry::Action("player.mark"))
-            .with(Entry::Action("player.teleport"))
-            .with(Entry::Action("player.lift"))
             .with(Entry::Toggle("player.hold"))
             .with(Entry::Toggle("player.fly"))
-            .with(Entry::Action("player.fly.up"))
-            .with(Entry::Action("player.fly.down"))
             .with(Entry::Choice("player.noclip.speed"))
-            .with(Entry::Readout("player.health"))
-            .with(Entry::Action("player.health.scan"))
             .with(Entry::Toggle("player.god"))
-            .with(Entry::Note("set VICTORY_PLAYER_ADDR, or scan with F9")),
+            .with(Entry::Note("no-clip speed, flight and invincibility")),
     );
     menu.add_page(
         Page::new("Scan")
@@ -1007,6 +1106,34 @@ pub fn install_default() {
             .with(Entry::Note(
                 "menu scale resizes this panel; the rest is the FPS box and notifications",
             )),
+    );
+    menu.add_page(
+        Page::new("Settings")
+            .with(Entry::Submenu("Colors"))
+            .with(Entry::Choice("menu.theme"))
+            .with(Entry::Toggle("menu.banner"))
+            .with(Entry::Toggle("menu.border"))
+            .with(Entry::Toggle("menu.particles"))
+            .with(Entry::Choice("menu.opacity"))
+            .with(Entry::Choice("menu.font"))
+            .with(Entry::Choice("menu.text"))
+            .with(Entry::Choice("menu.width"))
+            .with(Entry::Choice("menu.profile"))
+            .with(Entry::Action("menu.profile.save"))
+            .with(Entry::Action("menu.profile.load"))
+            .with(Entry::Action("menu.theme.reset"))
+            .with(Entry::Readout("menu.profile.status"))
+            .with(Entry::Note("profiles are local: %LOCALAPPDATA%\\VIctory\\profiles")),
+    );
+    menu.add_page(
+        Page::new("Colors")
+            .with(Entry::Choice("menu.color.sel.a"))
+            .with(Entry::Choice("menu.color.sel.b"))
+            .with(Entry::Choice("menu.color.edge.a"))
+            .with(Entry::Choice("menu.color.edge.b"))
+            .with(Entry::Choice("menu.color.ink"))
+            .with(Entry::Choice("menu.color.text"))
+            .with(Entry::Note("set Theme to custom for these colours")),
     );
     menu.add_page(
         Page::new("Visual")
@@ -1117,10 +1244,50 @@ pub fn install_default() {
         "overlay.toast.seconds",
         (&["0.5", "1", "1.5", "2", "3"][..], 1),
     );
-    menu.choices
-        .insert("menu.theme", (&["sunset", "vice", "mono"][..], 0));
+    menu.choices.insert(
+        "menu.theme",
+        (&["sunset", "vice", "mono", "custom"][..], 0),
+    );
     menu.choices
         .insert("menu.opacity", (&["solid", "glass", "clear"][..], 1));
+    // Named colours, so a player can build a gradient in the panel without a
+    // colour picker: Highlight A/B and Border A/B take any of these.
+    let colors: &'static [&'static str] = &[
+        "pink", "magenta", "orange", "gold", "lime", "cyan", "blue", "purple", "red",
+        "white", "ink",
+    ];
+    menu.choices.insert("menu.color.sel.a", (colors, 2));
+    menu.choices.insert("menu.color.sel.b", (colors, 3));
+    menu.choices.insert("menu.color.edge.a", (colors, 0));
+    menu.choices.insert("menu.color.edge.b", (colors, 2));
+    menu.choices.insert("menu.color.ink", (colors, 10));
+    menu.choices.insert("menu.color.text", (colors, 9));
+    menu.choices.insert(
+        "menu.font",
+        (
+            &[
+                "bahnschrift",
+                "segoe",
+                "tahoma",
+                "verdana",
+                "georgia",
+                "consolas",
+                "impact",
+                "trebuchet",
+            ][..],
+            0,
+        ),
+    );
+    menu.choices.insert(
+        "menu.text",
+        (&["small", "normal", "large", "extra large"][..], 1),
+    );
+    menu.choices.insert(
+        "menu.width",
+        (&["narrow", "normal", "wide", "extra wide"][..], 1),
+    );
+    menu.choices
+        .insert("menu.profile", (&["1", "2", "3", "4", "5"][..], 0));
     menu.set_options(
         "player.noclip.speed",
         &["5", "10", "20", "35", "50", "100", "500", "1000"],
@@ -1140,6 +1307,7 @@ pub fn install_default() {
         menu.set_toggle(name, on);
     }
     menu.load();
+    menu.set_readout("menu.profile.status", "no profile loaded");
     menu.dirty = false;
     crate::player::load_saved_address();
 }
@@ -1296,6 +1464,40 @@ pub fn toggle(name: &str) -> bool {
 /// The option `name` is set to, as the shared menu has it.
 pub fn choice(name: &str) -> Option<&'static str> {
     global().choice(name)
+}
+
+/// The GDI typeface the panel draws with.
+pub fn font_face() -> &'static str {
+    match choice("menu.font") {
+        Some("segoe") => "Segoe UI Semibold",
+        Some("tahoma") => "Tahoma",
+        Some("verdana") => "Verdana",
+        Some("georgia") => "Georgia",
+        Some("consolas") => "Consolas",
+        Some("impact") => "Impact",
+        Some("trebuchet") => "Trebuchet MS",
+        _ => "Bahnschrift SemiBold",
+    }
+}
+
+/// Row-height multiplier from the panel's Text size choice.
+pub fn text_scale() -> f32 {
+    match choice("menu.text") {
+        Some("small") => 0.85,
+        Some("large") => 1.15,
+        Some("extra large") => 1.3,
+        _ => 1.0,
+    }
+}
+
+/// Panel-width multiplier from the panel's Menu width choice.
+pub fn width_factor() -> f32 {
+    match choice("menu.width") {
+        Some("narrow") => 0.85,
+        Some("wide") => 1.15,
+        Some("extra wide") => 1.3,
+        _ => 1.0,
+    }
 }
 
 /// The readout `name`, as the shared menu has it.

@@ -166,6 +166,24 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.2
+
+- **Settings** is the bottom page of the root menu: theme, highlight and border
+  colours, font, text size, menu width, banner/border/particles and opacity.
+- **Custom colours:** set Theme to `custom`, then pick named colours on the
+  Colors page for the selected-row gradient (Highlight A/B), the animated border
+  (Border A/B), the backdrop and the text.
+- **Profiles:** five local slots. Save profile / Load profile write plain text to
+  `%LOCALAPPDATA%\VIctory\profiles\slotN.cfg`, next to `menu.cfg`; the files are
+  hand-editable and survive a new build.
+- **Custom animated banner:** drop a `banner.bin` (`u32 frames`, `u32 width`,
+  `u32 height`, then RGBA frames, row by row) at
+  `%LOCALAPPDATA%\VIctory\banner.bin`. A missing or malformed file falls back to
+  the baked banner.
+- **Self** now carries only Hold position, Fly (hover), No-clip speed and God
+  mode; the probe rows (position, address, candidates, spot, lift, health and
+  the flight steps) are gone.
+
 ## What's new in 0.4.8.1
 
 - **The panel keeps its size:** the description line under the build number no

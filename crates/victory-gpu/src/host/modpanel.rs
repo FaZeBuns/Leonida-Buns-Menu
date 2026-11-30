@@ -349,28 +349,14 @@ fn drag_box(box_w: u32, box_h: u32, screen_w: u32, screen_h: u32) {
     }
 }
 
-/// The typeface's colour for a line.
+/// The typeface's colour for a line, from the same palette as the chrome.
 fn left_colour(kind: Kind) -> [u8; 3] {
-    match kind {
-        Kind::Title => [255, 243, 214],
-        Kind::Header => [255, 196, 140],
-        Kind::Item => [236, 226, 245],
-        Kind::Selected => [26, 12, 24],
-        Kind::Readout => [216, 206, 230],
-        Kind::Note => [178, 160, 205],
-        Kind::Footer => [255, 214, 160],
-    }
+    modart::left_colour(kind)
 }
 
 /// The typeface's colour for the value column.
 fn right_colour(kind: Kind) -> [u8; 3] {
-    match kind {
-        Kind::Selected => [26, 12, 24],
-        Kind::Readout => [120, 244, 226],
-        Kind::Header | Kind::Footer => [255, 243, 214],
-        Kind::Note => [178, 160, 205],
-        _ => [255, 190, 120],
-    }
+    modart::right_colour(kind)
 }
 
 fn colourref(rgb: [u8; 3]) -> COLORREF {
@@ -407,7 +393,8 @@ fn gdi_rows(picture: &mut [u8], w: u32, h: u32, rows: &[modart::Row], lay: &moda
                     target[i + 3] = 255;
                 }
                 let previous = SelectObject(screen, dib.into());
-                let face: Vec<u16> = "Bahnschrift SemiBold\u{0}".encode_utf16().collect();
+                let face_name = victory_mods::menu::font_face();
+                let face: Vec<u16> = format!("{face_name}\u{0}").encode_utf16().collect();
                 let font = CreateFontW(
                     -(lay.line_h * 3 / 4),
                     0,
@@ -754,7 +741,9 @@ impl ModPanel {
             _ => 1.0,
         };
         let unit = base * factor;
-        let panel_w = ((378.0 * unit).round().max(64.0) as u32).min(width.max(64));
+        let width_factor = victory_mods::menu::width_factor().clamp(0.5, 2.0);
+        let panel_w =
+            ((378.0 * unit * width_factor).round().max(64.0) as u32).min(width.max(64));
         let lay = modart::layout(panel_w, height, &lines, unit);
         let panel_h = (lay.panel_h as u32)
             .max(1)

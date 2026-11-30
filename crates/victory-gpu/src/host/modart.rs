@@ -19,6 +19,127 @@ const MUTED: [u8; 3] = [178, 160, 205];
 
 const INK: [u8; 3] = [14, 6, 24];
 
+/// Every colour the panel paints with this frame. The presets keep the stock
+/// looks; `custom` takes the six named colours from the Settings page.
+pub(crate) struct Palette {
+    pub ink: [u8; 3],
+    pub strip: [u8; 3],
+    pub note_bg: [u8; 3],
+    pub title: [u8; 3],
+    pub header: [u8; 3],
+    pub item: [u8; 3],
+    pub selected_text: [u8; 3],
+    pub readout: [u8; 3],
+    pub note: [u8; 3],
+    pub footer: [u8; 3],
+    pub value: [u8; 3],
+    pub sel: ([u8; 3], [u8; 3]),
+    pub rule: ([u8; 3], [u8; 3]),
+}
+
+/// The named colours the Settings page offers.
+fn named(name: &str) -> [u8; 3] {
+    match name {
+        "pink" => [255, 45, 149],
+        "magenta" => [255, 60, 170],
+        "orange" => [255, 138, 61],
+        "gold" => [255, 205, 110],
+        "lime" => [140, 255, 120],
+        "cyan" => [59, 232, 213],
+        "blue" => [80, 140, 255],
+        "purple" => [140, 60, 255],
+        "red" => [220, 40, 50],
+        "white" => [236, 226, 245],
+        _ => INK,
+    }
+}
+
+fn pick(name: &'static str, fallback: &str) -> [u8; 3] {
+    victory_mods::menu::choice(name)
+        .map(named)
+        .unwrap_or_else(|| named(fallback))
+}
+
+fn lift(rgb: [u8; 3], amount: f32) -> [u8; 3] {
+    blend(rgb, [255, 255, 255], amount)
+}
+
+pub(crate) fn palette() -> Palette {
+    let theme = victory_mods::menu::choice("menu.theme").unwrap_or("sunset");
+    let (sel, rule, ink, text, header, readout, footer, value, note) = match theme {
+        "vice" => (
+            ([255, 60, 170], [255, 130, 220]),
+            (CYAN, PINK),
+            INK,
+            [236, 226, 245],
+            CREAM,
+            CYAN,
+            CREAM,
+            CREAM,
+            MUTED,
+        ),
+        "mono" => (
+            ([198, 198, 208], [152, 152, 166]),
+            ([206, 206, 218], [122, 122, 142]),
+            [10, 10, 12],
+            [232, 232, 236],
+            [220, 220, 228],
+            [210, 210, 220],
+            [210, 210, 220],
+            [200, 200, 210],
+            [154, 154, 164],
+        ),
+        "custom" => {
+            let text = pick("menu.color.text", "white");
+            (
+                (
+                    pick("menu.color.sel.a", "orange"),
+                    pick("menu.color.sel.b", "gold"),
+                ),
+                (
+                    pick("menu.color.edge.a", "pink"),
+                    pick("menu.color.edge.b", "orange"),
+                ),
+                pick("menu.color.ink", "ink"),
+                text,
+                text,
+                text,
+                text,
+                text,
+                MUTED,
+            )
+        }
+        _ => (
+            ([255, 150, 55], [255, 205, 110]),
+            (PINK, ORANGE),
+            INK,
+            [236, 226, 245],
+            [255, 196, 140],
+            [216, 206, 230],
+            [255, 214, 160],
+            [255, 190, 120],
+            MUTED,
+        ),
+    };
+    let mid = blend(sel.0, sel.1, 0.5);
+    let luma = (i32::from(mid[0]) * 299 + i32::from(mid[1]) * 587 + i32::from(mid[2]) * 114) / 1000;
+    Palette {
+        ink,
+        strip: lift(ink, 0.10),
+        note_bg: lift(ink, 0.05),
+        title: CREAM,
+        header,
+        item: text,
+        selected_text: if luma > 140 { [26, 12, 24] } else { CREAM },
+        readout,
+        note,
+        footer,
+        value,
+        sel,
+        rule,
+    }
+}
+
 pub(crate) struct Layout {
     /// Left and top of the panel inside the picture.
     pub x0: i32,
@@ -247,6 +368,7 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
     // The unit is a multiplier of the base menu size, not a whole step: 0.5 is
     // half the panel, 3 is three times it. Every measure rounds from it.
     let mut unit = unit.max(0.25);
+    let tscale = victory_mods::menu::text_scale().clamp(0.5, 2.0);
     // Only the list may widen the panel. The hint under the footer is a
     // sentence, not a column: counting it here made a long hint shrink every
     // row a step, which is the size jump that showed as the menu randomly
@@ -257,12 +379,11 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
         .map(|line| line.text.chars().count())
         .max()
         .unwrap_or(1) as f32;
-    while unit > 0.25 && (longest * 6.0 + 20.0) * unit > panel_w as f32 {
+    while unit > 0.25 && (longest * 6.0 * tscale + 20.0) * unit > panel_w as f32 {
         unit = (unit - 0.25).max(0.25);
     }
-    let dot = (6.0 * unit).round().max(1.0) as i32;
     let pad = (7.0 * unit).round().max(1.0) as i32;
-    let line_h = (17.0 * unit).round().max(5.0) as i32;
+    let line_h = (17.0 * unit * tscale).round().max(5.0) as i32;
     // The band is the banner's own aspect, so the art fills it edge to edge:
     // nothing is letterboxed here, and the bake already holds the whole logo.
     let (fw, fh) = victory_mods::banner::size();
@@ -274,8 +395,13 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
     let _ = h;
     // The value column is drawn against the right edge; the text wraps first.
     let widest_right = lines.iter().map(|l| l.right.chars().count()).max().unwrap_or(0) as i32;
-    let right_col = if widest_right == 0 { 0 } else { (widest_right + 2) * dot };
-    let columns = ((panel_w - 2 * pad - right_col) / dot).max(8) as usize;
+    let char_w = (6.0 * unit * tscale).max(1.0);
+    let right_col = if widest_right == 0 {
+        0
+    } else {
+        ((widest_right as f32 + 2.0) * char_w) as i32
+    };
+    let columns = (((panel_w - 2 * pad - right_col) as f32) / char_w).max(8.0) as usize;
     let mut rows = 0usize;
     for (i, line) in lines.iter().enumerate() {
         let chars = line.text.chars().count();
@@ -341,7 +467,8 @@ fn rasterise_with(
     // Word wrap: a line longer than the panel becomes several rows, and the
     // value column rides the first of them.
     let rows = wrap(lines, lay.columns);
-    fill(&mut px, w, h, x0, y0, panel_w as i32, panel_h as i32, INK, opacity());
+    let pal = palette();
+    fill(&mut px, w, h, x0, y0, panel_w as i32, panel_h as i32, pal.ink, opacity());
     fill_gradient(
         &mut px,
         w,
@@ -350,8 +477,8 @@ fn rasterise_with(
         y0 + header_h as i32,
         panel_w as i32,
         2 * scale as i32,
-        PINK,
-        ORANGE,
+        pal.rule.0,
+        pal.rule.1,
         0.95,
     );
     let text_top = lay.text_top;
@@ -363,17 +490,17 @@ fn rasterise_with(
         // They sit behind the typeface, which GDI draws into this picture after.
         match kind {
             Kind::Selected => {
-                let (from, to) = selection();
+                let (from, to) = pal.sel;
                 fill_gradient(&mut px, w, h, x0, y, panel_w, line_h as i32, from, to, 0.95);
             }
             Kind::Header | Kind::Footer => {
-                fill(&mut px, w, h, x0, y, panel_w, line_h as i32, [38, 12, 44], 0.9);
-                let (from, to) = rule();
+                fill(&mut px, w, h, x0, y, panel_w, line_h as i32, pal.strip, 0.9);
+                let (from, to) = pal.rule;
                 let edge = if *kind == Kind::Header { y } else { y - 1 };
                 fill_gradient(&mut px, w, h, x0, edge, panel_w, 1, from, to, 0.95);
             }
             Kind::Note if i == last && !text.is_empty() => {
-                fill(&mut px, w, h, x0, y, panel_w, line_h as i32, [24, 8, 30], 0.85);
+                fill(&mut px, w, h, x0, y, panel_w, line_h as i32, pal.note_bg, 0.85);
             }
             _ => {}
         }
@@ -455,13 +582,40 @@ pub(super) fn draw_values(px: &mut [u8], w: usize, h: usize, lines: &[Line], uni
 }
 
 fn colour(kind: Kind) -> [u8; 3] {
+    let pal = palette();
     match kind {
-        Kind::Title => CREAM,
-        Kind::Header | Kind::Footer => ORANGE,
-        Kind::Item => [236, 226, 245],
-        Kind::Selected => [26, 12, 24],
-        Kind::Readout => CYAN,
-        Kind::Note => MUTED,
+        Kind::Title => pal.title,
+        Kind::Header | Kind::Footer => pal.header,
+        Kind::Item => pal.item,
+        Kind::Selected => pal.selected_text,
+        Kind::Readout => pal.readout,
+        Kind::Note => pal.note,
+    }
+}
+
+/// The typeface's colour for a line, shared with the GDI pass.
+pub(crate) fn left_colour(kind: Kind) -> [u8; 3] {
+    let pal = palette();
+    match kind {
+        Kind::Title => pal.title,
+        Kind::Header => pal.header,
+        Kind::Item => pal.item,
+        Kind::Selected => pal.selected_text,
+        Kind::Readout => pal.item,
+        Kind::Note => pal.note,
+        Kind::Footer => pal.footer,
+    }
+}
+
+/// The colour of the value column, shared with the GDI pass.
+pub(crate) fn right_colour(kind: Kind) -> [u8; 3] {
+    let pal = palette();
+    match kind {
+        Kind::Selected => pal.selected_text,
+        Kind::Readout => pal.readout,
+        Kind::Header | Kind::Footer => pal.title,
+        Kind::Note => pal.note,
+        _ => pal.value,
     }
 }
 
@@ -557,6 +711,7 @@ pub(crate) fn draw_particles(px: &mut [u8], w: usize, h: usize, header_h: usize)
         return;
     }
     let t = seconds();
+    let pal = palette();
     for i in 0..34u32 {
         let seed = i.wrapping_mul(2_654_435_761) as usize;
         let drift = ((t * 0.4 + i as f32).sin() * 6.0) as i32;
@@ -565,9 +720,9 @@ pub(crate) fn draw_particles(px: &mut [u8], w: usize, h: usize, header_h: usize)
         let y = (y + drift).clamp(0, header_h as i32 - 1);
         let twinkle = ((t * 2.0 + i as f32 * 1.7).sin() * 0.5 + 0.5) * 0.9;
         let shade = match i % 3 {
-            0 => PINK,
-            1 => CYAN,
-            _ => CREAM,
+            0 => pal.rule.0,
+            1 => pal.sel.1,
+            _ => pal.title,
         };
         let size = if i % 5 == 0 { 3 } else { 2 };
         fill(px, w, h, x as i32, y, size, size, shade, twinkle);
@@ -628,12 +783,8 @@ pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize) {
 }
 
 pub(crate) fn sunset(t: f32) -> [u8; 3] {
-    let stops = [
-        [255u8, 45, 149],
-        [255u8, 150, 90],
-        [140u8, 60, 255],
-        [255u8, 45, 149],
-    ];
+    let (a, b) = palette().rule;
+    let stops = [a, blend(a, b, 0.5), b, a];
     let scaled = t.rem_euclid(1.0) * 3.0;
     let one = (scaled.floor() as usize).min(2);
     let f = scaled - one as f32;
@@ -645,20 +796,9 @@ pub(crate) fn sunset(t: f32) -> [u8; 3] {
     ]
 }
 
+/// The two ends of the animated rule, from the active palette.
 pub(crate) fn rule() -> ([u8; 3], [u8; 3]) {
-    match victory_mods::menu::choice("menu.theme") {
-        Some("vice") => (CYAN, PINK),
-        Some("mono") => ([206, 206, 218], [122, 122, 142]),
-        _ => (PINK, ORANGE),
-    }
-}
-
-pub(crate) fn selection() -> ([u8; 3], [u8; 3]) {
-    match victory_mods::menu::choice("menu.theme") {
-        Some("vice") => ([255, 60, 170], [255, 130, 220]),
-        Some("mono") => ([198, 198, 208], [152, 152, 166]),
-        _ => ([255, 150, 55], [255, 205, 110]),
-    }
+    palette().rule
 }
 
 pub(crate) fn opacity() -> f32 {
@@ -849,7 +989,7 @@ mod sizing {
         let base = vec![
             line("Home", Kind::Header),
             line("Close panel", Kind::Item),
-            line("v0.4.8.1 hydra", Kind::Footer),
+            line("v0.4.8.2 hydra", Kind::Footer),
         ];
         let mut short = base.clone();
         short.push(line("The player, and where the title keeps them", Kind::Note));
