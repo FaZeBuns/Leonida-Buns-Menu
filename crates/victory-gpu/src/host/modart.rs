@@ -1020,7 +1020,7 @@ mod sizing {
         let base = vec![
             line("Home", Kind::Header),
             line("Close panel", Kind::Item),
-            line("v0.4.8.4 hydra", Kind::Footer),
+            line("v0.4.8.5 hydra", Kind::Footer),
         ];
         let mut short = base.clone();
         short.push(line("The player, and where the title keeps them", Kind::Note));

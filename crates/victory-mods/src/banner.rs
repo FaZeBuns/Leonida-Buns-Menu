@@ -34,6 +34,13 @@ static CUSTOM: OnceLock<RwLock<Option<&'static [u8]>>> = OnceLock::new();
 const TARGET_WIDTH: u32 = 480;
 const TARGET_HEIGHT: u32 = 192;
 const MAX_FRAMES: usize = 240;
+/// The default speed for a banner without stored frame timings. The baked
+/// Buns header and old `banner.bin` files use this 100 ms cadence.
+const DEFAULT_DELAY_MS: u32 = 100;
+/// Cap a hyper-fast GIF at 30 fps so the panel cannot repaint every few
+/// milliseconds; normal 80-100 ms GIFs keep their authored speed.
+const MIN_DELAY_MS: u32 = 33;
+const MAX_DELAY_MS: u32 = 1000;
 
 /// The header in use: the player's file when it validates, otherwise the bake.
 fn data() -> &'static [u8] {
@@ -146,6 +153,64 @@ pub fn frame(index: usize) -> Option<(usize, usize, &'static [u8])> {
     Some((width, height, frame))
 }
 
+/// The duration of one frame in milliseconds. Imported GIFs carry their own
+/// timing table after the pixels; older banners use the baked 100 ms cadence.
+pub fn delay(index: usize) -> u32 {
+    let bytes = data();
+    let frames = word(bytes, 0);
+    if frames == 0 {
+        return DEFAULT_DELAY_MS;
+    }
+    let (width, height) = (word(bytes, 4), word(bytes, 8));
+    let Some(stride) = width
+        .checked_mul(height)
+        .and_then(|pixels| pixels.checked_mul(4))
+    else {
+        return DEFAULT_DELAY_MS;
+    };
+    let Some(table) = frames
+        .checked_mul(stride)
+        .and_then(|pixels| 12usize.checked_add(pixels))
+    else {
+        return DEFAULT_DELAY_MS;
+    };
+    let Some(at) = table.checked_add((index % frames) * 4) else {
+        return DEFAULT_DELAY_MS;
+    };
+    if at + 4 > bytes.len() {
+        return DEFAULT_DELAY_MS;
+    }
+    let ms = word(bytes, at);
+    if ms == 0 {
+        DEFAULT_DELAY_MS
+    } else {
+        (ms as u32).clamp(MIN_DELAY_MS, MAX_DELAY_MS)
+    }
+}
+
+/// Picks the frame that should be visible after `elapsed_ms`, using each
+/// frame's own delay. This keeps the baked 10 fps banner and imported GIFs at
+/// their authored speed instead of slowing every image to the old fixed rate.
+pub fn frame_at(elapsed_ms: u128) -> usize {
+    let frames = count();
+    if frames <= 1 {
+        return 0;
+    }
+    let total: u128 = (0..frames).map(|index| u128::from(delay(index))).sum();
+    if total == 0 {
+        return 0;
+    }
+    let mut at = elapsed_ms % total;
+    for index in 0..frames {
+        let ms = u128::from(delay(index));
+        if at < ms {
+            return index;
+        }
+        at -= ms;
+    }
+    frames - 1
+}
+
 /// Extensions the importer accepts. `image` must have the corresponding
 /// feature enabled; unsupported files are reported rather than guessed.
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "bmp", "tif", "tiff", "webp"];
@@ -199,6 +264,7 @@ fn image_bytes(path: &Path) -> Result<(Vec<u8>, usize), String> {
         .unwrap_or("")
         .to_ascii_lowercase();
     let mut frames: Vec<Vec<u8>> = Vec::new();
+    let mut delays: Vec<u32> = Vec::new();
     if ext == "gif" {
         let file =
             std::fs::File::open(path).map_err(|e| format!("open {}: {e}", path.display()))?;
@@ -208,6 +274,15 @@ fn image_bytes(path: &Path) -> Result<(Vec<u8>, usize), String> {
         // first would hold every full-size source frame in memory.
         for frame in decoder.into_frames().take(MAX_FRAMES) {
             let frame = frame.map_err(|e| format!("read GIF frames {}: {e}", path.display()))?;
+            let (numerator, denominator) = frame.delay().numer_denom_ms();
+            let ms = if numerator == 0 {
+                DEFAULT_DELAY_MS
+            } else {
+                (f64::from(numerator) / f64::from(denominator.max(1)))
+                    .round()
+                    .clamp(f64::from(MIN_DELAY_MS), f64::from(MAX_DELAY_MS)) as u32
+            };
+            delays.push(ms);
             let buffer = frame.into_buffer();
             let scaled =
                 image::imageops::resize(&buffer, TARGET_WIDTH, TARGET_HEIGHT, FilterType::Lanczos3);
@@ -222,18 +297,24 @@ fn image_bytes(path: &Path) -> Result<(Vec<u8>, usize), String> {
             FilterType::Lanczos3,
         );
         frames.push(scaled.into_raw());
+        delays.push(DEFAULT_DELAY_MS);
     }
     if frames.is_empty() {
         return Err(format!("{} has no frames", path.display()));
     }
     let count = frames.len() as u32;
-    let mut bytes =
-        Vec::with_capacity(12 + frames.len() * (TARGET_WIDTH * TARGET_HEIGHT * 4) as usize);
+    let mut bytes = Vec::with_capacity(
+        12 + frames.len() * (TARGET_WIDTH * TARGET_HEIGHT * 4) as usize + delays.len() * 4,
+    );
     bytes.extend_from_slice(&count.to_le_bytes());
     bytes.extend_from_slice(&TARGET_WIDTH.to_le_bytes());
     bytes.extend_from_slice(&TARGET_HEIGHT.to_le_bytes());
     for frame in &frames {
         bytes.extend_from_slice(frame);
+    }
+    // Optional timing table, one little-endian millisecond count per frame.
+    for delay in &delays {
+        bytes.extend_from_slice(&delay.to_le_bytes());
     }
     Ok((bytes, frames.len()))
 }
@@ -308,7 +389,12 @@ pub fn export_all() -> Result<String, String> {
         };
         let buffer = RgbaImage::from_raw(fw as u32, fh as u32, data.to_vec())
             .ok_or_else(|| "banner frame has the wrong size".to_owned())?;
-        let image_frame = Frame::from_parts(buffer, 0, 0, Delay::from_numer_denom_ms(80, 1));
+        let image_frame = Frame::from_parts(
+            buffer,
+            0,
+            0,
+            Delay::from_numer_denom_ms(delay(index), 1),
+        );
         encoder
             .encode_frame(image_frame)
             .map_err(|e| format!("write {}: {e}", gif.display()))?;
@@ -356,6 +442,10 @@ mod tests {
         let (_, _, wrapped) = frame(count()).unwrap();
         assert_eq!(wrapped.as_ptr(), first.as_ptr());
         assert!(frame(usize::MAX).is_some());
+        assert_eq!(delay(0), DEFAULT_DELAY_MS, "the bake has no timing table");
+        assert_eq!(frame_at(0), 0);
+        assert_eq!(frame_at(100), 1);
+        assert_eq!(frame_at(100 * count() as u128), 0);
     }
 
     #[test]
@@ -395,6 +485,10 @@ mod tests {
         let (bytes, frames) = image_bytes(&gif).unwrap();
         assert_eq!(frames, 2);
         assert!(valid(&bytes));
+        let table = bytes.len() - frames * 4;
+        let first = u32::from_le_bytes(bytes[table..table + 4].try_into().unwrap());
+        let second = u32::from_le_bytes(bytes[table + 4..table + 8].try_into().unwrap());
+        assert_eq!((first, second), (80, 80), "GIF delays are kept");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

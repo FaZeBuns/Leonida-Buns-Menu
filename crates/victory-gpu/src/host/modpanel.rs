@@ -52,6 +52,15 @@ const KEYS: [(i32, Key); 10] = [
     (0x2E, Key::Delete),
 ];
 
+/// The header frame for the time since the panel first drew. The timing
+/// comes from the banner itself, so a 10 fps bake and an 80 ms GIF both play
+/// at their authored speed instead of being slowed to a fixed tick count.
+fn banner_frame() -> usize {
+    static START: OnceLock<std::time::Instant> = OnceLock::new();
+    let elapsed = START.get_or_init(std::time::Instant::now).elapsed();
+    victory_mods::banner::frame_at(elapsed.as_millis())
+}
+
 fn previous() -> &'static Mutex<[bool; 10]> {
     static PREV: OnceLock<Mutex<[bool; 10]>> = OnceLock::new();
     PREV.get_or_init(|| Mutex::new([false; 10]))
@@ -625,7 +634,6 @@ pub(super) struct ModPanel {
     /// list may still be reading them, and D3D12 will not wait.
     retired: Vec<Surface>,
     painted: Option<String>,
-    ticks: std::sync::atomic::AtomicUsize,
     settings_ready: bool,
     release_was_down: bool,
 }
@@ -636,7 +644,6 @@ impl ModPanel {
             surface: None,
             retired: Vec::new(),
             painted: None,
-            ticks: std::sync::atomic::AtomicUsize::new(0),
             settings_ready: false,
             release_was_down: false,
         }
@@ -807,8 +814,7 @@ impl ModPanel {
             }
         }
 
-        let ticks = self.ticks.fetch_add(1, Ordering::Relaxed);
-        let frame = ticks / 12;
+        let frame = banner_frame();
         let mut key = String::with_capacity(256);
         for line in &lines {
             key.push_str(&line.text);

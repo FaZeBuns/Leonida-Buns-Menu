@@ -72,7 +72,7 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 
 | Page | What is there |
 | :--- | :--- |
-| **Home** | Entry point to every category |
+| **Home** | Entry point to every category, plus the Discord invite and Close Panel |
 | **Self** | Player and scan submenus |
 | **Wardrobe** | Naked/strip toggle, outfit presets, model changer and ped spawner |
 | **Weapons** | Loadouts, refill, fill clip, infinite clip and remove ammo |
@@ -171,7 +171,9 @@ these into `%LOCALAPPDATA%\VIctory\banners` and choose **Import newest image**:
 - BMP, TIFF and WebP
 
 The importer scales the image to the panel header, writes a normalised
-`banner.bin`, and reloads it immediately; no restart is needed. **Export banner**
+`banner.bin`, and reloads it immediately; no restart is needed. Animated GIFs
+keep their own per-frame delays, so they play at the speed they were authored
+at rather than at a fixed slow tick count. **Export banner**
 writes `export.png`, `export.jpg` and an animated `export.gif` beside it. **Reset
 banner** removes the custom file and returns to the baked artwork. A malformed
 custom file falls back to the baked banner rather than showing a broken header.

@@ -167,6 +167,17 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.5
+
+- **GIF banners keep their own speed:** imported GIFs now carry their frame
+  delays into `banner.bin`, and the panel advances by elapsed time instead of a
+  fixed 12-render tick count. The baked Buns banner runs at its intended 10 FPS,
+  and imported GIFs no longer crawl at roughly half speed.
+- **Preset relaunch is headless:** selecting a Hydra preset still saves and
+  restarts the title, but the relaunch no longer opens a console window.
+- **Discord row on Home:** **Discord** now sits below Settings and above Close
+  Panel, and opens `https://discord.gg/dqtpCdsC9z` in the default browser.
+
 ## What's new in 0.4.8.4
 
 - **Refresh folder in Config and Banner Art:** the new **Refresh config

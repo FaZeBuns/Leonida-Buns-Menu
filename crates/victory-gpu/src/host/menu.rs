@@ -369,16 +369,21 @@ fn get(var: &str) -> String {
     std::env::var(var).unwrap_or_default()
 }
 
-fn new_console(command_line: &str) -> std::io::Result<()> {
+fn new_process(command_line: &str, headless: bool) -> std::io::Result<()> {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Threading::{
-        CREATE_NEW_CONSOLE, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW,
+        CREATE_NEW_CONSOLE, CREATE_NO_WINDOW, CreateProcessW, PROCESS_INFORMATION, STARTUPINFOW,
     };
     let mut line: Vec<u16> = command_line.encode_utf16().chain(Some(0)).collect();
     // SAFETY: plain structs, zero is their empty value.
     let mut startup: STARTUPINFOW = unsafe { std::mem::zeroed() };
     startup.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
     let mut process: PROCESS_INFORMATION = unsafe { std::mem::zeroed() };
+    let flags = if headless {
+        CREATE_NO_WINDOW
+    } else {
+        CREATE_NEW_CONSOLE
+    };
     // SAFETY: `line` is a writable, terminated UTF-16 string; no handles inherited.
     let made = unsafe {
         CreateProcessW(
@@ -387,7 +392,7 @@ fn new_console(command_line: &str) -> std::io::Result<()> {
             std::ptr::null(),
             std::ptr::null(),
             0,
-            CREATE_NEW_CONSOLE,
+            flags,
             std::ptr::null(),
             std::ptr::null(),
             &startup,
@@ -845,6 +850,17 @@ impl Menu {
     }
 
     fn restart(&mut self) {
+        self.restart_with(false);
+    }
+
+    /// Restarts without opening a console window. Presets use this after they
+    /// have written the complete settings file, so the player only sees the
+    /// title come back.
+    fn restart_headless(&mut self) {
+        self.restart_with(true);
+    }
+
+    fn restart_with(&mut self, headless: bool) {
         let cmdline = if let Some(play) = std::env::var_os("VICTORY_MENU_PLAY") {
             let play = play.to_string_lossy();
             let args = get("VICTORY_MENU_ARGS");
@@ -856,7 +872,7 @@ impl Menu {
                     ps.replace('"', "\\\"")
                 )
             } else {
-                format!("cmd.exe /c \"timeout /t 2 /nobreak >nul && call \"\"{play}\"\" {args}\"")
+                format!("cmd.exe /c \"ping 127.0.0.1 -n 3 >nul && call \"\"{play}\"\" {args}\"")
             }
         } else if let Ok(exe) = std::env::current_exe() {
             let mut joined = format!("\"{}\"", exe.display());
@@ -868,13 +884,13 @@ impl Menu {
                     joined.push_str(&format!(" {s}"));
                 }
             }
-            format!("cmd.exe /c \"timeout /t 2 /nobreak >nul && {joined}\"")
+            format!("cmd.exe /c \"ping 127.0.0.1 -n 3 >nul && {joined}\"")
         } else {
             self.note = "SAVED. RESTART THE LAUNCHER YOURSELF".to_owned();
             return;
         };
 
-        match new_console(&cmdline) {
+        match new_process(&cmdline, headless) {
             Ok(()) => {
                 tracing::info!(cmdline, "settings menu: restarting");
                 // SAFETY: immediate termination avoids Streamline DLL unload deadlocks.
@@ -1120,9 +1136,10 @@ impl Menu {
 
     /// Restarts the title after a preset has been written to disk. The preset
     /// needs all of its restart-only values (resolution, shadows, LOD) applied
-    /// at startup, and this avoids the live-apply path that was crashing.
+    /// at startup, and this avoids the live-apply path that was crashing. The
+    /// relaunch is hidden because the preset, not the console, is the feedback.
     pub(super) fn restart_after_preset(&mut self) {
-        self.restart();
+        self.restart_headless();
     }
 }
 

@@ -18,8 +18,8 @@ use crate::hooks;
 use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
-/// stays `0.4.8`; the panel and the launcher show `0.4.8.4`.
-pub const VERSION: &str = "0.4.8.4";
+/// stays `0.4.8`; the panel and the launcher show `0.4.8.5`.
+pub const VERSION: &str = "0.4.8.5";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -415,6 +415,10 @@ impl Menu {
                         self.open = false;
                         return;
                     }
+                    "menu.discord" => {
+                        let line = Self::open_url("https://discord.gg/dqtpCdsC9z");
+                        tracing::info!(result = %line, "discord invite");
+                    }
                     "menu.profile.save" => {
                         let line = self.save_profile();
                         self.set_readout("menu.profile.status", line);
@@ -669,6 +673,20 @@ impl Menu {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_secs())
             .unwrap_or(0)
+    }
+
+    fn open_url(url: &str) -> String {
+        #[cfg(windows)]
+        {
+            match std::process::Command::new("explorer.exe").arg(url).spawn() {
+                Ok(_) => format!("opened {url}"),
+                Err(e) => format!("open failed: {e}"),
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            format!("url: {url}")
+        }
     }
 
     fn open_folder(path: &std::path::Path) -> String {
@@ -1403,6 +1421,7 @@ fn label(entry: &Entry) -> String {
         "menu.color.note" => "Hints".to_owned(),
         "menu.color.footer" => "Footer text".to_owned(),
         "menu.close" => "Close panel".to_owned(),
+        "menu.discord" => "Discord".to_owned(),
         "box.reset" => "Reset position".to_owned(),
         "aim" => "Model table".to_owned(),
         "aim.swap.hash" => "Player id -> monalisa".to_owned(),
@@ -1742,6 +1761,7 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("player.health.scan") => "One press of the health probe (also F10)",
         Entry::Toggle("player.god") => "Holds the found health at its full value",
         Entry::Action("menu.close") => "Closes this panel",
+        Entry::Action("menu.discord") => "Opens the Buns Menu Discord invite in your browser",
         Entry::Readout("fps") => "Frames presented each second",
         Entry::Readout("frame") => "Milliseconds for the last frame",
         Entry::Readout("player") => "Where the title keeps the player, once found",
@@ -1798,6 +1818,7 @@ pub fn install_default() {
             .with(Entry::Submenu("Hydra"))
             .with(Entry::Submenu("Overlay"))
             .with(Entry::Submenu("Settings"))
+            .with(Entry::Action("menu.discord"))
             .with(Entry::Action("menu.close")),
     );
     // The old probe rows (position, address, candidates, spot, lift, health and
@@ -2658,7 +2679,7 @@ mod tests {
             text.contains("format=buns-menu-config"),
             "written: {text:?}"
         );
-        assert!(text.contains("version=0.4.8.4"), "written: {text:?}");
+        assert!(text.contains("version=0.4.8.5"), "written: {text:?}");
         crate::banner::export_all().expect("banner export");
         for name in ["export.png", "export.jpg", "export.gif"] {
             assert!(
@@ -2745,7 +2766,7 @@ choice size=gone
         // This is what Import config writes after applying the old file.
         let upgraded = menu.settings_text();
         assert!(upgraded.contains("format=buns-menu-config"));
-        assert!(upgraded.contains("version=0.4.8.4"));
+        assert!(upgraded.contains("version=0.4.8.5"));
         assert!(upgraded.contains("choice menu.theme=vice"));
         assert!(!upgraded.contains("future.key"), "unknown keys stay out");
     }

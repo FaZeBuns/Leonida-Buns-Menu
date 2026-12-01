@@ -18,8 +18,11 @@ u32 frame_count
 u32 width
 u32 height
 frame_count * width * height * 4 bytes of RGBA, row by row
+Optional: frame_count * u32 milliseconds per frame
 ```
 
+When the timing table is present, the panel plays each frame for its own
+duration. Without it (including the committed bake), frames use 100 ms each.
 Keep `frame_count >= 2`, `width >= 480`, `height >= 120`, and
 `height * 5 >= width * 2` (the menu tests check those bounds). Frames are
 looped, so the header costs `width * height * 4 * frame_count` bytes in the
