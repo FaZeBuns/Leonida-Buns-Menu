@@ -5,8 +5,33 @@
 //! writes a line every five seconds: average, worst frame, and the frames
 //! counted, so a launcher change can be measured instead of eyeballed.
 
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
+
+/// The smoothed frame length as f32 bits, so the panel's FPS box reads it
+/// without taking the log's mutex.
+static FRAME_MS: AtomicU32 = AtomicU32::new(0);
+
+/// Presented frames since the process started, so a HUD can take its own
+/// sample over a window instead of smoothing one.
+static FRAMES: AtomicU64 = AtomicU64::new(0);
+
+/// Frames per second from the smoothed frame length; 0 before the first frame.
+pub fn fps() -> f32 {
+    let ms = frame_ms();
+    if ms > 0.0 { 1000.0 / ms } else { 0.0 }
+}
+
+/// The smoothed frame length in milliseconds; 0 before the first frame.
+pub fn frame_ms() -> f32 {
+    f32::from_bits(FRAME_MS.load(Ordering::Relaxed))
+}
+
+/// Presented frames since the process started; `tick` advances it.
+pub fn frames() -> u64 {
+    FRAMES.load(Ordering::Relaxed)
+}
 
 struct Window {
     start: Instant,
@@ -20,6 +45,7 @@ static WINDOW: Mutex<Option<Window>> = Mutex::new(None);
 
 /// Called once per presented frame.
 pub fn tick() {
+    FRAMES.fetch_add(1, Ordering::Relaxed);
     let now = Instant::now();
     let mut slot = match WINDOW.lock() {
         Ok(slot) => slot,
@@ -40,6 +66,16 @@ pub fn tick() {
         window.frames += 1;
         window.total += frame;
         window.worst = window.worst.max(frame);
+        // The panel's FPS box: an exponential average of the last frames, the
+        // same number the log reports five seconds at a time.
+        let observed = (frame * 1000.0) as f32;
+        let smoothed = f32::from_bits(FRAME_MS.load(Ordering::Relaxed));
+        let next = if smoothed > 0.0 {
+            smoothed * 0.9 + observed * 0.1
+        } else {
+            observed
+        };
+        FRAME_MS.store(next.to_bits(), Ordering::Relaxed);
     }
     window.last = Some(now);
     if elapsed >= 5.0 && window.frames > 0 {

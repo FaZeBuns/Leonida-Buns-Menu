@@ -5,7 +5,7 @@
 //! the picture to the back buffer itself, so none of this depends on either
 //! host's compositor.
 
-use victory_mods::menu::{Kind, Line};
+use crate::menu::{Kind, Line};
 
 const PINK: [u8; 3] = [255, 45, 149];
 
@@ -21,7 +21,7 @@ const INK: [u8; 3] = [14, 6, 24];
 
 /// Every colour the panel paints with this frame. The presets keep the stock
 /// looks; `custom` takes the six named colours from the Settings page.
-pub(crate) struct Palette {
+pub struct Palette {
     pub ink: [u8; 3],
     pub strip: [u8; 3],
     pub note_bg: [u8; 3],
@@ -55,7 +55,7 @@ fn named(name: &str) -> [u8; 3] {
 }
 
 fn pick(name: &'static str, fallback: &str) -> [u8; 3] {
-    victory_mods::menu::choice(name)
+    crate::menu::choice(name)
         .map(named)
         .unwrap_or_else(|| named(fallback))
 }
@@ -64,8 +64,8 @@ fn lift(rgb: [u8; 3], amount: f32) -> [u8; 3] {
     blend(rgb, [255, 255, 255], amount)
 }
 
-pub(crate) fn palette() -> Palette {
-    let theme = victory_mods::menu::choice("menu.theme").unwrap_or("sunset");
+pub fn palette() -> Palette {
+    let theme = crate::menu::choice("menu.theme").unwrap_or("sunset");
     let (sel, rule, ink, text, header, readout, footer, value, note) = match theme {
         "vice" => (
             ([255, 60, 170], [255, 130, 220]),
@@ -136,9 +136,17 @@ pub(crate) fn palette() -> Palette {
     };
     Palette {
         ink,
-        strip: if custom { pick("menu.color.strip", "ink") } else { lift(ink, 0.10) },
+        strip: if custom {
+            pick("menu.color.strip", "ink")
+        } else {
+            lift(ink, 0.10)
+        },
         note_bg: lift(ink, 0.05),
-        title: if custom { pick("menu.color.title", "white") } else { CREAM },
+        title: if custom {
+            pick("menu.color.title", "white")
+        } else {
+            CREAM
+        },
         header,
         item: text,
         selected_text,
@@ -151,7 +159,7 @@ pub(crate) fn palette() -> Palette {
     }
 }
 
-pub(crate) struct Layout {
+pub struct Layout {
     /// Left and top of the panel inside the picture.
     pub x0: i32,
     pub y0: i32,
@@ -177,7 +185,7 @@ pub(crate) struct Layout {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct Row {
+pub struct Row {
     /// Index into the lines it was wrapped from.
     pub line: usize,
     pub text: String,
@@ -185,11 +193,15 @@ pub(crate) struct Row {
     pub kind: Kind,
 }
 
-pub(crate) fn hud_layout(lines: &[Line], scale: usize) -> Layout {
+pub fn hud_layout(lines: &[Line], scale: usize) -> Layout {
     let scale = scale.max(1);
     let pad = 8 * scale as i32;
     let line_h = 14 * scale as i32;
-    let widest = lines.iter().map(|l| l.text.chars().count()).max().unwrap_or(1) as i32;
+    let widest = lines
+        .iter()
+        .map(|l| l.text.chars().count())
+        .max()
+        .unwrap_or(1) as i32;
     // Room under the numbers for the frame rate's own trace.
     let graph_h = 30 * scale as i32;
     let panel_w = (widest * 7 * scale as i32 + 2 * pad).max(72 * scale as i32);
@@ -212,11 +224,15 @@ pub(crate) fn hud_layout(lines: &[Line], scale: usize) -> Layout {
 
 /// The notification box: one line, no trace, no rules — just the ink, a thin
 /// accent on the left and a hairline under it.
-pub(crate) fn toast_layout(lines: &[Line], scale: usize) -> Layout {
+pub fn toast_layout(lines: &[Line], scale: usize) -> Layout {
     let scale = scale.max(1);
     let pad = 10 * scale as i32;
     let line_h = 14 * scale as i32;
-    let widest = lines.iter().map(|l| l.text.chars().count()).max().unwrap_or(1) as i32;
+    let widest = lines
+        .iter()
+        .map(|l| l.text.chars().count())
+        .max()
+        .unwrap_or(1) as i32;
     let panel_w = (widest * 7 * scale as i32 + 2 * pad).max(64 * scale as i32);
     let panel_h = lines.len().max(1) as i32 * line_h + 2 * pad;
     Layout {
@@ -235,7 +251,7 @@ pub(crate) fn toast_layout(lines: &[Line], scale: usize) -> Layout {
     }
 }
 
-pub(crate) fn rasterise_toast(w: u32, h: u32, scale: usize) -> Vec<u8> {
+pub fn rasterise_toast(w: u32, h: u32, scale: usize) -> Vec<u8> {
     let (wi, hi) = (w as usize, h as usize);
     let mut px = vec![0u8; wi * hi * 4];
     if wi == 0 || hi == 0 {
@@ -260,13 +276,7 @@ pub(crate) fn rasterise_toast(w: u32, h: u32, scale: usize) -> Vec<u8> {
     px
 }
 
-pub(crate) fn rasterise_hud(
-    w: u32,
-    h: u32,
-    samples: &[f32],
-    rows: usize,
-    scale: usize,
-) -> Vec<u8> {
+pub fn rasterise_hud(w: u32, h: u32, samples: &[f32], rows: usize, scale: usize) -> Vec<u8> {
     let (wi, hi) = (w as usize, h as usize);
     let mut px = vec![0u8; wi * hi * 4];
     if wi == 0 || hi == 0 {
@@ -310,7 +320,17 @@ pub(crate) fn rasterise_hud(
         let y = value_y(mark);
         let mut x = gx;
         while x < gx + gw {
-            fill(&mut px, wi, hi, x, y, dash.min(gx + gw - x), 1, [255, 255, 255], 0.11);
+            fill(
+                &mut px,
+                wi,
+                hi,
+                x,
+                y,
+                dash.min(gx + gw - x),
+                1,
+                [255, 255, 255],
+                0.11,
+            );
             x += dash * 2;
         }
         mark += 30.0;
@@ -332,7 +352,17 @@ pub(crate) fn rasterise_hud(
             let y = value_y(*value);
             let height = (gy + gh - y).max(1);
             fill(&mut px, wi, hi, x, y, column, height, from, 0.12);
-            fill(&mut px, wi, hi, x, y, column, (thick * 2).min(height), from, 0.12);
+            fill(
+                &mut px,
+                wi,
+                hi,
+                x,
+                y,
+                column,
+                (thick * 2).min(height),
+                from,
+                0.12,
+            );
         }
         let mut previous: Option<(i32, i32)> = None;
         for (i, value) in samples.iter().enumerate() {
@@ -370,7 +400,7 @@ pub(crate) fn rasterise_hud(
     px
 }
 
-pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layout {
+pub fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layout {
     let (w, h) = (width as i32, height as i32);
     // The picture *is* the panel: any inset here shows as a black frame.
     let x0 = 0;
@@ -379,7 +409,7 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
     // The unit is a multiplier of the base menu size, not a whole step: 0.5 is
     // half the panel, 3 is three times it. Every measure rounds from it.
     let mut unit = unit.max(0.25);
-    let tscale = victory_mods::menu::text_scale().clamp(0.5, 2.0);
+    let tscale = crate::menu::text_scale().clamp(0.5, 2.0);
     // Only the list may widen the panel. The hint under the footer is a
     // sentence, not a column: counting it here made a long hint shrink every
     // row a step, which is the size jump that showed as the menu randomly
@@ -394,20 +424,24 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
         unit = (unit - 0.25).max(0.25);
     }
     let pad = (7.0 * unit).round().max(1.0) as i32;
-    let spacing = victory_mods::menu::spacing_factor();
+    let spacing = crate::menu::spacing_factor();
     let line_h = (17.0 * unit * tscale * spacing).round().max(5.0) as i32;
     // The band is the banner's own aspect, so the art fills it edge to edge:
     // nothing is letterboxed here, and the bake already holds the whole logo.
-    let (fw, fh) = victory_mods::banner::size();
-    let header_factor = victory_mods::menu::header_factor();
-    let header_h = if fw > 0 && victory_mods::menu::toggle("menu.banner") {
+    let (fw, fh) = crate::banner::size();
+    let header_factor = crate::menu::header_factor();
+    let header_h = if fw > 0 && crate::menu::toggle("menu.banner") {
         ((panel_w * fh as i32 / fw as i32) as f32 * header_factor).round() as i32
     } else {
         0
     };
     let _ = h;
     // The value column is drawn against the right edge; the text wraps first.
-    let widest_right = lines.iter().map(|l| l.right.chars().count()).max().unwrap_or(0) as i32;
+    let widest_right = lines
+        .iter()
+        .map(|l| l.right.chars().count())
+        .max()
+        .unwrap_or(0) as i32;
     let char_w = (6.0 * unit * tscale).max(1.0);
     let right_col = if widest_right == 0 {
         0
@@ -418,7 +452,11 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
     let mut rows = 0usize;
     for (i, line) in lines.iter().enumerate() {
         let chars = line.text.chars().count();
-        let mut height = if chars == 0 { 1 } else { chars.div_ceil(columns) };
+        let mut height = if chars == 0 {
+            1
+        } else {
+            chars.div_ceil(columns)
+        };
         // The hint sits in a fixed two-row band under the footer, so moving
         // the cursor between a one-line and a two-line hint no longer changes
         // the panel's height.
@@ -447,21 +485,15 @@ pub(crate) fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layo
     }
 }
 
-pub(crate) fn rasterise(width: u32, height: u32, lines: &[Line], unit: f32) -> Vec<u8> {
+pub fn rasterise(width: u32, height: u32, lines: &[Line], unit: f32) -> Vec<u8> {
     rasterise_with(width, height, lines, unit, true)
 }
 
-pub(crate) fn rasterise_chrome(width: u32, height: u32, lines: &[Line], unit: f32) -> Vec<u8> {
+pub fn rasterise_chrome(width: u32, height: u32, lines: &[Line], unit: f32) -> Vec<u8> {
     rasterise_with(width, height, lines, unit, false)
 }
 
-fn rasterise_with(
-    width: u32,
-    height: u32,
-    lines: &[Line],
-    unit: f32,
-    paint_text: bool,
-) -> Vec<u8> {
+fn rasterise_with(width: u32, height: u32, lines: &[Line], unit: f32, paint_text: bool) -> Vec<u8> {
     let (w, h) = (width as usize, height as usize);
     let mut px = vec![0u8; w * h * 4];
     if lines.is_empty() {
@@ -481,7 +513,17 @@ fn rasterise_with(
     // value column rides the first of them.
     let rows = wrap(lines, lay.columns);
     let pal = palette();
-    fill(&mut px, w, h, x0, y0, panel_w as i32, panel_h as i32, pal.ink, opacity());
+    fill(
+        &mut px,
+        w,
+        h,
+        x0,
+        y0,
+        panel_w as i32,
+        panel_h as i32,
+        pal.ink,
+        opacity(),
+    );
     fill_gradient(
         &mut px,
         w,
@@ -513,7 +555,17 @@ fn rasterise_with(
                 fill_gradient(&mut px, w, h, x0, edge, panel_w, 1, from, to, 0.95);
             }
             Kind::Note if i == last && !text.is_empty() => {
-                fill(&mut px, w, h, x0, y, panel_w, line_h as i32, pal.note_bg, 0.85);
+                fill(
+                    &mut px,
+                    w,
+                    h,
+                    x0,
+                    y,
+                    panel_w,
+                    line_h as i32,
+                    pal.note_bg,
+                    0.85,
+                );
             }
             _ => {}
         }
@@ -533,7 +585,7 @@ fn rasterise_with(
     px
 }
 
-pub(crate) fn wrap(lines: &[Line], columns: usize) -> Vec<Row> {
+pub fn wrap(lines: &[Line], columns: usize) -> Vec<Row> {
     let columns = columns.max(8);
     let mut rows = Vec::new();
     for (line, source) in lines.iter().enumerate() {
@@ -579,7 +631,7 @@ pub(crate) fn wrap(lines: &[Line], columns: usize) -> Vec<Row> {
 }
 
 /// The value column and submenu marks, right-aligned in the same typeface.
-pub(super) fn draw_values(px: &mut [u8], w: usize, h: usize, lines: &[Line], unit: f32) {
+pub fn draw_values(px: &mut [u8], w: usize, h: usize, lines: &[Line], unit: f32) {
     let lay = layout(w as u32, h as u32, lines, unit);
     let scale = lay.scale;
     let rows = wrap(lines, lay.columns);
@@ -607,7 +659,7 @@ fn colour(kind: Kind) -> [u8; 3] {
 }
 
 /// The typeface's colour for a line, shared with the GDI pass.
-pub(crate) fn left_colour(kind: Kind) -> [u8; 3] {
+pub fn left_colour(kind: Kind) -> [u8; 3] {
     let pal = palette();
     match kind {
         Kind::Title => pal.title,
@@ -621,7 +673,7 @@ pub(crate) fn left_colour(kind: Kind) -> [u8; 3] {
 }
 
 /// The colour of the value column, shared with the GDI pass.
-pub(crate) fn right_colour(kind: Kind) -> [u8; 3] {
+pub fn right_colour(kind: Kind) -> [u8; 3] {
     let pal = palette();
     match kind {
         Kind::Selected => pal.selected_text,
@@ -687,27 +739,26 @@ fn fill_gradient(
     let span = (rw - 1).max(1) as f32;
     for column in 0..rw {
         let t = column as f32 / span;
-        fill(
-            px,
-            w,
-            h,
-            x + column,
-            y,
-            1,
-            rh,
-            blend(from, to, t),
-            alpha,
-        );
+        fill(px, w, h, x + column, y, 1, rh, blend(from, to, t), alpha);
     }
 }
 
-pub(crate) fn draw_border(px: &mut [u8], w: usize, h: usize) {
-    if !victory_mods::menu::toggle("menu.border") || w == 0 || h == 0 {
+pub fn draw_border(px: &mut [u8], w: usize, h: usize) {
+    draw_border_scaled(px, w, h, 1.0);
+}
+
+/// Like [`draw_border`], with `scale` the window's share of the title's
+/// output: Hydra draws the frame at the output size and the window scales it
+/// down, so the overlay draws the same border that much thinner.
+pub fn draw_border_scaled(px: &mut [u8], w: usize, h: usize, scale: f32) {
+    if !crate::menu::toggle("menu.border") || w == 0 || h == 0 {
         return;
     }
     let t = seconds();
-    let bw = victory_mods::menu::border_width().max(1);
-    let speed = victory_mods::menu::border_speed();
+    let bw = ((crate::menu::border_width().max(1) as f32) * scale.max(0.0))
+        .round()
+        .max(1.0) as i32;
+    let speed = crate::menu::border_speed();
     for i in 0..h as i32 {
         let shade = sunset(i as f32 / h as f32 + t * speed + 0.3);
         fill(px, w, h, 0, i, bw, 1, shade, 0.95);
@@ -720,14 +771,14 @@ pub(crate) fn draw_border(px: &mut [u8], w: usize, h: usize) {
     }
 }
 
-pub(crate) fn draw_particles(px: &mut [u8], w: usize, h: usize, header_h: usize) {
-    if !victory_mods::menu::toggle("menu.particles") || header_h == 0 || w == 0 || h == 0 {
+pub fn draw_particles(px: &mut [u8], w: usize, h: usize, header_h: usize) {
+    if !crate::menu::toggle("menu.particles") || header_h == 0 || w == 0 || h == 0 {
         return;
     }
     let t = seconds();
     let pal = palette();
-    let amount = victory_mods::menu::particle_amount();
-    let speed = victory_mods::menu::particle_speed();
+    let amount = crate::menu::particle_amount();
+    let speed = crate::menu::particle_speed();
     for i in 0..amount {
         let seed = i.wrapping_mul(2_654_435_761) as usize;
         let drift = ((t * speed + i as f32).sin() * 6.0) as i32;
@@ -745,11 +796,11 @@ pub(crate) fn draw_particles(px: &mut [u8], w: usize, h: usize, header_h: usize)
     }
 }
 
-pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize, band_h: usize) {
-    if !victory_mods::menu::toggle("menu.banner") {
+pub fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize, band_h: usize) {
+    if !crate::menu::toggle("menu.banner") {
         return;
     }
-    let Some((fw, fh, frame)) = victory_mods::banner::frame(index) else {
+    let Some((fw, fh, frame)) = crate::banner::frame(index) else {
         return;
     };
     if fw == 0 || fh == 0 || w < 48 || h < 48 || band_h == 0 {
@@ -786,8 +837,8 @@ pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize, band_
                 let b = frame[(y0s * fw + x1s) * 4 + channel] as f32;
                 let d = frame[(y1s * fw + x0s) * 4 + channel] as f32;
                 let e = frame[(y1s * fw + x1s) * 4 + channel] as f32;
-                c[channel] = (a * (1.0 - tx) + b * tx) * (1.0 - ty)
-                    + (d * (1.0 - tx) + e * tx) * ty;
+                c[channel] =
+                    (a * (1.0 - tx) + b * tx) * (1.0 - ty) + (d * (1.0 - tx) + e * tx) * ty;
             }
             let alpha = c[3] / 255.0;
             let to = (out_row + x0 + x) * 4;
@@ -797,7 +848,7 @@ pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize, band_
             px[to + 3] = c[3] as u8;
         }
     }
-    let tint = victory_mods::menu::banner_tint();
+    let tint = crate::menu::banner_tint();
     if tint > 0.0 {
         fill(
             px,
@@ -813,7 +864,7 @@ pub(crate) fn draw_header(px: &mut [u8], w: usize, h: usize, index: usize, band_
     }
 }
 
-pub(crate) fn sunset(t: f32) -> [u8; 3] {
+pub fn sunset(t: f32) -> [u8; 3] {
     let (a, b) = palette().rule;
     let stops = [a, blend(a, b, 0.5), b, a];
     let scaled = t.rem_euclid(1.0) * 3.0;
@@ -828,12 +879,12 @@ pub(crate) fn sunset(t: f32) -> [u8; 3] {
 }
 
 /// The two ends of the animated rule, from the active palette.
-pub(crate) fn rule() -> ([u8; 3], [u8; 3]) {
+pub fn rule() -> ([u8; 3], [u8; 3]) {
     palette().rule
 }
 
-pub(crate) fn opacity() -> f32 {
-    match victory_mods::menu::choice("menu.opacity") {
+pub fn opacity() -> f32 {
+    match crate::menu::choice("menu.opacity") {
         Some("solid") => 0.97,
         Some("clear") => 0.62,
         _ => 0.86,
@@ -842,11 +893,23 @@ pub(crate) fn opacity() -> f32 {
 
 fn seconds() -> f32 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32()
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f32()
 }
 
 #[allow(clippy::too_many_arguments)]
-fn draw_text(px: &mut [u8], w: usize, h: usize, x: i32, y: i32, scale: usize, rgb: [u8; 3], text: &str) {
+fn draw_text(
+    px: &mut [u8],
+    w: usize,
+    h: usize,
+    x: i32,
+    y: i32,
+    scale: usize,
+    rgb: [u8; 3],
+    text: &str,
+) {
     let step = (6 * scale) as i32;
     let mut at = x;
     for c in text.chars() {
@@ -932,7 +995,6 @@ fn glyph(c: char) -> [u8; 7] {
     }
 }
 
-
 fn blend(from: [u8; 3], to: [u8; 3], t: f32) -> [u8; 3] {
     let t = t.clamp(0.0, 1.0);
     let mut out = [0u8; 3];
@@ -944,7 +1006,6 @@ fn blend(from: [u8; 3], to: [u8; 3], t: f32) -> [u8; 3] {
     out
 }
 
-
 #[cfg(test)]
 mod dump {
     /// Renders the panel to a raw file so the picture can be looked at without
@@ -954,16 +1015,27 @@ mod dump {
         if std::env::var_os("MODART_DUMP").is_none() {
             return;
         }
-        victory_mods::menu::install_default();
-        let lines = victory_mods::menu::lines();
+        crate::menu::install_default();
+        let lines = crate::menu::lines();
         let w = 660u32;
         let unit = 1.5f32;
         let lay = super::layout(w, 1080, &lines, unit);
         let h = lay.panel_h as u32;
         let mut px = super::rasterise(w, h, &lines, unit);
         super::draw_values(&mut px, w as usize, h as usize, &lines, unit);
-        super::draw_header(&mut px, w as usize, h as usize, 0, lay.header_h.max(0) as usize);
-        super::draw_particles(&mut px, w as usize, h as usize, lay.header_h.max(0) as usize);
+        super::draw_header(
+            &mut px,
+            w as usize,
+            h as usize,
+            0,
+            lay.header_h.max(0) as usize,
+        );
+        super::draw_particles(
+            &mut px,
+            w as usize,
+            h as usize,
+            lay.header_h.max(0) as usize,
+        );
         super::draw_border(&mut px, w as usize, h as usize);
         let dir = std::env::temp_dir();
         std::fs::write(dir.join("modart.rgba"), &px).unwrap();
@@ -971,11 +1043,10 @@ mod dump {
     }
 }
 
-
 #[cfg(test)]
 mod walk {
-    use victory_mods::keys::Key;
-    use victory_mods::menu;
+    use crate::keys::Key;
+    use crate::menu;
 
     /// Opens every page and submenu, drawing each, the way the panel does.
     #[test]
@@ -1023,7 +1094,10 @@ mod sizing {
             line("v0.4.8.5 hydra", Kind::Footer),
         ];
         let mut short = base.clone();
-        short.push(line("The player, and where the title keeps them", Kind::Note));
+        short.push(line(
+            "The player, and where the title keeps them",
+            Kind::Note,
+        ));
         let mut long = base;
         long.push(line(
             "Outfits, naked/strip clothes toggle, model changer & ped spawner",

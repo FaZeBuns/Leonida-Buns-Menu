@@ -10,7 +10,6 @@ use serde::Deserialize;
 
 /// The source repository is public when the launcher ships.
 pub const REPO: &str = "FaZeBuns/Leonida-Buns-Menu";
-pub const VICTORY_ASSET: &str = "Victory-Hydra.exe";
 pub const D3D12_ASSET: &str = "D3D12Core.dll";
 
 const LATEST_API: &str = "https://api.github.com/repos/FaZeBuns/Leonida-Buns-Menu/releases/latest";
@@ -125,11 +124,6 @@ mod tests {
         assert!(!is_newer("v0.1.0", Some("v0.2.0")));
         assert!(is_newer("v0.1.0", None));
         assert!(!is_newer("nightly", Some("v0.1.0")));
-    }
-
-    #[test]
-    fn public_asset_names_are_the_release_names() {
-        assert_eq!(VICTORY_ASSET, "Victory-Hydra.exe");
     }
 
     #[test]

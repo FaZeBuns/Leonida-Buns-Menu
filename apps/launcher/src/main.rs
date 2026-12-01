@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod app;
+mod builds;
 mod github;
 mod install;
 mod paths;
@@ -11,7 +12,7 @@ use app::LauncherApp;
 use paths::Paths;
 
 /// The build number a person reads; the runtime's menu shows the same one.
-pub const VERSION: &str = "0.4.8.5";
+pub const VERSION: &str = "0.4.8.6";
 
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
@@ -21,19 +22,21 @@ fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--diagnose") {
         let paths = Paths::discover();
         let game = paths.configured_game_dir();
+        let build = paths.selected_build();
         let report = format!(
-            "version={}\nroot={}\nruntime={}\nruntime_ready={}\nd3d12={}\nd3d12_ready={}\ngame_dir={}\ngame_ready={}\ninstalled_version={}\n",
+            "version={}\nbuild={}\nroot={}\nruntime={}\nruntime_ready={}\nd3d12={}\nd3d12_ready={}\ngame_dir={}\ngame_ready={}\ninstalled_version={}\n",
             VERSION,
+            build.id(),
             paths.root.display(),
-            paths.runtime_exe().display(),
-            paths.runtime_ready(),
-            paths.d3d12_dll().display(),
-            paths.d3d12_ready(),
+            paths.build_exe(build).display(),
+            paths.build_ready(build),
+            paths.build_d3d12(build).display(),
+            paths.build_d3d12(build).is_file(),
             game.as_ref()
                 .map_or_else(|| "(not set)".to_owned(), |p| p.display().to_string()),
             game.as_deref().is_some_and(Paths::is_game_dir),
             paths
-                .installed_version()
+                .installed_version_for(build)
                 .unwrap_or_else(|| "(none)".to_owned()),
         );
         write_diagnostic(&report);

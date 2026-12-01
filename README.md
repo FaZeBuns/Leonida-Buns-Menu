@@ -167,6 +167,22 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.6
+
+- **Choose the runtime in the launcher:** the installation card now has a build
+  selector for **Victory-Hydra**, **Foxhound**, **VIctory-NVIDIA** and
+  **VIctory-Drumroll** (the shared-memory fork). Each build installs into its
+  own folder, so switching never overwrites another build.
+- **Buns menu in every build:** the three forks are rebuilt with
+  `victory-mods` and the Buns overlay replacing their own in-game panels. The
+  overlay panel can no longer be mistaken for the game's window.
+- **Hotkeys, toasts and cursor lock match Hydra:** in all three forks, F5/F6/F12
+  and their notification toasts work, and `~` or the Windows key locks and
+  restores the cursor exactly as Hydra does.
+- **Release zip carries all four runtimes:** installs from the zip work without
+  a second download, and the launcher still fetches individual release assets
+  when one is missing.
+
 ## What's new in 0.4.8.5
 
 - **GIF banners keep their own speed:** imported GIFs now carry their frame

@@ -23,11 +23,20 @@ jobs:
       - run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
 
+      # All four runtimes link the same menu crate: this fails the release if
+      # their pages, choices or the Overlay page's FPS rows ever diverge.
+      - name: Menu parity
+        run: cargo test -p victory-mods parity
+
       - name: Build runtime
         run: cargo build --release --locked -p victory
 
       - name: Build launcher
         run: cargo build --release --locked -p leonida-launcher
+
+      - name: Build hybrid runtimes
+        shell: pwsh
+        run: ./scripts/build-hybrids.ps1 -Dist dist
 
       - name: Stage public assets
         shell: pwsh
@@ -48,6 +57,9 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $files = @(
             'dist/Victory-Hydra.exe',
+            'dist/Victory-Foxhound.exe',
+            'dist/Victory-NVIDIA.exe',
+            'dist/Victory-Drumroll.exe',
             'dist/BunsMod.exe',
             'dist/D3D12Core.dll',
             'dist/D3D12-LICENSE.txt'
@@ -63,6 +75,9 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $assets = @(
             'dist/Victory-Hydra.exe',
+            'dist/Victory-Foxhound.exe',
+            'dist/Victory-NVIDIA.exe',
+            'dist/Victory-Drumroll.exe',
             'dist/D3D12Core.dll',
             'dist/BunsMod.exe',
             'dist/D3D12-LICENSE.txt',

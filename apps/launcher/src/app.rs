@@ -14,6 +14,7 @@ use eframe::egui::{
     UiBuilder, Vec2,
 };
 
+use crate::builds::Build;
 use crate::github::{self, Release};
 use crate::install;
 use crate::paths::{GAME_EXE, Paths};
@@ -65,12 +66,13 @@ enum Phase {
 enum Msg {
     Checked(Result<Release, String>),
     Progress(&'static str, f32),
-    Installed(String),
+    Installed(Build, String),
     Failed(String),
 }
 
 pub struct LauncherApp {
     paths: Paths,
+    build: Build,
     game_dir: Option<PathBuf>,
     game_ready: bool,
     runtime_ready: bool,
@@ -96,15 +98,17 @@ impl LauncherApp {
         let paths = Paths::discover();
         let game_dir = paths.configured_game_dir();
         let game_ready = game_dir.as_deref().is_some_and(Paths::is_game_dir);
-        let runtime_ready = paths.runtime_ready();
-        let d3d12_ready = paths.d3d12_ready();
-        let installed_version = paths.installed_version();
+        let build = paths.selected_build();
+        let runtime_ready = paths.build_ready(build);
+        let d3d12_ready = paths.build_d3d12(build).is_file();
+        let installed_version = paths.installed_version_for(build);
         let banner = load_banner(cc);
         let logo = load_logo(cc);
         let (tx, rx) = mpsc::channel();
 
         let mut app = Self {
             paths,
+            build,
             game_dir,
             game_ready,
             runtime_ready,
@@ -137,10 +141,10 @@ impl LauncherApp {
     }
 
     fn refresh(&mut self) {
-        self.runtime_ready = self.paths.runtime_ready();
-        self.d3d12_ready = self.paths.d3d12_ready();
+        self.runtime_ready = self.paths.build_ready(self.build);
+        self.d3d12_ready = self.paths.build_d3d12(self.build).is_file();
         self.game_ready = self.game_dir.as_deref().is_some_and(Paths::is_game_dir);
-        self.installed_version = self.paths.installed_version();
+        self.installed_version = self.paths.installed_version_for(self.build);
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
@@ -186,9 +190,9 @@ impl LauncherApp {
                 Msg::Progress(stage, fraction) => {
                     self.progress = Some((format!("{stage}  {:.0}%", fraction * 100.0), fraction));
                 }
-                Msg::Installed(tag) => {
+                Msg::Installed(build, tag) => {
                     self.progress = None;
-                    if let Err(error) = self.paths.set_installed_version(&tag) {
+                    if let Err(error) = self.paths.set_installed_version(build, &tag) {
                         self.status_error = true;
                         self.status = format!("Installed, but could not save the version: {error}");
                     } else {
@@ -238,6 +242,7 @@ impl LauncherApp {
         if self.phase == Phase::Installing {
             return;
         }
+        let build = self.build;
         self.phase = Phase::Installing;
         self.progress = Some(("Starting...".to_owned(), 0.0));
         self.status = if automatic {
@@ -253,9 +258,9 @@ impl LauncherApp {
             let mut progress = |stage: &'static str, fraction: f32| {
                 let _ = tx.send(Msg::Progress(stage, fraction));
             };
-            match install::install_release(&agent, &release, &paths, &mut progress) {
+            match install::install_release(&agent, &release, &paths, build, &mut progress) {
                 Ok(()) => {
-                    let _ = tx.send(Msg::Installed(release.tag));
+                    let _ = tx.send(Msg::Installed(build, release.tag));
                 }
                 Err(error) => {
                     let _ = tx.send(Msg::Failed(error.to_string()));
@@ -293,6 +298,30 @@ impl LauncherApp {
             "Game folder saved. Press Setup to install the runtime.".to_owned()
         };
         true
+    }
+
+    fn set_build(&mut self, build: Build) {
+        if self.phase == Phase::Installing || build == self.build {
+            return;
+        }
+        self.build = build;
+        let saved = self.paths.save_build(build);
+        self.refresh();
+        self.phase = self.base_phase();
+        match saved {
+            Ok(()) if self.runtime_ready => {
+                self.status_error = false;
+                self.status = format!("{} selected. Press Play when you are ready.", build.label());
+            }
+            Ok(()) => {
+                self.status_error = false;
+                self.status = format!("{} selected. Press Setup to install it.", build.label());
+            }
+            Err(error) => {
+                self.status_error = true;
+                self.status = format!("{} selected, but the choice could not be saved: {error}", build.label());
+            }
+        }
     }
 
     fn primary_label(&self) -> (&'static str, bool) {
@@ -341,7 +370,7 @@ impl LauncherApp {
             self.status_error = true;
             return;
         };
-        match install::launch(&self.paths, &folder) {
+        match install::launch(&self.paths, &folder, self.build) {
             Ok(()) => {
                 self.phase = Phase::Launching;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -376,7 +405,14 @@ impl LauncherApp {
             return (
                 format!("INSTALLING {tag}"),
                 PINK,
-                "Downloading Victory-Hydra.exe and D3D12Core.dll".to_owned(),
+                format!("Downloading {} and D3D12Core.dll", self.build.asset()),
+            );
+        }
+        if !self.runtime_ready {
+            return (
+                format!("{} NOT INSTALLED", self.build.label()),
+                AMBER,
+                format!("Selected build: {} ({})", self.build.label(), self.build.asset()),
             );
         }
         if let Some(release) = &self.release {
@@ -396,8 +432,11 @@ impl LauncherApp {
                     format!("Installed: {installed} | Latest: {}", release.tag),
                 );
             }
+            // Name the build that is actually on disk: a local or pre-release
+            // install can be newer than the public release tag.
+            let shown = self.installed_version.as_deref().unwrap_or(&release.tag);
             return (
-                format!("UP TO DATE  {}", release.tag),
+                format!("UP TO DATE  {shown}"),
                 GREEN,
                 format!("Installed: {installed} (current)"),
             );
@@ -634,7 +673,7 @@ impl LauncherApp {
         let game_ready = self.game_ready;
         let runtime_ready = self.runtime_ready;
         let d3d12_ready = self.d3d12_ready;
-        let settings_saved = self.paths.hydra_settings_path().is_file();
+        let build = self.build;
         let installed_ver = self.installed_version.clone();
         let full_path = self.game_dir.as_ref().map(|p| p.display().to_string());
         let short_path = full_path
@@ -687,7 +726,9 @@ impl LauncherApp {
             Stroke::new(1.0_f32, DIVIDER),
         );
 
-        // 2x2 clean status tiles filling remaining height neatly
+        // Status tiles: the two install checks across the top, the selected
+        // build spanning the bottom. The build selector itself sits in the
+        // launch dock, directly above the Play button.
         let grid_top = sep_y + 8.0;
         let grid_h = (inner.bottom() - grid_top).max(60.0);
         let gap_x = 10.0;
@@ -701,42 +742,39 @@ impl LauncherApp {
             _ => "MISSING".to_owned(),
         };
 
-        let items = [
+        let pulse = (time * 2.0).sin() * 0.5 + 0.5;
+        let checks = [
             (
                 "Game Folder",
                 if game_ready { "READY" } else { "NOT SET" },
                 if game_ready { GREEN } else { AMBER },
             ),
             (
-                "Victory-Hydra",
-                runtime_val.as_str(),
-                if runtime_ready { GREEN } else { AMBER },
-            ),
-            (
                 "DirectX 12",
                 if d3d12_ready { "READY" } else { "MISSING" },
                 if d3d12_ready { GREEN } else { AMBER },
             ),
-            (
-                "Hydra Settings",
-                if settings_saved { "SAVED" } else { "DEFAULTS" },
-                if settings_saved { GREEN } else { CYAN },
-            ),
         ];
-
-        let pulse = (time * 2.0).sin() * 0.5 + 0.5;
-        for (idx, (label, value, color)) in items.iter().enumerate() {
-            let col = (idx % 2) as f32;
-            let row = (idx / 2) as f32;
+        for (idx, (label, value, color)) in checks.iter().enumerate() {
             let tile_rect = Rect::from_min_size(
-                egui::pos2(
-                    inner.left() + col * (tile_w + gap_x),
-                    grid_top + row * (tile_h + gap_y),
-                ),
+                egui::pos2(inner.left() + idx as f32 * (tile_w + gap_x), grid_top),
                 Vec2::new(tile_w, tile_h),
             );
             paint_status_tile(ui.painter(), tile_rect, label, value, *color, pulse);
         }
+
+        let build_rect = Rect::from_min_size(
+            egui::pos2(inner.left(), grid_top + tile_h + gap_y),
+            Vec2::new(inner.width(), tile_h),
+        );
+        paint_status_tile(
+            ui.painter(),
+            build_rect,
+            build.label(),
+            &runtime_val,
+            if runtime_ready { GREEN } else { AMBER },
+            pulse,
+        );
 
         if pick_game {
             self.choose_game();
@@ -868,11 +906,16 @@ impl LauncherApp {
 
         let inner = rect.shrink2(Vec2::new(16.0, 12.0));
 
-        // Right side: Action buttons
+        // Right side: the build selector sits directly above Play.
         let hero_w = 192.0;
         let sec_w = 128.0;
         let btn_h = 46.0;
-        let btn_y = inner.center().y - btn_h * 0.5;
+        let btn_y = inner.bottom() - btn_h;
+        let combo_h = 26.0;
+        let combo_rect = Rect::from_min_size(
+            egui::pos2(inner.right() - hero_w, btn_y - 6.0 - combo_h),
+            Vec2::new(hero_w, combo_h),
+        );
 
         let hero_rect = Rect::from_min_size(
             egui::pos2(inner.right() - hero_w, btn_y),
@@ -901,7 +944,7 @@ impl LauncherApp {
             AMBER
         };
 
-        let status_y = inner.top() + 13.0;
+        let status_y = inner.center().y - 9.0;
         let pulse = (time * 2.2).sin() * 0.5 + 0.5;
         paint_status_dot(
             painter,
@@ -920,7 +963,7 @@ impl LauncherApp {
             if self.status_error { RED } else { TEXT_PRIMARY },
         );
 
-        let bottom_y = inner.bottom() - 10.0;
+        let bottom_y = inner.center().y + 11.0;
         if let Some((prog_label, fraction)) = &self.progress {
             let bar_rect = Rect::from_min_size(
                 egui::pos2(inner.left(), bottom_y - 7.0),
@@ -939,10 +982,41 @@ impl LauncherApp {
             painter.text(
                 egui::pos2(inner.left() + 17.0, bottom_y),
                 Align2::LEFT_CENTER,
-                format!("Buns Menu v{ver}  /  Victory-Hydra  /  Series X Profile  /  GPL-3.0"),
+                format!(
+                    "Buns Menu v{ver}  /  {}  /  Series X Profile  /  GPL-3.0",
+                    self.build.label()
+                ),
                 FontId::proportional(11.0),
                 TEXT_MUTED,
             );
+        }
+
+        // Build selector, directly above the Play button.
+        let mut chosen_build = None;
+        ui.scope_builder(UiBuilder::new().max_rect(combo_rect), |ui| {
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                egui::ComboBox::from_id_salt("build-select")
+                    .width((combo_rect.width() - 12.0).max(80.0))
+                    .selected_text(
+                        egui::RichText::new(self.build.label())
+                            .font(semibold_font(11.0))
+                            .color(TEXT_PRIMARY),
+                    )
+                    .show_ui(ui, |ui| {
+                        for option in Build::ALL {
+                            if ui
+                                .selectable_label(option == self.build, option.label())
+                                .on_hover_text(option.description())
+                                .clicked()
+                            {
+                                chosen_build = Some(option);
+                            }
+                        }
+                    });
+            });
+        });
+        if let Some(chosen) = chosen_build {
+            self.set_build(chosen);
         }
 
         // Interactive buttons
@@ -999,7 +1073,7 @@ impl eframe::App for LauncherApp {
             // Deterministic zero-scroll layout inside clean outer margins
             let content = full.shrink2(Vec2::new(22.0, 18.0));
             let header_h = 42.0;
-            let dock_h = 78.0;
+            let dock_h = 102.0;
             let gap = 14.0;
 
             let header_rect =

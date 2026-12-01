@@ -5177,7 +5177,11 @@ mod prelude_pool;
 pub(crate) mod indirects;
 pub(crate) mod lean;
 pub(crate) mod menu;
-mod modart;
+/// The panel art lives in `victory-mods`, so the forks' overlay paints the
+/// same picture; this name keeps the GPU panel's call sites unchanged.
+mod modart {
+    pub(crate) use victory_mods::art::*;
+}
 mod modsettings;
 mod modpanel;
 mod panel;

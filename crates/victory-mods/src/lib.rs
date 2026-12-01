@@ -5,6 +5,8 @@
 //! * [`menu`] — the in-game menu's state: pages, toggles, choices, readouts and
 //!   the keys that move through them. It holds no graphics; the host GPU draws
 //!   [`menu::lines`] as a texture over the presented frame.
+//! * [`art`] — the panel painter: the picture Hydra's compositor uploads and
+//!   the fork overlay blits, so every build draws the same panel.
 //! * [`hooks`] — installing a jump over a function in memory we did not write,
 //!   with a trampoline back into the original, plus the pattern scan that finds
 //!   the function in the first place.
@@ -15,6 +17,7 @@
 //! Nothing here reads game files. The menu and the dump describe this process;
 //! a hook is installed on an address the caller already resolved.
 
+pub mod art;
 pub mod autobody;
 pub mod banner;
 pub mod codehook;
@@ -24,10 +27,14 @@ pub mod aim;
 pub mod extras;
 pub mod perf;
 pub mod hooks;
+pub mod kbm;
 pub mod keys;
 pub mod menu;
 pub mod money;
 pub mod emotes;
+pub mod pad;
+#[cfg(test)]
+mod parity;
 pub mod native_ids;
 pub mod natives;
 pub mod shvi_cmd;

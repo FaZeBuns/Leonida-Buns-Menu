@@ -7,6 +7,7 @@ use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
 
+use crate::builds::Build;
 use crate::github::{self, Release};
 use crate::paths::{GAME_EXE, Paths};
 
@@ -95,33 +96,86 @@ pub fn install_release(
     agent: &ureq::Agent,
     release: &Release,
     paths: &Paths,
+    build: Build,
     progress: Progress<'_>,
 ) -> Result<()> {
-    paths.ensure_runtime_dir()?;
+    paths.ensure_build_dir(build)?;
     progress("Runtime", 0.0);
-    download_asset(
-        agent,
-        release,
-        github::VICTORY_ASSET,
-        &paths.runtime_exe(),
-        "Runtime",
-        progress,
-    )?;
+    if !copy_staged(build.asset(), &paths.build_exe(build), "Runtime", progress)? {
+        download_asset(
+            agent,
+            release,
+            build.asset(),
+            &paths.build_exe(build),
+            "Runtime",
+            progress,
+        )?;
+    }
     progress("DirectX 12", 0.0);
-    let d3d12 = paths.d3d12_dll();
+    let d3d12 = paths.build_d3d12(build);
     if let Some(parent) = d3d12.parent() {
         std::fs::create_dir_all(parent)
             .with_context(|| format!("creating {}", parent.display()))?;
     }
-    download_asset(
-        agent,
-        release,
-        github::D3D12_ASSET,
-        &d3d12,
-        "DirectX 12",
-        progress,
-    )?;
+    if !copy_staged(github::D3D12_ASSET, &d3d12, "DirectX 12", progress)? {
+        download_asset(
+            agent,
+            release,
+            github::D3D12_ASSET,
+            &d3d12,
+            "DirectX 12",
+            progress,
+        )?;
+    }
     Ok(())
+}
+
+/// A runtime shipped beside the launcher (the release zip carries all four).
+/// Copying it keeps a package install offline; without one the asset comes
+/// from the GitHub release as before.
+fn copy_staged(
+    asset_name: &str,
+    destination: &Path,
+    stage: &'static str,
+    progress: Progress<'_>,
+) -> Result<bool> {
+    let Some(folder) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+    else {
+        return Ok(false);
+    };
+    copy_staged_from(&folder, asset_name, destination, stage, progress)
+}
+
+fn copy_staged_from(
+    folder: &Path,
+    asset_name: &str,
+    destination: &Path,
+    stage: &'static str,
+    progress: Progress<'_>,
+) -> Result<bool> {
+    let source = folder.join(asset_name);
+    if !source.is_file() {
+        return Ok(false);
+    }
+    progress(stage, 0.0);
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent)
+            .with_context(|| format!("creating {}", parent.display()))?;
+    }
+    std::fs::copy(&source, destination).with_context(|| {
+        format!(
+            "copying the packaged {} over {} (close the game if it is running)",
+            source.display(),
+            destination.display()
+        )
+    })?;
+    if !looks_like_pe(destination)? {
+        bail!("{} is not a Windows executable; the package is broken", asset_name);
+    }
+    progress(stage, 1.0);
+    Ok(true)
 }
 
 fn download_asset(
@@ -217,11 +271,13 @@ fn looks_like_pe(path: &Path) -> Result<bool> {
 
 /// Writes the runtime config and starts the game. The launcher closes after
 /// this returns successfully; the child keeps running.
-pub fn launch(paths: &Paths, game_dir: &Path) -> Result<()> {
-    // Repair a pre-controller settings file before the runtime reads it; a
-    // saved 0 would otherwise override the launch profile's KBM_GTA=1.
-    let _ = paths.migrate_keyboard_pad();
-    let mut command = runtime_command(paths, game_dir)?;
+pub fn launch(paths: &Paths, game_dir: &Path, build: Build) -> Result<()> {
+    if build == Build::Hydra {
+        // Repair a pre-controller settings file before the runtime reads it; a
+        // saved 0 would otherwise override the launch profile's KBM_GTA=1.
+        let _ = paths.migrate_keyboard_pad();
+    }
+    let mut command = runtime_command(paths, game_dir, build)?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -230,7 +286,7 @@ pub fn launch(paths: &Paths, game_dir: &Path) -> Result<()> {
     }
     command
         .spawn()
-        .with_context(|| format!("starting {}", paths.runtime_exe().display()))?;
+        .with_context(|| format!("starting {}", paths.build_exe(build).display()))?;
     Ok(())
 }
 
@@ -238,24 +294,20 @@ pub fn launch(paths: &Paths, game_dir: &Path) -> Result<()> {
 /// the Series S profile's smaller graphics heap trips the title's startup
 /// assertion at those output sizes. `VICTORY_AUTO_A` advances the title's own
 /// account picker with a stand-in pad A press.
-fn runtime_command(paths: &Paths, game_dir: &Path) -> Result<Command> {
+fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Command> {
     let game = game_dir.join(GAME_EXE);
     if !game.is_file() {
         bail!("{} was not found", game.display());
     }
     paths.write_victory_toml(game_dir)?;
 
-    let mut command = Command::new(paths.runtime_exe());
+    let mut command = Command::new(paths.build_exe(build));
     command
-        .current_dir(paths.runtime_dir())
+        .current_dir(paths.build_dir(build))
         .arg("run")
         .arg(&game)
         .args(["--console", "series-x", "--execute"])
         .env("VICTORY_GAME_DIR", game_dir)
-        // Pin Hydra to the settings file beside the runtime. Without this the
-        // runtime derives the same path from its executable, but passing it
-        // explicitly keeps launcher and F1-menu settings in one place.
-        .env("VICTORY_MENU_FILE", paths.hydra_settings_path())
         // The title opens on an account picker that waits for pad A. Enter is
         // pad A on the stand-in pad; pulse it through the boot screens. Real
         // input cancels the pulses, so choosing an account by hand still works.
@@ -263,15 +315,23 @@ fn runtime_command(paths: &Paths, game_dir: &Path) -> Result<Command> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    for (name, value) in HYDRA_PROFILE {
-        command.env(name, value);
+    if build == Build::Hydra {
+        // Pin Hydra to the settings file beside the runtime. Without this the
+        // runtime derives the same path from its executable, but passing it
+        // explicitly keeps launcher and F1-menu settings in one place.
+        command.env("VICTORY_MENU_FILE", paths.hydra_settings_path());
+        for (name, value) in HYDRA_PROFILE {
+            command.env(name, value);
+        }
     }
-    // Reuse Hydra's warmed shader and pipeline cache. The two launchers point
-    // at the same runtime build, so the cache is valid for both.
+    // A shader cache per build: the forks translate shaders differently from
+    // Hydra, and a shared cache would be rebuilt on every switch.
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
         command.env(
             "VICTORY_CACHE_DIR",
-            PathBuf::from(base).join("VIctory").join("cache-hydra"),
+            PathBuf::from(base)
+                .join("VIctory")
+                .join(format!("cache-{}", build.id())),
         );
     }
     Ok(command)
@@ -289,6 +349,21 @@ pub fn open_folder(path: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_staged_runtime_is_copied_beside_the_install() {
+        let dir = tempfile::tempdir().unwrap();
+        let staged = dir.path().join("Victory-Foxhound.exe");
+        std::fs::write(&staged, b"MZ").unwrap();
+        let destination = dir.path().join("runtime/builds/foxhound/victory.exe");
+        let mut progress = |_: &'static str, _: f32| {};
+        assert!(
+            copy_staged_from(dir.path(), "Victory-Foxhound.exe", &destination, "Runtime", &mut progress)
+                .unwrap()
+        );
+        assert_eq!(std::fs::read(&destination).unwrap(), b"MZ");
+        assert!(!copy_staged_from(dir.path(), "missing.exe", &destination, "Runtime", &mut progress).unwrap());
+    }
 
     #[test]
     fn pe_check_rejects_text() {
@@ -314,7 +389,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join(GAME_EXE), b"fixture").unwrap();
         let paths = Paths::at(dir.path());
-        let command = runtime_command(&paths, dir.path()).unwrap();
+        let command = runtime_command(&paths, dir.path(), Build::Hydra).unwrap();
 
         let args: Vec<_> = command.get_args().collect();
         assert!(args.contains(&std::ffi::OsStr::new("series-x")));

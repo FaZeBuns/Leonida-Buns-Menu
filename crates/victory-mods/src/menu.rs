@@ -18,8 +18,8 @@ use crate::hooks;
 use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
-/// stays `0.4.8`; the panel and the launcher show `0.4.8.5`.
-pub const VERSION: &str = "0.4.8.5";
+/// stays `0.4.8`; the panel and the launcher show `0.4.8.6`.
+pub const VERSION: &str = "0.4.8.6";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -274,6 +274,11 @@ impl Menu {
         self.file_choices
             .get(name)
             .map_or(0, |choice| choice.labels.len())
+    }
+
+    /// Whether this name is a folder picker rather than a fixed choice list.
+    pub fn is_file_picker(&self, name: &str) -> bool {
+        self.file_choices.contains_key(name)
     }
 
     /// Adds an entry to the root page.
@@ -2099,6 +2104,26 @@ pub fn install_default() {
     crate::money::install(&mut menu);
     crate::extras::install(&mut menu);
     crate::emotes::install(&mut menu);
+    // Pages the root never links and no runtime opens: leftovers from before
+    // the root was cut to what ships. Every build drops them, so all four show
+    // the same reachable set; Hydra's renderer adds its own pages afterwards,
+    // at runtime, and the fork overlay removes Hydra's dead root row.
+    const UNLINKED: &[&str] = &[
+        "Scan",
+        "Visual",
+        "Panel",
+        "Render",
+        "Mods",
+        "Hooks",
+        "Session",
+        "Keys",
+        "Diagnostics",
+        "System",
+        "Menu",
+        "About",
+        "Chaos",
+    ];
+    menu.pages.retain(|page| !UNLINKED.contains(&page.name));
     // The eight root pages carry the full feature set each module installs:
     // the same natives FurrVI's trainer sends, all fingerprinted in this build.
     menu.choices.insert(
@@ -2371,6 +2396,30 @@ pub fn lines() -> Vec<Line> {
 /// Whether the panel is being shown.
 pub fn visible() -> bool {
     global().open
+}
+
+/// Whether F5 inside the panel handed input back to the title.
+static RELEASES_INPUT: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// F5 inside the panel: keep the panel up but give the title the keyboard,
+/// mouse and pad again.
+pub fn set_releases_input(on: bool) {
+    RELEASES_INPUT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Whether input is handed back to the title right now.
+pub fn releases_input() -> bool {
+    RELEASES_INPUT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Whether the panel is taking input from the title.
+///
+/// The runtime's input layer yields nothing while this is true, so navigating
+/// the menu does not also drive the player. F5 clears it for a moment, as it
+/// does in Hydra.
+pub fn captures_input() -> bool {
+    visible() && !releases_input()
 }
 
 /// The toggle `name`, as the shared menu has it.
@@ -2679,7 +2728,7 @@ mod tests {
             text.contains("format=buns-menu-config"),
             "written: {text:?}"
         );
-        assert!(text.contains("version=0.4.8.5"), "written: {text:?}");
+        assert!(text.contains("version=0.4.8.6"), "written: {text:?}");
         crate::banner::export_all().expect("banner export");
         for name in ["export.png", "export.jpg", "export.gif"] {
             assert!(
@@ -2766,7 +2815,7 @@ choice size=gone
         // This is what Import config writes after applying the old file.
         let upgraded = menu.settings_text();
         assert!(upgraded.contains("format=buns-menu-config"));
-        assert!(upgraded.contains("version=0.4.8.5"));
+        assert!(upgraded.contains("version=0.4.8.6"));
         assert!(upgraded.contains("choice menu.theme=vice"));
         assert!(!upgraded.contains("future.key"), "unknown keys stay out");
     }

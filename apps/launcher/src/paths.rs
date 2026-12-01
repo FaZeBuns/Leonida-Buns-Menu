@@ -3,10 +3,13 @@
 //! Everything lives under `%LOCALAPPDATA%\LeonidaBuns`, so a normal user never
 //! needs administrator rights. `LEONIDA_BUNS_HOME` is a test/portable override.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+
+use crate::builds::Build;
 
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
 pub const RUNTIME_EXE: &str = "victory.exe";
@@ -22,9 +25,16 @@ pub struct LauncherConfig {
     /// The folder the player selected, which must contain `game_scarlett_master.exe`.
     #[serde(default)]
     pub game_dir: Option<PathBuf>,
-    /// The release tag whose runtime files are installed.
+    /// The release tag whose runtime files are installed (Hydra's, for
+    /// launchers from before the build selector).
     #[serde(default)]
     pub installed_version: Option<String>,
+    /// The runtime the Play button starts.
+    #[serde(default)]
+    pub build: Build,
+    /// The release tag installed for each build, by [`Build::id`].
+    #[serde(default)]
+    pub builds: BTreeMap<String, String>,
     /// One-time repair for settings saved before the keyboard-to-pad profile
     /// existed. New menu choices after this migration are left alone.
     #[serde(default)]
@@ -57,12 +67,41 @@ impl Paths {
         self.root.join("runtime")
     }
 
-    pub fn runtime_exe(&self) -> PathBuf {
-        self.runtime_dir().join(RUNTIME_EXE)
+    /// Hydra keeps its old `runtime\victory.exe`; the forks live in
+    /// `runtime\builds\<id>` so switching builds never overwrites one.
+    pub fn build_dir(&self, build: Build) -> PathBuf {
+        if build == Build::Hydra {
+            self.runtime_dir()
+        } else {
+            self.runtime_dir().join("builds").join(build.id())
+        }
     }
 
-    pub fn d3d12_dll(&self) -> PathBuf {
-        self.runtime_dir().join("D3D12").join(D3D12_DLL)
+    pub fn build_exe(&self, build: Build) -> PathBuf {
+        self.build_dir(build).join(RUNTIME_EXE)
+    }
+
+    pub fn build_d3d12(&self, build: Build) -> PathBuf {
+        self.build_dir(build).join("D3D12").join(D3D12_DLL)
+    }
+
+    pub fn build_ready(&self, build: Build) -> bool {
+        self.build_exe(build).is_file() && self.build_d3d12(build).is_file()
+    }
+
+    pub fn selected_build(&self) -> Build {
+        self.load_config().build
+    }
+
+    pub fn save_build(&self, build: Build) -> Result<()> {
+        let mut config = self.load_config();
+        config.build = build;
+        self.save_config(&config)
+    }
+
+    pub fn ensure_build_dir(&self, build: Build) -> Result<()> {
+        let dir = self.build_dir(build);
+        std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))
     }
 
     /// Hydra's own settings file. It sits beside the runtime executable, which
@@ -111,21 +150,23 @@ impl Paths {
         self.save_config(&config)
     }
 
-    pub fn runtime_ready(&self) -> bool {
-        self.runtime_exe().is_file()
+    pub fn installed_version_for(&self, build: Build) -> Option<String> {
+        let config = self.load_config();
+        config.builds.get(build.id()).cloned().or_else(|| {
+            (build == Build::Hydra)
+                .then_some(config.installed_version)
+                .flatten()
+        })
     }
 
-    pub fn d3d12_ready(&self) -> bool {
-        self.d3d12_dll().is_file()
-    }
-
-    pub fn installed_version(&self) -> Option<String> {
-        self.load_config().installed_version
-    }
-
-    pub fn set_installed_version(&self, version: &str) -> Result<()> {
+    pub fn set_installed_version(&self, build: Build, version: &str) -> Result<()> {
         let mut config = self.load_config();
-        config.installed_version = Some(version.to_owned());
+        config
+            .builds
+            .insert(build.id().to_owned(), version.to_owned());
+        if build == Build::Hydra {
+            config.installed_version = Some(version.to_owned());
+        }
         self.save_config(&config)
     }
 
@@ -199,14 +240,40 @@ mod tests {
         paths
             .save_game_dir(Path::new(r"D:\Games\My Dump"))
             .unwrap();
-        paths.set_installed_version("v0.1.0").unwrap();
+        paths
+            .set_installed_version(Build::Hydra, "v0.1.0")
+            .unwrap();
         let parsed = paths.load_config();
         assert_eq!(
             parsed.game_dir.as_deref(),
             Some(Path::new(r"D:\Games\My Dump"))
         );
         assert_eq!(parsed.installed_version.as_deref(), Some("v0.1.0"));
+        assert_eq!(
+            paths.installed_version_for(Build::Hydra).as_deref(),
+            Some("v0.1.0")
+        );
         assert!(!parsed.keyboard_pad_migrated);
+    }
+
+    #[test]
+    fn builds_keep_their_own_installed_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        paths
+            .set_installed_version(Build::Hydra, "v0.4.8.5")
+            .unwrap();
+        paths
+            .set_installed_version(Build::Foxhound, "v0.4.8.6")
+            .unwrap();
+        assert_eq!(
+            paths.installed_version_for(Build::Hydra).as_deref(),
+            Some("v0.4.8.5")
+        );
+        assert_eq!(
+            paths.installed_version_for(Build::Nvidia),
+            None
+        );
     }
 
     #[test]
