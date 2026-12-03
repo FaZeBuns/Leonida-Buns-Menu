@@ -167,6 +167,16 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.7
+
+- **The auto account picker stops after 10 seconds:** the launcher and the Play
+  scripts now limit the stand-in A presses to the first ten seconds of the game.
+  If you do not touch anything, the picker no longer keeps advancing.
+- **Self > First Person:** one press puts you in the nearest car (or creates one
+  when none is close), waits 3 seconds, opens the phone with B, waits 5 seconds,
+  then presses Backspace + M together for the first-person glitch. The panel
+  closes first so the game receives the keys.
+
 ## What's new in 0.4.8.6
 
 - **Choose the runtime in the launcher:** the installation card now has a build

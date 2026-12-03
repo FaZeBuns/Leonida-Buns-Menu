@@ -161,6 +161,27 @@ pub fn key(key: u64) -> Option<(&'static VehicleClass, &'static Vehicle)> {
     None
 }
 
+/// The car the First Person action creates when there is no vehicle within
+/// entering distance: a common sedan with a known 64-bit model key.
+pub fn first_person_car() -> Option<(&'static VehicleClass, &'static Vehicle)> {
+    let classes = classes();
+    if let Some(class) = classes.iter().find(|class| class.name == "Sedans") {
+        if let Some(model) = class
+            .models
+            .iter()
+            .find(|model| model.name == "Sentinel" && model.key.is_some())
+        {
+            return Some((class, model));
+        }
+    }
+    for class in classes {
+        if let Some(model) = class.models.iter().find(|model| model.key.is_some()) {
+            return Some((class, model));
+        }
+    }
+    None
+}
+
 /// Adds the vehicle catalog pages and the entity spawners page to a menu.
 pub fn install(menu: &mut menu::Menu) {
     let mut page = Page::new("Vehicles")

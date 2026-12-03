@@ -18,8 +18,8 @@ use crate::hooks;
 use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
-/// stays `0.4.8`; the panel and the launcher show `0.4.8.6`.
-pub const VERSION: &str = "0.4.8.6";
+/// stays `0.4.8`; the panel and the launcher show `0.4.8.7`.
+pub const VERSION: &str = "0.4.8.7";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -1460,6 +1460,7 @@ fn label(entry: &Entry) -> String {
         "build" => "Build".to_owned(),
         "uptime" => "Uptime".to_owned(),
         "extras.status" => "Result".to_owned(),
+        "self.first_person" => "First Person".to_owned(),
         "extras.heal" => "Heal".to_owned(),
         "extras.autoheal" => "Keep health full".to_owned(),
         "extras.wanted.clear" => "Clear wanted level".to_owned(),
@@ -2728,7 +2729,7 @@ mod tests {
             text.contains("format=buns-menu-config"),
             "written: {text:?}"
         );
-        assert!(text.contains("version=0.4.8.6"), "written: {text:?}");
+        assert!(text.contains("version=0.4.8.7"), "written: {text:?}");
         crate::banner::export_all().expect("banner export");
         for name in ["export.png", "export.jpg", "export.gif"] {
             assert!(
@@ -2815,7 +2816,7 @@ choice size=gone
         // This is what Import config writes after applying the old file.
         let upgraded = menu.settings_text();
         assert!(upgraded.contains("format=buns-menu-config"));
-        assert!(upgraded.contains("version=0.4.8.6"));
+        assert!(upgraded.contains("version=0.4.8.7"));
         assert!(upgraded.contains("choice menu.theme=vice"));
         assert!(!upgraded.contains("future.key"), "unknown keys stay out");
     }

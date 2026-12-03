@@ -107,6 +107,7 @@ static TEST_START: Mutex<Option<Instant>> = Mutex::new(None);
 pub fn install(menu: &mut menu::Menu) {
     let player = [
         Entry::Readout("extras.status"),
+        Entry::Action("self.first_person"),
         Entry::Action("extras.heal"),
         Entry::Toggle("extras.autoheal"),
         Entry::Action("extras.wanted.clear"),
@@ -202,6 +203,7 @@ fn shvi_selftest() {
 }
 
 pub fn tick() {
+    crate::firstperson::tick();
     crate::shvi_cmd::tick();
     crate::emotes::tick();
     shvi_selftest();
@@ -213,9 +215,12 @@ pub fn tick() {
         return;
     }
     let mut request: Option<Request> = None;
-    {
+    let first_person = {
         let mut menu = menu::global();
-        if menu.take_action("extras.heal") || menu.take_action("extras.chaos.heal") {
+        let first_person = menu.take_action("self.first_person");
+        if first_person {
+            // `firstperson::start` closes the panel and queues its own work.
+        } else if menu.take_action("extras.heal") || menu.take_action("extras.chaos.heal") {
             request = Some(Request::Heal);
         } else if menu.take_action("extras.wanted.clear") || menu.take_action("extras.chaos.wanted")
         {
@@ -246,8 +251,11 @@ pub fn tick() {
         } else if menu.take_action("extras.chaos.teleport") {
             request = Some(Request::TeleportWaypoint);
         }
-    }
-    if let Some(request) = request {
+        first_person
+    };
+    if first_person {
+        crate::firstperson::start();
+    } else if let Some(request) = request {
         queue(request);
     }
 }
@@ -320,6 +328,7 @@ pub fn script_thread_tick(image: usize) {
     if image == 0 {
         return;
     }
+    crate::firstperson::script_thread_tick(image);
     if PENDING_FLAG.swap(false, Ordering::AcqRel) {
         let request = match PENDING.lock() {
             Ok(mut slot) => slot.take(),
@@ -646,6 +655,7 @@ fn hold_switches(image: usize) {
 pub fn describe(entry: &Entry) -> Option<&'static str> {
     Some(match entry {
         Entry::Readout("extras.status") => "What the last player or wanted action did",
+        Entry::Action("self.first_person") => crate::firstperson::describe(),
         Entry::Action("extras.heal") => "Full health; gets you up if you are down",
         Entry::Toggle("extras.autoheal") => "Puts your health back to maximum when it drops",
         Entry::Action("extras.wanted.clear") => "Clears the stars you have now",

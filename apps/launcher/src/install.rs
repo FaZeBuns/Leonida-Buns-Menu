@@ -311,7 +311,7 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
         // The title opens on an account picker that waits for pad A. Enter is
         // pad A on the stand-in pad; pulse it through the boot screens. Real
         // input cancels the pulses, so choosing an account by hand still works.
-        .env("VICTORY_AUTO_A", "300")
+        .env("VICTORY_AUTO_A", "10")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
@@ -399,7 +399,7 @@ mod tests {
             .get_envs()
             .find(|(name, _)| *name == "VICTORY_AUTO_A")
             .and_then(|(_, value)| value);
-        assert_eq!(auto_a, Some(std::ffi::OsStr::new("300")));
+        assert_eq!(auto_a, Some(std::ffi::OsStr::new("10")));
 
         let frame = command
             .get_envs()

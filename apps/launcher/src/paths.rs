@@ -264,7 +264,7 @@ mod tests {
             .set_installed_version(Build::Hydra, "v0.4.8.5")
             .unwrap();
         paths
-            .set_installed_version(Build::Foxhound, "v0.4.8.6")
+            .set_installed_version(Build::Foxhound, "v0.4.8.7")
             .unwrap();
         assert_eq!(
             paths.installed_version_for(Build::Hydra).as_deref(),

@@ -229,7 +229,7 @@ $env:VICTORY_UPSCALER = "6"
 $env:VICTORY_RENDER_SCALE = $RenderScale
 $env:VICTORY_FRAME_INTERVAL_MS = "16.667"
 Remove-Item Env:VICTORY_GPU_TIMING -ErrorAction SilentlyContinue
-$env:VICTORY_AUTO_A = "300"
+$env:VICTORY_AUTO_A = "10"
 $env:VICTORY_BENCH_WARMUP_S = "$WarmupS"
 $env:VICTORY_BENCH_WORLD_S = "$WorldS"
 $env:VICTORY_BENCH_MIN_DRAWS = "500"

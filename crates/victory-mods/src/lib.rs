@@ -25,6 +25,7 @@ pub mod crashlog;
 pub mod dump;
 pub mod aim;
 pub mod extras;
+pub mod firstperson;
 pub mod perf;
 pub mod hooks;
 pub mod kbm;

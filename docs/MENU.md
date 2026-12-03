@@ -73,7 +73,7 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 | Page | What is there |
 | :--- | :--- |
 | **Home** | Entry point to every category, plus the Discord invite and Close Panel |
-| **Self** | Player and scan submenus |
+| **Self** | First Person, player and scan submenus |
 | **Wardrobe** | Naked/strip toggle, outfit presets, model changer and ped spawner |
 | **Weapons** | Loadouts, refill, fill clip, infinite clip and remove ammo |
 | **Vehicles** | Boost, flip upright, invincible, bulletproof tyres, close doors, remove windows, nearest vehicle, class groups, summon, repair/wash and enter actions |

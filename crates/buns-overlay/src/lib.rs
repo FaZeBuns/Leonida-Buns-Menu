@@ -493,6 +493,9 @@ unsafe fn tick(hwnd: HWND) {
     // the fork's per-frame host, so start the mod hotkeys here: F5 god,
     // F6 no-clip and F12 waypoint teleport.
     victory_mods::pedpool::auto();
+    // The panel's feature actions (including Self > First Person) need their
+    // present-thread tick in the fork runtimes too.
+    victory_mods::extras::tick();
     let mut key = None;
     let panel_open = victory_mods::menu::global().open;
     for pressed in victory_mods::keys::poll() {

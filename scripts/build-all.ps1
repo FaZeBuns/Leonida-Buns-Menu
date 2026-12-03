@@ -28,7 +28,7 @@ $root = Split-Path -Parent $PSScriptRoot
 $project = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 if (-not $Dist) { $Dist = Join-Path $project ".data/dist-all" }
 elseif (-not [System.IO.Path]::IsPathRooted($Dist)) { $Dist = Join-Path $root $Dist }
-if (-not $ReleaseDir) { $ReleaseDir = Join-Path $project ".data/release-4.8.6" }
+if (-not $ReleaseDir) { $ReleaseDir = Join-Path $project ".data/release-4.8.7" }
 if (-not $Runtime) { $Runtime = Join-Path $env:LOCALAPPDATA "LeonidaBuns/runtime/builds" }
 if (-not $Work) {
     $temp = $env:RUNNER_TEMP
@@ -113,7 +113,7 @@ foreach ($build in $builds) {
 }
 
 Step "the release zip"
-$zip = Join-Path $ReleaseDir "Buns-Menu-v0.4.8.6.zip"
+$zip = Join-Path $ReleaseDir "Buns-Menu-v0.4.8.7.zip"
 $names = @("BunsMod.exe", "D3D12Core.dll", "Victory-Hydra.exe",
            "Victory-Foxhound.exe", "Victory-NVIDIA.exe", "Victory-Drumroll.exe")
 if (Test-Path (Join-Path $ReleaseDir "D3D12-LICENSE.txt")) {
@@ -137,7 +137,7 @@ if ((Get-Item $zip).LastWriteTimeUtc -lt $fresh) { throw "the zip is older than 
 Write-Host ("   zip {0} bytes" -f (Get-Item $zip).Length)
 
 Step "what shipped"
-foreach ($name in @("Victory-Hydra.exe", "Victory-Foxhound.exe", "Victory-NVIDIA.exe", "Victory-Drumroll.exe", "BunsMod.exe", "Buns-Menu-v0.4.8.6.zip")) {
+foreach ($name in @("Victory-Hydra.exe", "Victory-Foxhound.exe", "Victory-NVIDIA.exe", "Victory-Drumroll.exe", "BunsMod.exe", "Buns-Menu-v0.4.8.7.zip")) {
     $path = Join-Path $ReleaseDir $name
     Write-Host ("   {0}  {1}" -f (Sha $path), $name)
 }
