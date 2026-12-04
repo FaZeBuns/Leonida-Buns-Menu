@@ -167,6 +167,21 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.2
+
+- **Fixed spawn car / money / weapons doing nothing on Darner.** Those buttons
+  only queue work; the game's own script thread drains the queue through the
+  script-VM hook. Hydra and the Victory forks installed that hook in `run.rs`,
+  but Darner's patch never did, so every spawn, money change, weapon give,
+  weather and wardrobe action queued forever and the status sat at "script VM
+  hook inactive" or "queued — waiting". Darner's patch now installs the hook
+  like the forks, and the shared overlay installs it as well, so no build can
+  ship a menu whose buttons queue work nothing drains.
+- **Same fix as a safety net in every build.** The overlay now installs the
+  verified script-VM hook itself (a no-op on a wrong image, and a no-op when
+  the host already installed it), covering Darner and any future runtime that
+  forgets the explicit call.
+
 ## What's new in 0.5.1
 
 - **Fixed the world-load crash in Darner and VIctory-NVIDIA.** The shared menu

@@ -5,8 +5,8 @@ use serde::{Deserialize, Serialize};
 /// A build with the Buns menu compiled in. Hydra is this project's own
 /// runtime; the Victory forks are rebuilt with `victory-mods` and the Buns
 /// overlay in place of their own in-game panel. Darner is tyr0nsur's
-/// translator runtime, added beside them to test: it has its own F1 menu and
-/// its own `%LOCALAPPDATA%\darner` settings, so no Buns page is injected.
+/// translator runtime with the same Buns overlay (F8; its own F1 menu and
+/// `%LOCALAPPDATA%\darner` settings stay where they are).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Build {

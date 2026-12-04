@@ -9,7 +9,7 @@
 //! simpler menu beside it.
 //!
 //! The window is topmost, takes no focus and is shown only while the menu is
-//! open (F8 or F1).
+//! open (F8; F1 also opens it except in Darner, where F1 is Darner's own menu).
 
 #![cfg(windows)]
 
@@ -112,6 +112,17 @@ pub fn install(image_base: usize) {
         return;
     }
     victory_mods::scan::set_image_base(image_base);
+    // The script VM powers every async feature (vehicle/ped/object spawn,
+    // weapons, money, weather, wardrobe, emotes): Hydra's run.rs installs it
+    // explicitly, and the Victory forks do the same in their patched run.rs.
+    // Darner's patch once forgot it, so every spawn only queued a flag that
+    // never executed ("script VM hook inactive"). Install it here as well —
+    // the call is a verified-prologue no-op on a wrong image and a no-op
+    // when the host already installed it — so no build can ship a menu
+    // whose buttons queue work nothing drains.
+    if let Some(size) = image_size(image_base) {
+        victory_mods::scriptvm::install(image_base, size);
+    }
     victory_mods::menu::install_default();
     victory_mods::menu::load_saved();
     // Before strip_dead_pages: the Hydra root row is dead only when no page
@@ -126,6 +137,30 @@ pub fn install(image_base: usize) {
         .name("buns-overlay".to_owned())
         .spawn(run_window);
     tracing::info!("buns overlay: menu installed over this runtime");
+}
+
+/// `SizeOfImage` from the mapped title's own PE headers, so the script VM
+/// gets the bound it checks (`MIN_IMAGE_SIZE`). Read through the shared
+/// fault-safe reader; anything unexpected is `None` and the host's explicit
+/// install (Hydra, the Victory forks, Darner) still applies.
+fn image_size(image_base: usize) -> Option<usize> {
+    if image_base < 0x1_0000 {
+        return None;
+    }
+    let mut lfanew = [0u8; 4];
+    if !victory_mods::player::read_raw(image_base + 0x3C, &mut lfanew) {
+        return None;
+    }
+    let lfanew = u32::from_le_bytes(lfanew) as usize;
+    if lfanew == 0 || lfanew > 0x1000 {
+        return None;
+    }
+    let mut size = [0u8; 4];
+    if !victory_mods::player::read_raw(image_base + lfanew + 0x50, &mut size) {
+        return None;
+    }
+    let size = u32::from_le_bytes(size) as usize;
+    (size >= 0x0500_0000).then_some(size)
 }
 
 /// Hydra's hub page is built by Hydra's own renderer settings, which these
@@ -1858,5 +1893,35 @@ mod harness {
         let stalled = hud_sample(&mut hud, start + Duration::from_millis(200 * 62), 12 * 62)
             .expect("the last good sample");
         assert_eq!(stalled.history.len(), 50);
+    }
+}
+
+#[cfg(test)]
+mod image_size_tests {
+    use super::image_size;
+
+    /// A fake mapped image: `lfanew` at `+0x3C`, `SizeOfImage` 0x50 past it.
+    fn fake_image(size: u32) -> Vec<u8> {
+        let mut image = vec![0u8; 0x200];
+        image[0x3C..0x40].copy_from_slice(&0x80u32.to_le_bytes());
+        image[0x80 + 0x50..0x80 + 0x54].copy_from_slice(&size.to_le_bytes());
+        image
+    }
+
+    #[test]
+    fn parses_size_of_image_from_pe_headers() {
+        let image = fake_image(0x0B06_D000);
+        let base = image.as_ptr() as usize;
+        assert!(base >= 0x1_0000, "the heap is a valid image base");
+        assert_eq!(image_size(base), Some(0x0B06_D000));
+    }
+
+    #[test]
+    fn rejects_headers_that_cannot_be_the_title() {
+        let tiny = fake_image(0x0100_0000);
+        assert_eq!(image_size(tiny.as_ptr() as usize), None);
+        let zeroed = vec![0u8; 0x200];
+        assert_eq!(image_size(zeroed.as_ptr() as usize), None);
+        assert_eq!(image_size(0), None);
     }
 }
