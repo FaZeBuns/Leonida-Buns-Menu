@@ -1069,7 +1069,10 @@ fn bone_check(image: usize, entries: &[usize]) {
             return;
         }
         for tag in [BONE_TAG, BAD_TAG] {
-            let mut out = [0f32; 12];
+            // The engine writes four rows of four floats (0x00..0x3f), the last
+            // one the translation: give it the whole 64 bytes it stores or it
+            // runs past this frame's stack into the caller's.
+            let mut out = [0f32; 16];
             let result = unsafe {
                 let call: unsafe extern "system" fn(usize, *mut f32, u32) -> u8 =
                     std::mem::transmute(function);
@@ -1080,7 +1083,7 @@ fn bone_check(image: usize, entries: &[usize]) {
                 say(format!(
                     "pedpool: {which} tag {tag:#x} on {entry:#x} -> 1, matrix pos {:.2}, {:.2}, \
                      {:.2} (right {:.2}, {:.2}, {:.2})",
-                    out[9], out[10], out[11], out[0], out[1], out[2]
+                    out[12], out[13], out[14], out[0], out[1], out[2]
                 ));
             } else {
                 say(format!(
@@ -1104,13 +1107,16 @@ fn call_bone(image: usize, entry: usize) -> Option<[f32; 3]> {
     if !protection(virtual_fn).map(executable).unwrap_or(false) {
         return None;
     }
-    let mut out = [0f32; 12];
+    // Four rows of four floats: the last row is the bone's position. A
+    // twelve-float buffer let the engine's 0x30-byte store run off the end of
+    // this frame and overwrite the caller's stack.
+    let mut out = [0f32; 16];
     let result = unsafe {
         let call: unsafe extern "system" fn(usize, *mut f32, u32) -> u8 =
             std::mem::transmute(function);
         call(entry, out.as_mut_ptr(), BONE_TAG)
     };
-    (result != 0).then_some([out[9], out[10], out[11]])
+    (result != 0).then_some([out[12], out[13], out[14]])
 }
 
 /// Which pool entry is the player's ped? Two independent readings, cheapest

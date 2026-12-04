@@ -167,6 +167,19 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.1
+
+- **Fixed the world-load crash in Darner and VIctory-NVIDIA.** The shared menu
+  asks the title's own bone function for a ped's matrix while it works out
+  which pool entry is the local player. That function writes a full 4x4 matrix
+  (64 bytes); Darner and NVIDIA passed it a 48-byte stack buffer, so every call
+  overwrote sixteen bytes of the surrounding stack frame and the title died
+  about half a minute in, as the world finished loading. The buffer is now the
+  size the title writes, in every build.
+- **The bone matrix is read from the right row.** The translation lives in the
+  fourth row of that matrix, not the third, so the player's ped is matched at
+  its real position instead of a rotation row.
+
 ## What's new in 0.5.0
 
 - **The launcher updates itself too.** When a release carries a newer
