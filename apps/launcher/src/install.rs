@@ -103,14 +103,28 @@ pub fn install_release(
     progress("Runtime", 0.0);
     if build == Build::Darner {
         if !copy_staged(build.asset(), &paths.build_exe(build), "Runtime", progress)? {
-            download_url(
+            // The release carries the renamed copy (`Victory-Darner.exe`). If
+            // that asset is ever missing, the pinned upstream download still
+            // installs the exact tested build.
+            if download_asset(
                 agent,
-                DARNER_URL,
-                "darner.exe",
+                release,
+                build.asset(),
                 &paths.build_exe(build),
                 "Runtime",
                 progress,
-            )?;
+            )
+            .is_err()
+            {
+                download_url(
+                    agent,
+                    DARNER_URL,
+                    "darner.exe",
+                    &paths.build_exe(build),
+                    "Runtime",
+                    progress,
+                )?;
+            }
         }
         progress("DirectX 12", 1.0);
         return Ok(());

@@ -56,7 +56,7 @@ impl Build {
             Build::Foxhound => "Victory-Foxhound.exe",
             Build::Nvidia => "Victory-NVIDIA.exe",
             Build::Drumroll => "Victory-Drumroll.exe",
-            Build::Darner => "darner.exe",
+            Build::Darner => "Victory-Darner.exe",
         }
     }
 
@@ -127,6 +127,17 @@ mod tests {
         assert_eq!(parsed.build, Build::Drumroll);
         let parsed: Config = toml::from_str("build = \"darner\"").unwrap();
         assert_eq!(parsed.build, Build::Darner);
+    }
+
+    #[test]
+    fn the_selector_lists_darner_beside_the_victory_builds() {
+        assert_eq!(Build::ALL.len(), 5);
+        assert_eq!(Build::ALL.last().copied(), Some(Build::Darner));
+        assert_eq!(Build::Darner.label(), "Darner");
+        assert_eq!(Build::Darner.asset(), "Victory-Darner.exe");
+        let labels: std::collections::BTreeSet<_> =
+            Build::ALL.iter().map(|build| build.label()).collect();
+        assert_eq!(labels.len(), Build::ALL.len());
     }
 
     #[test]

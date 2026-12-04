@@ -167,6 +167,19 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.9
+
+- **`Victory-Darner.exe` is a release asset like the other builds.** The
+  launcher installs it as `runtime\builds\darner\darner.exe` (Darner expects
+  that name beside the title) and still falls back to tyr0nsur's pinned
+  download if the asset is missing. The binary is Darner v2026.12.03.02,
+  unmodified.
+- **The Darner row is in the selector:** if your `BunsMod.exe` footer says
+  0.4.8.6 or older, that launcher predates Darner and cannot update itself.
+  Download `BunsMod.exe` from this release, replace the old file and open it;
+  the dropdown then lists Victory-Hydra, Foxhound, VIctory-NVIDIA,
+  VIctory-Drumroll and **Darner**.
+
 ## What's new in 0.4.8.8
 
 - **Darner in the build selector:** the fifth runtime is tyr0nsur's Darner
