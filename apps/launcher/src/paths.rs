@@ -78,7 +78,42 @@ impl Paths {
     }
 
     pub fn build_exe(&self, build: Build) -> PathBuf {
-        self.build_dir(build).join(RUNTIME_EXE)
+        self.build_dir(build).join(build.exe_name())
+    }
+
+    /// The settings file the in-game quality page reads and writes. Hydra keeps
+    /// its historical file beside the runtime; every other build gets one in
+    /// its own folder, so a preset in one build never changes another.
+    pub fn build_settings_path(&self, build: Build) -> PathBuf {
+        if build == Build::Hydra {
+            self.hydra_settings_path()
+        } else {
+            self.build_dir(build).join("victory-settings.txt")
+        }
+    }
+
+    /// Writes the launch profile into a build's settings file when it does not
+    /// exist yet, so the first run starts with the same quality defaults the
+    /// launcher passes in the environment. Existing choices are never touched.
+    pub fn seed_build_settings(&self, build: Build, profile: &[(&str, &str)]) -> Result<()> {
+        if build == Build::Darner {
+            return Ok(());
+        }
+        let path = self.build_settings_path(build);
+        if path.is_file() {
+            return Ok(());
+        }
+        self.ensure_build_dir(build)?;
+        let mut text = String::from("# saved by the Buns launcher; the in-game menu rewrites this\r\n");
+        for (name, value) in profile {
+            text.push_str(&format!("{name}={value}\r\n"));
+        }
+        std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))
+    }
+
+    /// Darner runs from the game's own folder, next to the title it translates.
+    pub fn darner_in_game(&self, game_dir: &Path) -> PathBuf {
+        game_dir.join(Build::Darner.exe_name())
     }
 
     pub fn build_d3d12(&self, build: Build) -> PathBuf {
@@ -86,7 +121,8 @@ impl Paths {
     }
 
     pub fn build_ready(&self, build: Build) -> bool {
-        self.build_exe(build).is_file() && self.build_d3d12(build).is_file()
+        self.build_exe(build).is_file()
+            && (!build.needs_d3d12() || self.build_d3d12(build).is_file())
     }
 
     pub fn selected_build(&self) -> Build {
@@ -298,6 +334,34 @@ mod tests {
         paths.migrate_keyboard_pad().unwrap();
         let text = std::fs::read_to_string(paths.hydra_settings_path()).unwrap();
         assert!(text.contains("VICTORY_KBM_GTA=0"));
+    }
+
+    #[test]
+    fn every_build_keeps_its_own_settings_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let profile = [("VICTORY_MENU_OUTPUT", "3840x2160")];
+        paths
+            .seed_build_settings(Build::Foxhound, &profile)
+            .unwrap();
+        paths
+            .seed_build_settings(Build::Nvidia, &profile)
+            .unwrap();
+        paths.seed_build_settings(Build::Darner, &profile).unwrap();
+
+        let foxhound = paths.build_settings_path(Build::Foxhound);
+        let nvidia = paths.build_settings_path(Build::Nvidia);
+        assert_ne!(foxhound, nvidia);
+        assert!(foxhound.is_file());
+        assert!(nvidia.is_file());
+        assert!(
+            std::fs::read_to_string(&foxhound)
+                .unwrap()
+                .contains("VICTORY_MENU_OUTPUT=3840x2160")
+        );
+        // Darner owns its %LOCALAPPDATA%\darner settings; the launcher must
+        // not write a Victory settings file for it.
+        assert!(!paths.build_settings_path(Build::Darner).is_file());
     }
 
     #[test]

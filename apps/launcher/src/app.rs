@@ -100,7 +100,7 @@ impl LauncherApp {
         let game_ready = game_dir.as_deref().is_some_and(Paths::is_game_dir);
         let build = paths.selected_build();
         let runtime_ready = paths.build_ready(build);
-        let d3d12_ready = paths.build_d3d12(build).is_file();
+        let d3d12_ready = !build.needs_d3d12() || paths.build_d3d12(build).is_file();
         let installed_version = paths.installed_version_for(build);
         let banner = load_banner(cc);
         let logo = load_logo(cc);
@@ -142,7 +142,7 @@ impl LauncherApp {
 
     fn refresh(&mut self) {
         self.runtime_ready = self.paths.build_ready(self.build);
-        self.d3d12_ready = self.paths.build_d3d12(self.build).is_file();
+        self.d3d12_ready = !self.build.needs_d3d12() || self.paths.build_d3d12(self.build).is_file();
         self.game_ready = self.game_dir.as_deref().is_some_and(Paths::is_game_dir);
         self.installed_version = self.paths.installed_version_for(self.build);
     }
@@ -192,6 +192,7 @@ impl LauncherApp {
                 }
                 Msg::Installed(build, tag) => {
                     self.progress = None;
+                    let tag = install::installed_tag(build, &tag);
                     if let Err(error) = self.paths.set_installed_version(build, &tag) {
                         self.status_error = true;
                         self.status = format!("Installed, but could not save the version: {error}");
@@ -405,7 +406,11 @@ impl LauncherApp {
             return (
                 format!("INSTALLING {tag}"),
                 PINK,
-                format!("Downloading {} and D3D12Core.dll", self.build.asset()),
+                if self.build.needs_d3d12() {
+                    format!("Downloading {} and D3D12Core.dll", self.build.asset())
+                } else {
+                    format!("Downloading {} ({})", self.build.asset(), self.build.repo())
+                },
             );
         }
         if !self.runtime_ready {
@@ -423,8 +428,11 @@ impl LauncherApp {
                     "GitHub check failed. Installed runtime remains playable.".to_owned(),
                 );
             }
-            let newer = self.installed_version.is_none()
-                || github::is_newer(&release.tag, self.installed_version.as_deref());
+            // Darner has its own release channel and its own date tags; this
+            // repository's tag is not an update for it.
+            let newer = self.build.is_victory()
+                && (self.installed_version.is_none()
+                    || github::is_newer(&release.tag, self.installed_version.as_deref()));
             if newer {
                 return (
                     format!("UPDATE {}", release.tag),
@@ -750,8 +758,14 @@ impl LauncherApp {
                 if game_ready { GREEN } else { AMBER },
             ),
             (
-                "DirectX 12",
-                if d3d12_ready { "READY" } else { "MISSING" },
+                if build.needs_d3d12() { "DirectX 12" } else { "Translator" },
+                if !build.needs_d3d12() {
+                    "BUNDLED"
+                } else if d3d12_ready {
+                    "READY"
+                } else {
+                    "MISSING"
+                },
                 if d3d12_ready { GREEN } else { AMBER },
             ),
         ];

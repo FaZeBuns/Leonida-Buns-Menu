@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use crate::builds::Build;
-use crate::github::{self, Release};
+use crate::github::{self, DARNER_TAG, DARNER_URL, Release};
 use crate::paths::{GAME_EXE, Paths};
 
 pub type Progress<'a> = &'a mut dyn FnMut(&'static str, f32);
@@ -101,6 +101,20 @@ pub fn install_release(
 ) -> Result<()> {
     paths.ensure_build_dir(build)?;
     progress("Runtime", 0.0);
+    if build == Build::Darner {
+        if !copy_staged(build.asset(), &paths.build_exe(build), "Runtime", progress)? {
+            download_url(
+                agent,
+                DARNER_URL,
+                "darner.exe",
+                &paths.build_exe(build),
+                "Runtime",
+                progress,
+            )?;
+        }
+        progress("DirectX 12", 1.0);
+        return Ok(());
+    }
     if !copy_staged(build.asset(), &paths.build_exe(build), "Runtime", progress)? {
         download_asset(
             agent,
@@ -187,6 +201,17 @@ fn download_asset(
     progress: Progress<'_>,
 ) -> Result<()> {
     let url = github::asset_url(release, asset_name);
+    download_url(agent, &url, asset_name, destination, stage, progress)
+}
+
+fn download_url(
+    agent: &ureq::Agent,
+    url: &str,
+    asset_name: &str,
+    destination: &Path,
+    stage: &'static str,
+    progress: Progress<'_>,
+) -> Result<()> {
     let response = agent
         .get(&url)
         .call()
@@ -269,6 +294,16 @@ fn looks_like_pe(path: &Path) -> Result<bool> {
     Ok(&magic == b"MZ")
 }
 
+/// The tag a build reports as installed. Darner's releases use a date tag, so
+/// it never compares against this repository's release tag.
+pub fn installed_tag(build: Build, release_tag: &str) -> String {
+    if build == Build::Darner {
+        DARNER_TAG.to_owned()
+    } else {
+        release_tag.to_owned()
+    }
+}
+
 /// Writes the runtime config and starts the game. The launcher closes after
 /// this returns successfully; the child keeps running.
 pub fn launch(paths: &Paths, game_dir: &Path, build: Build) -> Result<()> {
@@ -276,6 +311,32 @@ pub fn launch(paths: &Paths, game_dir: &Path, build: Build) -> Result<()> {
         // Repair a pre-controller settings file before the runtime reads it; a
         // saved 0 would otherwise override the launch profile's KBM_GTA=1.
         let _ = paths.migrate_keyboard_pad();
+    }
+    if build.is_victory() {
+        paths.seed_build_settings(build, HYDRA_PROFILE)?;
+    }
+    if build == Build::Darner {
+        // Darner finds the title next to itself, so its exe travels with the
+        // dump. The master copy stays in the build folder for the next launch.
+        let master = paths.build_exe(build);
+        if !master.is_file() {
+            bail!("Darner is not installed yet; press Setup to download it");
+        }
+        let in_game = paths.darner_in_game(game_dir);
+        let stale = match (std::fs::metadata(&master), std::fs::metadata(&in_game)) {
+            (Ok(a), Ok(b)) => a.len() != b.len(),
+            (Ok(_), Err(_)) => true,
+            (Err(_), _) => false,
+        };
+        if stale {
+            std::fs::copy(&master, &in_game).with_context(|| {
+                format!(
+                    "copying {} next to the game at {} (close Darner if it is running)",
+                    master.display(),
+                    in_game.display()
+                )
+            })?;
+        }
     }
     let mut command = runtime_command(paths, game_dir, build)?;
     #[cfg(windows)]
@@ -299,6 +360,17 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
     if !game.is_file() {
         bail!("{} was not found", game.display());
     }
+    if build == Build::Darner {
+        let mut command = Command::new(paths.darner_in_game(game_dir));
+        command
+            .current_dir(game_dir)
+            // Darner keeps its settings, saves, logs and shader cache in
+            // %LOCALAPPDATA%\darner and reads them from there.
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        return Ok(command);
+    }
     paths.write_victory_toml(game_dir)?;
 
     let mut command = Command::new(paths.build_exe(build));
@@ -315,14 +387,15 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if build == Build::Hydra {
-        // Pin Hydra to the settings file beside the runtime. Without this the
-        // runtime derives the same path from its executable, but passing it
-        // explicitly keeps launcher and F1-menu settings in one place.
-        command.env("VICTORY_MENU_FILE", paths.hydra_settings_path());
-        for (name, value) in HYDRA_PROFILE {
-            command.env(name, value);
-        }
+    // Every Victory build gets the quality profile and its own settings file.
+    // Hydra writes the file through its own F1 pages; the forks' Buns menu
+    // reads and writes the same file, so each build keeps its own quality and
+    // detail choices instead of one shared set.
+    command.env("VICTORY_MENU_FILE", paths.build_settings_path(build));
+    command.env("VICTORY_BUILD_SETTINGS", paths.build_settings_path(build));
+    command.env("VICTORY_BUILD", build.id());
+    for (name, value) in HYDRA_PROFILE {
+        command.env(name, value);
     }
     // A shader cache per build: the forks translate shaders differently from
     // Hydra, and a shared cache would be rebuilt on every switch.
@@ -381,6 +454,27 @@ mod tests {
         let temp = temporary_path(target);
         assert_eq!(temp.parent(), target.parent());
         assert_eq!(temp.file_name().unwrap(), "victory.exe.download");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn darner_runs_from_the_game_folder_with_no_arguments() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(GAME_EXE), b"fixture").unwrap();
+        let paths = Paths::at(dir.path().join("home"));
+        let command = runtime_command(&paths, dir.path(), Build::Darner).unwrap();
+        assert_eq!(
+            command.get_program(),
+            dir.path().join("darner.exe").as_os_str()
+        );
+        assert_eq!(command.get_current_dir(), Some(dir.path()));
+        assert_eq!(command.get_args().count(), 0);
+    }
+
+    #[test]
+    fn darner_reports_its_own_tag() {
+        assert_eq!(installed_tag(Build::Darner, "v0.4.8.8"), DARNER_TAG);
+        assert_eq!(installed_tag(Build::Hydra, "v0.4.8.8"), "v0.4.8.8");
     }
 
     #[cfg(windows)]

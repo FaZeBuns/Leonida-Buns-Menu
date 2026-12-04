@@ -2249,10 +2249,17 @@ pub fn install_default() {
     ] {
         menu.set_toggle(name, on);
     }
-    menu.load();
     menu.set_readout("menu.profile.status", "no profile loaded");
     menu.dirty = false;
     crate::player::load_saved_address();
+}
+
+/// Reads the saved menu choices. This is a separate step from
+/// [`install_default`] so unit tests build the shipped defaults instead of
+/// whatever the PC running them has saved; every runtime calls it once after
+/// installing the pages.
+pub fn load_saved() {
+    global().load();
 }
 
 /// Saves the settings if anything changed; safe to call every frame.

@@ -167,6 +167,26 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.4.8.8
+
+- **Darner in the build selector:** the fifth runtime is tyr0nsur's Darner
+  (`v2026.12.03.02`), installed into `runtime\builds\darner` and copied next to
+  `game_scarlett_master.exe` when you press Play, which is where Darner looks
+  for the title. It needs no `D3D12Core.dll`, keeps its own
+  `%LOCALAPPDATA%\darner` settings, saves and shader cache, and uses its own
+  F1 menu for quality and details.
+- **A settings page in every build:** the forks' Buns menu now has a **Hydra**
+  page with a quality readout, four presets (Series X 4K, High-end, Mid-tier,
+  Low-end) and the detail rows — output, render scale, shadows, volumetrics,
+  LOD, VRS, ambient light, texture no-wait and early depth. It uses Hydra's own
+  labels and values and saves into that build's own `victory-settings.txt`;
+  **save and restart** applies the file at startup, so switching builds never
+  inherits another build's quality choices.
+- **Per-build settings everywhere:** the launcher passes the launch profile to
+  every Victory build (not just Hydra) and gives each one its own settings file
+  and shader cache, so a preset in Hydra, Foxhound, NVIDIA, Drumroll or Darner
+  stays in that build.
+
 ## What's new in 0.4.8.7
 
 - **The auto account picker stops after 10 seconds:** the launcher and the Play

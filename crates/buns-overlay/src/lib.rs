@@ -13,6 +13,8 @@
 
 #![cfg(windows)]
 
+mod quality;
+
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::sync::OnceLock;
@@ -99,6 +101,10 @@ pub fn install(image_base: usize) {
     }
     victory_mods::scan::set_image_base(image_base);
     victory_mods::menu::install_default();
+    victory_mods::menu::load_saved();
+    // Before strip_dead_pages: the Hydra root row is dead only when no page
+    // answers to it, and this build's quality page does.
+    quality::install();
     strip_dead_pages();
     victory_mods::kbm::install();
     if std::env::var_os("BUNS_MENU_START_OPEN").is_some() {
@@ -496,6 +502,7 @@ unsafe fn tick(hwnd: HWND) {
     // The panel's feature actions (including Self > First Person) need their
     // present-thread tick in the fork runtimes too.
     victory_mods::extras::tick();
+    quality::tick();
     let mut key = None;
     let panel_open = victory_mods::menu::global().open;
     for pressed in victory_mods::keys::poll() {

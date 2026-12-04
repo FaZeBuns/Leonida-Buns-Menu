@@ -343,6 +343,8 @@ pub fn run(
     victory_mods::scan::set_image_base(image.base());
     // The mod's own pages: without this the panel has only its footer line.
     victory_mods::menu::install_default();
+    // The player's saved choices and panel look, once the pages exist.
+    victory_mods::menu::load_saved();
     victory_hle::runtime::set_image_path(image.base(), exe);
     println!(
         "mapped at      {:#x} (preferred {:#x})",

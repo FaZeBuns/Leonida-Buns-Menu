@@ -2,9 +2,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// A Victory build with the Buns menu compiled in. Hydra is this project's
-/// own runtime; the others are forks rebuilt with `victory-mods` and the
-/// Buns overlay in place of their own in-game panel.
+/// A build with the Buns menu compiled in. Hydra is this project's own
+/// runtime; the Victory forks are rebuilt with `victory-mods` and the Buns
+/// overlay in place of their own in-game panel. Darner is tyr0nsur's
+/// translator runtime, added beside them to test: it has its own F1 menu and
+/// its own `%LOCALAPPDATA%\darner` settings, so no Buns page is injected.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Build {
@@ -13,10 +15,17 @@ pub enum Build {
     Foxhound,
     Nvidia,
     Drumroll,
+    Darner,
 }
 
 impl Build {
-    pub const ALL: [Build; 4] = [Build::Hydra, Build::Foxhound, Build::Nvidia, Build::Drumroll];
+    pub const ALL: [Build; 5] = [
+        Build::Hydra,
+        Build::Foxhound,
+        Build::Nvidia,
+        Build::Drumroll,
+        Build::Darner,
+    ];
 
     /// Folder and config name.
     pub const fn id(self) -> &'static str {
@@ -25,6 +34,7 @@ impl Build {
             Build::Foxhound => "foxhound",
             Build::Nvidia => "nvidia",
             Build::Drumroll => "drumroll",
+            Build::Darner => "darner",
         }
     }
 
@@ -35,16 +45,34 @@ impl Build {
             Build::Foxhound => "Foxhound",
             Build::Nvidia => "VIctory-NVIDIA",
             Build::Drumroll => "VIctory-Drumroll",
+            Build::Darner => "Darner",
         }
     }
 
-    /// The release asset that holds this build's `victory.exe`.
+    /// The release asset that holds this build's executable.
     pub const fn asset(self) -> &'static str {
         match self {
             Build::Hydra => "Victory-Hydra.exe",
             Build::Foxhound => "Victory-Foxhound.exe",
             Build::Nvidia => "Victory-NVIDIA.exe",
             Build::Drumroll => "Victory-Drumroll.exe",
+            Build::Darner => "darner.exe",
+        }
+    }
+
+    /// The file name inside the build's own folder.
+    pub const fn exe_name(self) -> &'static str {
+        match self {
+            Build::Darner => "darner.exe",
+            _ => "victory.exe",
+        }
+    }
+
+    /// The GitHub repository this build comes from.
+    pub const fn repo(self) -> &'static str {
+        match self {
+            Build::Darner => "tyr0nsur/Darner",
+            _ => "FaZeBuns/Leonida-Buns-Menu",
         }
     }
 
@@ -55,7 +83,20 @@ impl Build {
             Build::Foxhound => "Foxhound's runtime with the Buns menu.",
             Build::Nvidia => "VIctory-NVIDIA with the Buns menu.",
             Build::Drumroll => "Drumroll (shared memory) with the Buns menu.",
+            Build::Darner => "tyr0nsur's translator runtime, with its own F1 settings.",
         }
+    }
+
+    /// Whether this build is a Victory runtime (and so uses the Agility SDK,
+    /// the Buns menu and the shared launch profile).
+    pub const fn is_victory(self) -> bool {
+        !matches!(self, Build::Darner)
+    }
+
+    /// Whether the build needs `D3D12Core.dll` beside it. Darner carries its
+    /// own translation layer and ships only one file.
+    pub const fn needs_d3d12(self) -> bool {
+        self.is_victory()
     }
 }
 
@@ -84,5 +125,16 @@ mod tests {
         assert_eq!(text.trim(), "build = \"nvidia\"");
         let parsed: Config = toml::from_str("build = \"drumroll\"").unwrap();
         assert_eq!(parsed.build, Build::Drumroll);
+        let parsed: Config = toml::from_str("build = \"darner\"").unwrap();
+        assert_eq!(parsed.build, Build::Darner);
+    }
+
+    #[test]
+    fn darner_is_its_own_runtime_and_needs_no_agility_dll() {
+        assert!(!Build::Darner.is_victory());
+        assert!(!Build::Darner.needs_d3d12());
+        assert_eq!(Build::Darner.repo(), "tyr0nsur/Darner");
+        assert_eq!(Build::Darner.exe_name(), "darner.exe");
+        assert!(Build::Hydra.needs_d3d12());
     }
 }
