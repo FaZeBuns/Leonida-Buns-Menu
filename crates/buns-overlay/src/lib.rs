@@ -46,6 +46,18 @@ use victory_mods::menu::{self, Kind, Line};
 
 const CLASS_NAME: &str = "BunsMenuOverlay";
 
+/// Whether this overlay is running inside Darner. Darner keeps its own F1
+/// settings menu and its own quality tree, so only F8 opens the Buns panel and
+/// the Victory quality page is left out.
+fn darner_build() -> bool {
+    std::env::var_os("BUNS_MENU_DARNER").is_some()
+        || std::env::current_exe().ok().is_some_and(|exe| {
+            exe.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.to_ascii_lowercase().contains("darner"))
+        })
+}
+
 /// The panel's width in the same units Hydra lays out: 378 at a 540-line
 /// output and 1x scale, times the menu's own width switch.
 const PANEL_UNITS: f32 = 378.0;
@@ -514,13 +526,16 @@ unsafe fn tick(hwnd: HWND) {
         }
     }
 
-    // F1 is the old habit; the menu itself only knows F8.
-    let f1 = unsafe { GetAsyncKeyState(0x70) as u16 & 0x8000 != 0 };
-    let was = F1_DOWN.with(Cell::get);
-    if f1 && !was {
-        menu::global().key(Key::F8);
+    // F1 is the old habit; the menu itself only knows F8. In Darner F1 belongs
+    // to Darner's own settings menu, so the Buns panel stays on F8 there.
+    if !darner_build() {
+        let f1 = unsafe { GetAsyncKeyState(0x70) as u16 & 0x8000 != 0 };
+        let was = F1_DOWN.with(Cell::get);
+        if f1 && !was {
+            menu::global().key(Key::F8);
+        }
+        F1_DOWN.with(|slot| slot.set(f1));
     }
-    F1_DOWN.with(|slot| slot.set(f1));
     let _ = key;
 
     // The pad opens the panel with LB+RB even while it is closed; while open

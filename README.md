@@ -82,7 +82,7 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 
 | Key | Action |
 | :--- | :--- |
-| **F1** or **F8** | Open / close the menu |
+| **F1** or **F8** | Open / close the menu (in Darner use **F8**: Darner keeps **F1**) |
 | **Arrow keys** | Move the cursor / change a choice |
 | **Enter** | Toggle, activate, or open a submenu |
 | **Esc**, **Backspace** | Back one page; close at the root |
@@ -166,6 +166,29 @@ For how the launcher works and how releases are published, see
 **[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
+
+## What's new in 0.5.0
+
+- **The launcher updates itself too.** When a release carries a newer
+  `BunsMod.exe`, the running launcher downloads it beside itself, hands the
+  file swap to a small helper that waits for the launcher to exit, replaces the
+  old exe and starts the new one. A failed download or a locked file leaves the
+  current launcher running, and the next check tries again. No more stale exe
+  with a new runtime badge: the footer and the runtime update together.
+- **Darner has the Buns menu and the same features as the other builds.** The
+  Darner row is now built from Darner's source with `victory-mods` and the Buns
+  overlay, instead of shipping an unmodified binary. **F8** opens the Buns
+  panel; Darner's own **F1** quality and details menu stays where it is. The
+  panel captures the pad and keyboard while it is open, so the title does not
+  move or fire behind it (F5 hands input back), and the usual F5/F6/F7/F9/F10/F12
+  hotkeys, toasts, cursor lock and per-build settings are there.
+- **The auto account picker is a 10-second boot window everywhere.** Hydra and
+  every fork now default to ten seconds even when started directly, and the
+  cap is hard: no `VICTORY_AUTO_A` value can keep A tapping past the first ten
+  seconds. Darner gained the same picker in its own input path. After ten
+  seconds the picker stops and the keys are the player's.
+- **`Victory-Darner.exe` carries the menu build** and stays the Darner row's
+  asset, so Setup/Play installs exactly what this release tested.
 
 ## What's new in 0.4.8.9
 

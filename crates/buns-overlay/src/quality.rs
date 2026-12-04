@@ -268,6 +268,11 @@ fn apply_saved() {
 /// Adds the page to the shared menu. Call after `install_default` and before
 /// `strip_dead_pages`, so the root's Hydra row now opens a real page.
 pub fn install() {
+    // Darner has its own full F1 quality tree and does not read the Victory
+    // variables; a second page writing them would be a dead menu.
+    if super::darner_build() {
+        return;
+    }
     apply_saved();
     let saved = read_settings(&settings_path());
     let mut shared = menu::global();

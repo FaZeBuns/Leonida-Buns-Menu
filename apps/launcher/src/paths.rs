@@ -188,11 +188,20 @@ impl Paths {
 
     pub fn installed_version_for(&self, build: Build) -> Option<String> {
         let config = self.load_config();
-        config.builds.get(build.id()).cloned().or_else(|| {
+        let version = config.builds.get(build.id()).cloned().or_else(|| {
             (build == Build::Hydra)
                 .then_some(config.installed_version)
                 .flatten()
-        })
+        });
+        // Before 0.5.0 Darner was installed from its own release and recorded
+        // upstream's date tag (`v2026.12.03.02`), which sorts above this
+        // repository's `v0.5.0`. Treat that marker as unknown so the first
+        // 0.5.0 check replaces the old unmodified Darner with the Buns build;
+        // every install after that records the release tag instead.
+        if build == Build::Darner && version.as_deref().is_some_and(|tag| tag.starts_with("v20")) {
+            return None;
+        }
+        version
     }
 
     pub fn set_installed_version(&self, build: Build, version: &str) -> Result<()> {
@@ -309,6 +318,23 @@ mod tests {
         assert_eq!(
             paths.installed_version_for(Build::Nvidia),
             None
+        );
+    }
+
+    #[test]
+    fn an_old_darner_date_tag_is_replaced_by_the_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        paths
+            .set_installed_version(Build::Darner, "v2026.12.03.02")
+            .unwrap();
+        assert_eq!(paths.installed_version_for(Build::Darner), None);
+        paths
+            .set_installed_version(Build::Darner, "v0.5.0")
+            .unwrap();
+        assert_eq!(
+            paths.installed_version_for(Build::Darner).as_deref(),
+            Some("v0.5.0")
         );
     }
 

@@ -1454,7 +1454,8 @@ mod host {
             std::env::var("VICTORY_AUTO_A")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(300)
+                .unwrap_or(10)
+                .min(10)
         })
     }
 

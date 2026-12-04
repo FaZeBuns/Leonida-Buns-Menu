@@ -1,0 +1,119 @@
+diff --git a/apps/darner/Cargo.toml b/apps/darner/Cargo.toml
+index 4fb58f2..636745a 100644
+--- a/apps/darner/Cargo.toml
++++ b/apps/darner/Cargo.toml
+@@ -15,6 +15,8 @@ darner-hle.workspace = true
+ darner-shader = { workspace = true, features = ["host"] }
+ darner-game.workspace = true
+ darner-formats.workspace = true
++victory-mods = { path = "../../crates/victory-mods" }
++buns-overlay = { path = "../../crates/buns-overlay" }
+ anyhow.workspace = true
+ blake3.workspace = true
+ memchr.workspace = true
+diff --git a/apps/darner/src/run.rs b/apps/darner/src/run.rs
+index 072454b..9405dde 100644
+--- a/apps/darner/src/run.rs
++++ b/apps/darner/src/run.rs
+@@ -672,6 +672,7 @@ pub fn run(
+     drop(prepared);
+     drop(original);
+     darner_hle::runtime::set_main_image(image.base());
++    buns_overlay::install(image.base());
+     darner_hle::runtime::set_image_path(image.base(), exe);
+     println!(
+         "mapped at      {:#x} (preferred {:#x})",
+diff --git a/crates/darner-hle/Cargo.toml b/crates/darner-hle/Cargo.toml
+index bcbea32..d193724 100644
+--- a/crates/darner-hle/Cargo.toml
++++ b/crates/darner-hle/Cargo.toml
+@@ -8,6 +8,7 @@ license.workspace = true
+ publish.workspace = true
+ 
+ [dependencies]
++victory-mods = { path = "../victory-mods" }
+ darner-core.workspace = true
+ darner-gpu.workspace = true
+ darner-loader.workspace = true
+diff --git a/crates/darner-hle/src/modules/gameinput.rs b/crates/darner-hle/src/modules/gameinput.rs
+index 152186c..7fceac8 100644
+--- a/crates/darner-hle/src/modules/gameinput.rs
++++ b/crates/darner-hle/src/modules/gameinput.rs
+@@ -110,6 +110,32 @@ const ASYNC_ENUMERATION: u32 = 1;
+ const MENU: u32 = 0x1;
+ const VIEW: u32 = 0x2;
+ const A: u32 = 0x4;
++
++/// `VICTORY_AUTO_A=<seconds>` (default 10): tap A during the first ten seconds
++/// of the run, so the title's own account picker starts. The hard stop is the
++/// limit, so a picker left open after it never keeps advancing.
++static AUTO_A_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
++
++fn auto_a_limit() -> u64 {
++    std::env::var("VICTORY_AUTO_A")
++        .or_else(|_| std::env::var("DARNER_AUTO_A"))
++        .ok()
++        .and_then(|value| value.trim().parse().ok())
++        .unwrap_or(10)
++        .min(10)
++}
++
++fn auto_a_active() -> bool {
++    let limit = auto_a_limit();
++    if limit == 0 {
++        return false;
++    }
++    let elapsed = AUTO_A_START
++        .get_or_init(std::time::Instant::now)
++        .elapsed()
++        .as_millis();
++    elapsed < u128::from(limit) * 1000 && elapsed % 2500 < 250
++}
+ const B: u32 = 0x8;
+ const X: u32 = 0x10;
+ const Y: u32 = 0x20;
+@@ -4097,6 +4123,7 @@ mod host {
+         }
+ 
+         fn pad(&mut self, slot: usize) -> Option<PadState> {
++            let mut out = (|| -> Option<PadState> {
+             if controls() == Controls::Keyboard {
+                 return None;
+             }
+@@ -4171,9 +4198,24 @@ mod host {
+                 );
+             }
+             self.pads[slot]
++            })();
++            // The Buns panel reads the pad itself; while it is up the title
++            // must not also move or fire. F5 hands input back.
++            if victory_mods::menu::captures_input() {
++                return Some(PadState::default());
++            }
++            if slot == 0 && auto_a_active() {
++                if let Some(pad) = out.as_mut() {
++                    pad.buttons |= A;
++                }
++            }
++            out
+         }
+ 
+         fn keys(&mut self) -> Vec<KeyState> {
++            if victory_mods::menu::captures_input() {
++                return Vec::new();
++            }
+             // The F1 settings menu takes the keyboard while it is shown.
+             if matches!(controls(), Controls::Gamepad | Controls::DualSense)
+                 || darner_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed)
+@@ -4192,6 +4234,11 @@ mod host {
+                     .collect();
+                 down.extend(held);
+             }
++            // The account picker is advanced for the first ten seconds of the
++            // build only (VICTORY_AUTO_A=10); afterwards the keys are the player's.
++            if auto_a_active() && !down.contains(&0x0D) {
++                down.push(0x0D);
++            }
+             down.into_iter()
+                 .enumerate()
+                 .map(|(i, vk)| KeyState {

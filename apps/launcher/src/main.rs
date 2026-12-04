@@ -5,6 +5,7 @@ mod builds;
 mod github;
 mod install;
 mod paths;
+mod selfupdate;
 
 use std::io::Write as _;
 
@@ -12,7 +13,7 @@ use app::LauncherApp;
 use paths::Paths;
 
 /// The build number a person reads; the runtime's menu shows the same one.
-pub const VERSION: &str = "0.4.8.9";
+pub const VERSION: &str = "0.5.0";
 
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {

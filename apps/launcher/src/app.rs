@@ -65,6 +65,8 @@ enum Phase {
 
 enum Msg {
     Checked(Result<Release, String>),
+    LauncherUpdating(String),
+    LauncherFailed(String),
     Progress(&'static str, f32),
     Installed(Build, String),
     Failed(String),
@@ -84,6 +86,7 @@ pub struct LauncherApp {
     status_error: bool,
     progress: Option<(String, f32)>,
     pending_setup: bool,
+    launcher_note: Option<String>,
     banner: Option<Banner>,
     logo: Option<egui::TextureHandle>,
     tx: Sender<Msg>,
@@ -120,6 +123,7 @@ impl LauncherApp {
             status_error: false,
             progress: None,
             pending_setup: false,
+            launcher_note: None,
             banner,
             logo,
             tx,
@@ -150,7 +154,17 @@ impl LauncherApp {
     fn poll(&mut self, ctx: &egui::Context) {
         while let Ok(message) = self.rx.try_recv() {
             match message {
+                Msg::LauncherUpdating(tag) => {
+                    self.phase = Phase::Installing;
+                    self.progress = None;
+                    self.status_error = false;
+                    self.status = format!("Updating the launcher to {tag}; it will restart itself...");
+                }
+                Msg::LauncherFailed(error) => {
+                    self.launcher_note = Some(format!("Launcher update failed: {error}"));
+                }
                 Msg::Checked(Ok(release)) => {
+                    let launcher_note = self.launcher_note.take();
                     self.release = Some(release.clone());
                     if self.runtime_ready
                         && github::is_newer(&release.tag, self.installed_version.as_deref())
@@ -173,6 +187,10 @@ impl LauncherApp {
                         };
                         self.status_error = false;
                     }
+                    if let Some(note) = launcher_note {
+                        self.status = format!("{note}. {}", self.status);
+                        self.status_error = true;
+                    }
                 }
                 Msg::Checked(Err(error)) => {
                     self.release = Some(github::fallback());
@@ -186,6 +204,9 @@ impl LauncherApp {
                     self.status = format!(
                         "Could not check GitHub ({error}). Installed runtime stays playable."
                     );
+                    if let Some(note) = self.launcher_note.take() {
+                        self.status = format!("{note}. {}", self.status);
+                    }
                 }
                 Msg::Progress(stage, fraction) => {
                     self.progress = Some((format!("{stage}  {:.0}%", fraction * 100.0), fraction));
@@ -235,6 +256,17 @@ impl LauncherApp {
         std::thread::spawn(move || {
             let agent = github::agent();
             let result = github::latest(&agent).map_err(|error| error.to_string());
+            // The launcher replaces itself before the runtime is considered:
+            // a newer release may add builds or fix this UI, and the restarted
+            // exe checks the runtime again. A failed download keeps this exe.
+            if let Ok(release) = &result {
+                if crate::selfupdate::available(release) {
+                    let _ = tx.send(Msg::LauncherUpdating(release.tag.clone()));
+                    if let Err(error) = crate::selfupdate::install(release) {
+                        let _ = tx.send(Msg::LauncherFailed(error.to_string()));
+                    }
+                }
+            }
             let _ = tx.send(Msg::Checked(result));
         });
     }
@@ -311,6 +343,15 @@ impl LauncherApp {
         self.phase = self.base_phase();
         match saved {
             Ok(()) if self.runtime_ready => {
+                // Switching to a build that this release replaced (an old
+                // Darner or Hydra) installs the current asset instead of
+                // launching the stale binary.
+                if let Some(release) = self.release.clone()
+                    && github::is_newer(&release.tag, self.installed_version.as_deref())
+                {
+                    self.start_install(release, true);
+                    return;
+                }
                 self.status_error = false;
                 self.status = format!("{} selected. Press Play when you are ready.", build.label());
             }

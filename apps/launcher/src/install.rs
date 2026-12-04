@@ -8,7 +8,7 @@ use std::process::{Command, Stdio};
 use anyhow::{Context, Result, bail};
 
 use crate::builds::Build;
-use crate::github::{self, DARNER_TAG, DARNER_URL, Release};
+use crate::github::{self, Release};
 use crate::paths::{GAME_EXE, Paths};
 
 pub type Progress<'a> = &'a mut dyn FnMut(&'static str, f32);
@@ -103,28 +103,17 @@ pub fn install_release(
     progress("Runtime", 0.0);
     if build == Build::Darner {
         if !copy_staged(build.asset(), &paths.build_exe(build), "Runtime", progress)? {
-            // The release carries the renamed copy (`Victory-Darner.exe`). If
-            // that asset is ever missing, the pinned upstream download still
-            // installs the exact tested build.
-            if download_asset(
+            // The release carries the renamed copy (`Victory-Darner.exe`) with
+            // the Buns menu. Do not fall back to upstream's unmodified Darner:
+            // a failed download keeps the installed build and retries later.
+            download_asset(
                 agent,
                 release,
                 build.asset(),
                 &paths.build_exe(build),
                 "Runtime",
                 progress,
-            )
-            .is_err()
-            {
-                download_url(
-                    agent,
-                    DARNER_URL,
-                    "darner.exe",
-                    &paths.build_exe(build),
-                    "Runtime",
-                    progress,
-                )?;
-            }
+            )?;
         }
         progress("DirectX 12", 1.0);
         return Ok(());
@@ -218,6 +207,16 @@ fn download_asset(
     download_url(agent, &url, asset_name, destination, stage, progress)
 }
 
+pub(crate) fn download_public(
+    agent: &ureq::Agent,
+    url: &str,
+    asset_name: &str,
+    destination: &Path,
+    progress: Progress<'_>,
+) -> Result<()> {
+    download_url(agent, url, asset_name, destination, "Launcher", progress)
+}
+
 fn download_url(
     agent: &ureq::Agent,
     url: &str,
@@ -308,14 +307,11 @@ fn looks_like_pe(path: &Path) -> Result<bool> {
     Ok(&magic == b"MZ")
 }
 
-/// The tag a build reports as installed. Darner's releases use a date tag, so
-/// it never compares against this repository's release tag.
-pub fn installed_tag(build: Build, release_tag: &str) -> String {
-    if build == Build::Darner {
-        DARNER_TAG.to_owned()
-    } else {
-        release_tag.to_owned()
-    }
+/// The tag a build reports as installed. Every runtime, Darner included, is
+/// shipped by this repository now, so the release tag is the installed marker;
+/// that is what lets a later launcher replace the Darner build.
+pub fn installed_tag(_build: Build, release_tag: &str) -> String {
+    release_tag.to_owned()
 }
 
 /// Writes the runtime config and starts the game. The launcher closes after
@@ -380,6 +376,9 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
             .current_dir(game_dir)
             // Darner keeps its settings, saves, logs and shader cache in
             // %LOCALAPPDATA%\darner and reads them from there.
+            .env("BUNS_MENU_DARNER", "1")
+            // The account picker only, for the first ten seconds.
+            .env("VICTORY_AUTO_A", "10")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -487,7 +486,7 @@ mod tests {
 
     #[test]
     fn darner_reports_its_own_tag() {
-        assert_eq!(installed_tag(Build::Darner, "v0.4.8.8"), DARNER_TAG);
+        assert_eq!(installed_tag(Build::Darner, "v0.4.8.8"), "v0.4.8.8");
         assert_eq!(installed_tag(Build::Hydra, "v0.4.8.8"), "v0.4.8.8");
     }
 

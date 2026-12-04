@@ -12,14 +12,6 @@ use serde::Deserialize;
 pub const REPO: &str = "FaZeBuns/Leonida-Buns-Menu";
 pub const D3D12_ASSET: &str = "D3D12Core.dll";
 
-/// Darner is a separate project with its own release channel. The launcher
-/// pins the build it was tested against: Darner's own updater keeps working
-/// inside that install, and a new pin is a launcher release.
-pub const DARNER_REPO: &str = "tyr0nsur/Darner";
-pub const DARNER_TAG: &str = "v2026.12.03.02";
-pub const DARNER_URL: &str =
-    "https://github.com/tyr0nsur/Darner/releases/download/v2026.12.03.02/darner.exe";
-
 const LATEST_API: &str = "https://api.github.com/repos/FaZeBuns/Leonida-Buns-Menu/releases/latest";
 
 #[derive(Debug, Clone)]
@@ -150,12 +142,6 @@ mod tests {
             "https://example.invalid/Victory-Hydra.exe"
         );
         assert!(asset_url(&release, "D3D12Core.dll").ends_with("/D3D12Core.dll"));
-        assert_eq!(
-            DARNER_URL,
-            format!(
-                "https://github.com/{DARNER_REPO}/releases/download/{DARNER_TAG}/darner.exe"
-            )
-        );
     }
 
     #[test]

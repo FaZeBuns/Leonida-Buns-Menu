@@ -1427,10 +1427,14 @@ mod host {
     fn auto_a_limit() -> u64 {
         static AUTO_A: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
         *AUTO_A.get_or_init(|| {
+            // The account picker is a boot convenience only: at most the
+            // first ten seconds, whether this build was started by the Buns
+            // launcher or on its own. 0 still turns it off.
             std::env::var("VICTORY_AUTO_A")
                 .ok()
                 .and_then(|v| v.trim().parse().ok())
-                .unwrap_or(0)
+                .unwrap_or(10)
+                .min(10)
         })
     }
 
