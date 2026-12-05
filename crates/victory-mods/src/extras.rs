@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use crate::menu::{self, Entry, Page};
 use crate::pedpool::{
-    entity_coords_native, invoke_slots, notify, player_ped_ref, player_vehicle_guid,
+    entity_coords_native, invoke_slots, notify, player_ref, player_vehicle_guid,
     warp_entity_ref_no_offset, waypoint_coords,
 };
 
@@ -67,6 +67,7 @@ enum Request {
     Flip,
     ShutDoors,
     KnockWindows,
+    VehicleInvincible,
     TimeScale(f32),
     ClearArea(f32),
     ExplodeAhead,
@@ -97,6 +98,16 @@ static APPLIED_SCALE: AtomicU32 = AtomicU32::new(0);
 static NEVER_WANTED: AtomicBool = AtomicBool::new(false);
 
 static LAST_HOLD: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The last vehicle the two held switches were applied to, and the values they
+/// were applied with, so turning a switch off (or changing cars) really clears
+/// it instead of leaving that car invincible forever.
+static VEHICLE_APPLIED: Mutex<Option<([u64; 2], bool, bool)>> = Mutex::new(None);
+/// The car TEST ALL's one-shot invincibility touched, so the run can give it
+/// back instead of leaving an NPC or player car permanently protected.
+static TEST_VEHICLE: Mutex<Option<[u64; 2]>> = Mutex::new(None);
+static REPORTED_VEHICLE_INVINCIBLE: AtomicBool = AtomicBool::new(false);
+static REPORTED_VEHICLE_TYRES: AtomicBool = AtomicBool::new(false);
 
 /// `VICTORY_EXTRAS_TEST=<seconds>`: runs heal, clear wanted, clear area and an
 /// air strike unattended, a few seconds apart, and logs each readback.
@@ -208,6 +219,27 @@ pub(crate) fn queue_test_heal() {
     queue(Request::Heal);
 }
 
+/// F2 TEST ALL: apply vehicle invincibility once and report it on the
+/// Vehicles page, without relying on the player already sitting in a car.
+pub(crate) fn queue_test_vehicle_invincible() {
+    queue(Request::VehicleInvincible);
+}
+
+impl Request {
+    /// The readout that owns this action: the vehicle tools report on the
+    /// Vehicles page, everything else on Self.
+    fn readout(&self) -> &'static str {
+        match self {
+            Request::Boost
+            | Request::Flip
+            | Request::ShutDoors
+            | Request::KnockWindows
+            | Request::VehicleInvincible => "extras.vehicle.status",
+            _ => "extras.status",
+        }
+    }
+}
+
 pub fn tick() {
     crate::firstperson::tick();
     crate::shvi_cmd::tick();
@@ -219,6 +251,32 @@ pub fn tick() {
     }
     if !menu::visible() {
         return;
+    }
+    // Say what the two held vehicle switches will do, and when they change.
+    {
+        let mut menu = menu::global();
+        let invincible = menu.toggle("extras.vehicle.invincible");
+        if invincible != REPORTED_VEHICLE_INVINCIBLE.swap(invincible, Ordering::AcqRel) {
+            menu.set_readout(
+                "extras.vehicle.status",
+                if invincible {
+                    "vehicle invincibility on — held for the car you drive"
+                } else {
+                    "vehicle invincibility off"
+                },
+            );
+        }
+        let tyres = menu.toggle("extras.vehicle.tyres");
+        if tyres != REPORTED_VEHICLE_TYRES.swap(tyres, Ordering::AcqRel) {
+            menu.set_readout(
+                "extras.vehicle.status",
+                if tyres {
+                    "bulletproof tyres on — held for the car you drive"
+                } else {
+                    "bulletproof tyres off"
+                },
+            );
+        }
     }
     let mut request: Option<Request> = None;
     let first_person = {
@@ -323,6 +381,10 @@ fn time_scale(menu: &menu::Menu) -> f32 {
 }
 
 fn queue(request: Request) {
+    // Report before publishing the request: the script thread can finish the
+    // action and write its real result on the very next tick, and a "queued"
+    // line posted after that would overwrite it.
+    menu::set_readout(request.readout(), crate::scriptvm::status_short().to_owned());
     if let Ok(mut slot) = PENDING.lock() {
         *slot = Some(request);
         PENDING_FLAG.store(true, Ordering::Release);
@@ -341,9 +403,10 @@ pub fn script_thread_tick(image: usize) {
             Err(_) => None,
         };
         if let Some(request) = request {
+            let readout = request.readout();
             let line = run(image, request);
             crate::scan::log(&format!("extras: {line}"));
-            menu::set_readout("extras.status", line.clone());
+            menu::set_readout(readout, line.clone());
             notify(line);
         }
     }
@@ -359,6 +422,7 @@ fn run(image: usize, request: Request) -> String {
         Request::Flip => flip(image),
         Request::ShutDoors => shut_doors(image),
         Request::KnockWindows => knock_windows(image),
+        Request::VehicleInvincible => vehicle_invincible(image),
         Request::TimeScale(scale) => {
             set_time_scale(image, scale);
             format!("time scale: {scale:.2}x")
@@ -375,7 +439,7 @@ fn run(image: usize, request: Request) -> String {
 }
 
 fn heal(image: usize) -> String {
-    let Some(ped) = player_ped_ref(image) else {
+    let Some(ped) = player_ref(image) else {
         return "heal: no player ped yet".to_owned();
     };
     let mut args = [ped[0], ped[1], 1];
@@ -389,7 +453,7 @@ fn heal(image: usize) -> String {
 }
 
 fn clear_wanted(image: usize) -> String {
-    let Some(ped) = player_ped_ref(image) else {
+    let Some(ped) = player_ref(image) else {
         return "wanted: no player ped yet".to_owned();
     };
     let mut args = [ped[0], ped[1]];
@@ -444,7 +508,7 @@ fn knock_windows(image: usize) -> String {
 }
 
 fn clear_area(image: usize, radius: f32) -> String {
-    let Some(ped) = player_ped_ref(image) else {
+    let Some(ped) = player_ref(image) else {
         return "clear area: no player ped yet".to_owned();
     };
     let Some(pos) = entity_coords_native(image, ped) else {
@@ -461,7 +525,7 @@ fn clear_area(image: usize, radius: f32) -> String {
 }
 
 fn explode_ahead(image: usize) -> String {
-    let Some(ped) = player_ped_ref(image) else {
+    let Some(ped) = player_ref(image) else {
         return "strike: no player ped yet".to_owned();
     };
     let Some(pos) = entity_coords_native(image, ped) else {
@@ -495,7 +559,7 @@ fn teleport_waypoint(image: usize) -> String {
     let Some(marker) = waypoint_coords(image) else {
         return "teleport: no map waypoint set".to_owned();
     };
-    let Some(ped) = player_ped_ref(image) else {
+    let Some(ped) = player_ref(image) else {
         return "teleport: no player ped yet".to_owned();
     };
     let target = [marker[0], marker[1], marker[2].max(30.0)];
@@ -558,7 +622,7 @@ fn hold_switches(image: usize) {
         }
         *last = Some(now);
     }
-    let Some(ped) = player_ped_ref(image) else {
+    let Some(ped) = player_ref(image) else {
         return;
     };
     let (autoheal, never, hidden, fast, rate) = {
@@ -638,22 +702,120 @@ fn hold_switches(image: usize) {
         }
     }
 
-    if let Some(vehicle) = player_vehicle_guid(image) {
-        let (invincible, tyres) = {
-            let menu = menu::global();
-            (
-                menu.toggle("extras.vehicle.invincible"),
-                menu.toggle("extras.vehicle.tyres"),
-            )
-        };
+    hold_vehicle_switches(image);
+}
+
+/// Applies the two held vehicle switches to the car the player is driving and,
+/// just as important, clears them on the last car when a switch goes off or the
+/// player changes vehicle. Without the clear, one toggle left traffic cars
+/// permanently invincible and burst-proof after the player got out.
+fn hold_vehicle_switches(image: usize) {
+    let current = player_vehicle_guid(image);
+    let (invincible, tyres) = {
+        let menu = menu::global();
+        (
+            menu.toggle("extras.vehicle.invincible"),
+            menu.toggle("extras.vehicle.tyres"),
+        )
+    };
+    let Ok(mut applied) = VEHICLE_APPLIED.lock() else {
+        return;
+    };
+    if let Some((last, was_invincible, was_tyres)) = *applied {
+        if current != Some(last) {
+            if was_invincible {
+                set_vehicle_invincible(image, last, false);
+            }
+            if was_tyres {
+                set_vehicle_tyres_burst(image, last, true);
+            }
+            *applied = None;
+        } else {
+            if was_invincible != invincible {
+                set_vehicle_invincible(image, last, invincible);
+            }
+            if was_tyres != tyres {
+                set_vehicle_tyres_burst(image, last, !tyres);
+            }
+            *applied = Some((last, invincible, tyres));
+            // Re-assert while the switch is on: a respawn, repair or re-entry
+            // can clear the game-side flag, and the switch must still hold.
+            // hold_switches already limits this to HOLD_EVERY, so it is cheap.
+            if invincible {
+                set_vehicle_invincible(image, last, true);
+            }
+            if tyres {
+                set_vehicle_tyres_burst(image, last, false);
+            }
+            return;
+        }
+    }
+    if let Some(vehicle) = current {
         if invincible {
-            let mut args = [vehicle[0], vehicle[1], 1];
-            invoke_slots(image, SET_ENTITY_INVINCIBLE_RVA, &mut args, 0);
+            set_vehicle_invincible(image, vehicle, true);
         }
         if tyres {
-            let mut args = [vehicle[0], vehicle[1], 0];
-            invoke_slots(image, SET_VEHICLE_TYRES_CAN_BURST_RVA, &mut args, 0);
+            set_vehicle_tyres_burst(image, vehicle, false);
         }
+        *applied = Some((vehicle, invincible, tyres));
+    }
+}
+
+fn set_vehicle_invincible(image: usize, vehicle: [u64; 2], on: bool) {
+    let mut args = [vehicle[0], vehicle[1], u64::from(on)];
+    invoke_slots(image, SET_ENTITY_INVINCIBLE_RVA, &mut args, 0);
+}
+
+fn set_vehicle_tyres_burst(image: usize, vehicle: [u64; 2], burst: bool) {
+    let mut args = [vehicle[0], vehicle[1], u64::from(burst)];
+    invoke_slots(image, SET_VEHICLE_TYRES_CAN_BURST_RVA, &mut args, 0);
+}
+
+/// One-shot vehicle invincibility for TEST ALL: the player's car when they are
+/// in one, otherwise the nearest car, so the native is exercised even on foot.
+fn vehicle_invincible(image: usize) -> String {
+    let mine = player_vehicle_guid(image);
+    let Some(vehicle) = mine.or_else(|| crate::pedpool::nearest_vehicle_guid(image)) else {
+        return "vehicle invincibility: no vehicle nearby (spawn one first)".to_owned();
+    };
+    set_vehicle_invincible(image, vehicle, true);
+    if let Ok(mut slot) = TEST_VEHICLE.lock() {
+        *slot = Some(vehicle);
+    }
+    if mine.is_some() {
+        "vehicle invincibility on (your car)".to_owned()
+    } else {
+        "vehicle invincibility on (nearest car)".to_owned()
+    }
+}
+
+/// Undoes TEST ALL's one-shot invincibility, unless the player's own held
+/// switch covers the same car. Called when a run finishes, aborts or times
+/// out, so a test on foot never leaves a traffic car protected for good.
+pub(crate) fn end_test_vehicle() {
+    let Some(vehicle) = TEST_VEHICLE.lock().ok().and_then(|mut slot| slot.take()) else {
+        return;
+    };
+    // Leave the car alone only when the player's own held switch is on and
+    // already applied to this exact car; an on-foot toggle owns no car and
+    // must not keep a tested NPC car protected.
+    let held_same = menu::global().toggle("extras.vehicle.invincible")
+        && VEHICLE_APPLIED.lock().ok().and_then(|applied| *applied).is_some_and(
+            |(last, was_invincible, _)| last == vehicle && was_invincible,
+        );
+    if held_same {
+        return;
+    }
+    let image = crate::scan::image_base();
+    if image != 0 {
+        set_vehicle_invincible(image, vehicle, false);
+        // The test's summary already recorded "on"; the page must now show
+        // that the car was released, or it would contradict the world.
+        menu::set_readout(
+            "extras.vehicle.status",
+            "test-all: vehicle invincibility released".to_owned(),
+        );
+        crate::scan::log("extras: test-all released its one-shot vehicle invincibility");
     }
 }
 

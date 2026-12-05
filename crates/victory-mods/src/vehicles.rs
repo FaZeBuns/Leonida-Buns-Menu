@@ -364,6 +364,16 @@ fn queued_msg() -> String {
     }
 }
 
+/// F2 TEST ALL: repair through the normal queue once the spawn has resolved,
+/// so the test proves the same native the menu's Repair & wash uses.
+pub(crate) fn queue_test_repair() {
+    menu::set_readout(
+        "vehicle.status",
+        "test-all: repairing your car or the nearest one".to_owned(),
+    );
+    queue(Request::Action(Action::Repair));
+}
+
 /// F2 TEST ALL: spawn the default Super Emerus through the normal queue, so
 /// the script thread reports it to `vehicle.status` like a menu press.
 pub(crate) fn queue_test_spawn() {
@@ -451,6 +461,13 @@ fn queue(request: Request) {
         *pending = Some(request);
         PENDING_FLAG.store(true, Ordering::Relaxed);
     }
+}
+
+/// Whether a vehicle request is still waiting for the script thread. TEST ALL
+/// uses this so it only queues repair after the spawn request was consumed,
+/// instead of waiting for a pickup that can fail within one script tick.
+pub(crate) fn pending() -> bool {
+    PENDING_FLAG.load(Ordering::Relaxed)
 }
 
 /// F4's nearest-vehicle action also goes through the script thread.

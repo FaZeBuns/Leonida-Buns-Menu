@@ -210,6 +210,18 @@ pub fn tick_count() -> u64 {
     SCRIPT_TICKS.load(Ordering::Relaxed)
 }
 
+/// One line for a feature's status readout: what the bridge is doing right
+/// now, so a queued action never looks like a dead menu button.
+pub fn status_short() -> &'static str {
+    if !is_installed() {
+        "script VM inactive on this build — features cannot run"
+    } else if !is_ready() {
+        "queued — waiting for the game scripts to finish loading"
+    } else {
+        "queued for the script thread..."
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Installation (called before title threads start)
 // ---------------------------------------------------------------------------

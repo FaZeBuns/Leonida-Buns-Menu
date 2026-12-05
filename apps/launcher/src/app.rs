@@ -469,11 +469,12 @@ impl LauncherApp {
                     "GitHub check failed. Installed runtime remains playable.".to_owned(),
                 );
             }
-            // Darner has its own release channel and its own date tags; this
-            // repository's tag is not an update for it.
-            let newer = self.build.is_victory()
-                && (self.installed_version.is_none()
-                    || github::is_newer(&release.tag, self.installed_version.as_deref()));
+            // Every build, Darner included, ships from this repository's
+            // releases, so a newer tag is an update for all of them. Gating
+            // this on `is_victory` left Darner players shown "UP TO DATE"
+            // while their runtime was behind.
+            let newer = self.installed_version.is_none()
+                || github::is_newer(&release.tag, self.installed_version.as_deref());
             if newer {
                 return (
                     format!("UPDATE {}", release.tag),

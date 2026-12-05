@@ -56,3 +56,19 @@ pub use dump::{Json, Snapshot, write_snapshot};
 pub use codehook::RemapFn;
 pub use hooks::{Code, Hook, ImportHook, Pattern};
 pub use menu::{Entry, Kind, Line, Menu, Page};
+
+/// Runs the whole feature layer on a present-thread host. Hydra calls this
+/// from `victory-gpu/src/mods.rs`; the overlay calls it from its window timer
+/// for every other build. One list, so a new feature cannot be wired into only
+/// one host (which is how the forks lost money, weapons and vehicle buttons).
+pub fn tick_all() {
+    pedpool::auto();
+    vehicles::tick();
+    wardrobe::tick();
+    weapons::tick();
+    weather::tick();
+    money::tick();
+    extras::tick();
+    selfdrive::tick();
+    test_all::tick();
+}

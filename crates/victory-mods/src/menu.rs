@@ -18,8 +18,8 @@ use crate::hooks;
 use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
-/// stays `0.4.8`; the panel and the launcher show `0.4.8.7`.
-pub const VERSION: &str = "0.4.8.7";
+/// stays `0.4.8`; the panel and the launcher show the release number instead.
+pub const VERSION: &str = "0.5.4";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -1270,7 +1270,7 @@ impl Menu {
         }
         if self.toggles.get("menu.footer").copied().unwrap_or(true) {
             let fps = fit(self.readout("fps"), 18);
-            out.push(Line::both(format!("v{} hydra", VERSION), fps, Kind::Footer));
+            out.push(Line::both(format!("v{VERSION}"), fps, Kind::Footer));
         }
         let hint = page
             .and_then(|p| p.entries.get(self.cursor))
@@ -1358,6 +1358,7 @@ fn label(entry: &Entry) -> String {
         "weapons.collection" => "Loadout".to_owned(),
         "weapons.give.collection" => "Give selected loadout".to_owned(),
         "weapons.give.full" => "Give full loadout".to_owned(),
+        "weapons.give.items" => "Give all (item route)".to_owned(),
         "weapons.infinite.clip" => "Infinite clip".to_owned(),
         "weapons.refill" => "Refill current weapon".to_owned(),
         "weapons.fillclip" => "Fill current clip".to_owned(),
@@ -1531,6 +1532,9 @@ fn hint(entry: &Entry) -> &'static str {
             "Gives the selected loadout (replaces carried weapons)"
         }
         Entry::Action("weapons.give.full") => "Gives the largest loadout the scripts register",
+        Entry::Action("weapons.give.items") => {
+            "Hands every weapon over through the game's item native — the route that grants reliably"
+        }
         Entry::Toggle("weapons.infinite.clip") => "Holds infinite ammunition in the current clip",
         Entry::Action("weapons.refill") => "Refills ammunition for the weapon in hand",
         Entry::Action("weapons.fillclip") => "Fills the best carried weapon's clip to its maximum",
@@ -2382,7 +2386,7 @@ pub fn refresh_readouts() {
         },
     );
     menu.set_readout("scan", crate::scan::status());
-    menu.set_readout("build", concat!("v", env!("CARGO_PKG_VERSION"), " hydra"));
+    menu.set_readout("build", format!("v{VERSION}"));
     menu.set_readout("uptime", uptime());
 }
 
@@ -2741,7 +2745,7 @@ mod tests {
             text.contains("format=buns-menu-config"),
             "written: {text:?}"
         );
-        assert!(text.contains("version=0.4.8.7"), "written: {text:?}");
+        assert!(text.contains("version=0.5.4"), "written: {text:?}");
         crate::banner::export_all().expect("banner export");
         for name in ["export.png", "export.jpg", "export.gif"] {
             assert!(
@@ -2828,7 +2832,7 @@ choice size=gone
         // This is what Import config writes after applying the old file.
         let upgraded = menu.settings_text();
         assert!(upgraded.contains("format=buns-menu-config"));
-        assert!(upgraded.contains("version=0.4.8.7"));
+        assert!(upgraded.contains("version=0.5.4"));
         assert!(upgraded.contains("choice menu.theme=vice"));
         assert!(!upgraded.contains("future.key"), "unknown keys stay out");
     }

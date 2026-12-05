@@ -78,7 +78,7 @@ Get-ChildItem -Path (Join-Path $dir "crates/buns-overlay/src") -Recurse -Filter 
 # seconds so the title's account picker starts and then stops.
 git -C $dir apply --whitespace=nowarn $patch
 if ($LASTEXITCODE -ne 0) { throw "the Darner patch did not apply" }
-if (-not ([IO.File]::ReadAllText((Join-Path $dir "apps/darner/src/run.rs"))).Contains("buns_overlay::install")) {
+if (-not ([IO.File]::ReadAllText((Join-Path $dir "apps/darner/src/run.rs"))).Contains("buns_overlay::install_darner")) {
     throw "the Darner patch left run.rs without the Buns overlay"
 }
 if (-not ([IO.File]::ReadAllText((Join-Path $dir "crates/darner-hle/src/modules/gameinput.rs"))).Contains("auto_a_active")) {

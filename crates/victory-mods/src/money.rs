@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use crate::menu::{self, Entry, Page};
-use crate::pedpool::{notify, player_ped_ref};
+use crate::pedpool::{notify, player_ref};
 
 // Engine sites and layout, from viper-layout for build 1794606036.
 const INVENTORY_GET_RVA: usize = 0x050A_B0D0;
@@ -102,20 +102,24 @@ pub fn tick() {
         }
     }
     if let Some(request) = req {
-        if let Ok(mut slot) = PENDING.lock() {
-            *slot = Some(request);
-            PENDING_FLAG.store(true, Ordering::Release);
-        }
+        queue(request);
     }
+}
+
+/// Queues one money request and says where it went, so a dead script bridge
+/// reads as a reason instead of a silent button.
+fn queue(request: Request) {
+    if let Ok(mut slot) = PENDING.lock() {
+        *slot = Some(request);
+        PENDING_FLAG.store(true, Ordering::Release);
+    }
+    menu::set_readout("money.status", crate::scriptvm::status_short().to_owned());
 }
 
 /// F2 TEST ALL: the same $1,000 add the env self-test uses, through the
 /// normal queue so the script thread reports it to `money.status`.
 pub(crate) fn queue_test() {
-    if let Ok(mut slot) = PENDING.lock() {
-        *slot = Some(Request::Add(1_000));
-        PENDING_FLAG.store(true, Ordering::Release);
-    }
+    queue(Request::Add(1_000));
 }
 
 pub fn script_thread_tick(image: usize) {
@@ -129,7 +133,7 @@ pub fn script_thread_tick(image: usize) {
     let Some(request) = request else {
         return;
     };
-    let Some(ped) = player_ped_ref(image) else {
+    let Some(ped) = player_ref(image) else {
         report("no player ped yet");
         return;
     };
@@ -288,9 +292,16 @@ fn take(image: usize, ped: [u64; 2], count: u32) -> bool {
     txn != none
 }
 
-/// `INVENTORY_GET(entity_id(ped))`, the ped's live inventory.
+/// `INVENTORY_GET(entity_id(ped))`, the ped's live inventory. The reference
+/// passed in is resolved first, so this also works for a spawned ped, not just
+/// the player. If the resolver returns nothing for the player, fall back to the
+/// player global every other feature already uses; that is the one case where
+/// both pointers describe the same ped.
 pub(crate) fn inventory_of(image: usize, ped: [u64; 2]) -> Option<usize> {
-    let ped_ptr = crate::wardrobe::resolve_ref(image, ped);
+    let mut ped_ptr = crate::wardrobe::resolve_ref(image, ped);
+    if ped_ptr == 0 && crate::pedpool::player_ref(image) == Some(ped) {
+        ped_ptr = crate::pedpool::player_ped(image).unwrap_or(0);
+    }
     if ped_ptr == 0 {
         return None;
     }

@@ -92,7 +92,7 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **F9** | One memory scan pass |
 | **F10** | Health probe |
 | **F12** | Teleport to the map waypoint |
-| **F2** | TEST ALL: money, spawn, weapons, weather, wardrobe, emote, heal at once (Home page button too) |
+| **F2** | TEST ALL: money, spawn, weapons + infinite clip, repair, invincibility, weather, wardrobe, emote, heal at once (Home page button too) |
 | **F4** | Bring a nearby vehicle to you |
 | **LB + RB** (controller) | Open / close the menu |
 | **D-pad** (controller) | Move the cursor or change a choice |
@@ -132,7 +132,8 @@ keyboard and mouse drive the same XInput pad as a physical controller:
 
 Mouse look is locked with the **backtick / tilde** key or the
 **Windows key**; press the same key again to unlock. **Esc** or **P** also unlocks. (**F2**
-used to lock mouse look; it now runs TEST ALL.) The
+used to lock mouse look; it now runs TEST ALL.) These binds are the same on
+Hydra, Darner, NVIDIA and Drumroll. The
 Windows key is swallowed while the game is focused, so it will not open Start.
 Opening the Buns Menu preserves the current mouse lock state: if it was locked,
 it stays locked; if it was unlocked, it stays unlocked. While the menu is open,
@@ -168,6 +169,46 @@ For how the launcher works and how releases are published, see
 **[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
+
+## What's new in 0.5.4
+
+- **The feature buttons work on every build.** Money, weapons, ammo, vehicle
+  repair and vehicle invincibility all drain through the game's script thread.
+  The Buns overlay is the per-frame host for Darner, VIctory-NVIDIA and
+  VIctory-Drumroll, but it only ran those feature ticks when it believed it was
+  Darner, and the forks have no Hydra-style per-frame host at all — so their
+  buttons queued work nothing executed. The overlay now runs the full feature
+  tick set on every build that installs it (Hydra keeps its own), and the menu
+  reports when the script-VM bridge is inactive instead of silently doing
+  nothing. Darner's host also marks itself (`install_darner`) for its
+  F1/quality path.
+- **TEST ALL covers the reported features and both weapon routes.** One F2
+  press (or the Home button) now also holds infinite clip on, repairs your car
+  or the nearest one, applies vehicle invincibility, and sequences repair →
+  invincibility → Lucia so the single vehicle queue and the shared spawn slot
+  never overwrite each other. After the loadout scan it runs the item route,
+  so the reliable grant path is exercised too. The run ends by logging each
+  feature's latest Result (the item route reports on its own) and releases the
+  infinite-clip hold and the test's one-shot vehicle invincibility; a saved ON
+  switch is left as it was.
+- **A weapon route that reliably grants.** The Weapons page has **Give all
+  (item route)**, which hands every weapon over through the game's async item
+  native — the route that granted weapons in testing — alongside the existing
+  loadout collections.
+- **Infinite clip holds from launch and says what it is doing.** The saved
+  switch is read on every tick instead of only while the Weapons page is open,
+  so it applies from the first script tick, and the Result line reports on/off.
+- **Vehicle invincibility and bulletproof tyres turn off again.** Toggling
+  them off (or changing cars) now clears the last car instead of leaving it
+  permanently invincible. Repair & wash repairs the car you are sitting in
+  first, falling back to the nearest car only when you are on foot.
+- **The panel shows the real release number** (v0.5.4) instead of the old
+  0.4.8.x label.
+- **Darner updates show in the launcher.** The status badge no longer reports
+  a Darner runtime as current just because it is Darner; a newer release shows
+  UPDATE like every other build, and the automatic install already covered it.
+- **No new Foxhound build.** Its upstream source is still unavailable; the
+  launcher keeps the installed Foxhound build and retries later.
 
 ## What's new in 0.5.3
 

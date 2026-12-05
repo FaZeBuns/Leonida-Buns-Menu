@@ -1091,7 +1091,7 @@ mod sizing {
         let base = vec![
             line("Home", Kind::Header),
             line("Close panel", Kind::Item),
-            line("v0.4.8.5 hydra", Kind::Footer),
+            line("v0.5.4", Kind::Footer),
         ];
         let mut short = base.clone();
         short.push(line(

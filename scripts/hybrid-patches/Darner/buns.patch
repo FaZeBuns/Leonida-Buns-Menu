@@ -15,12 +15,15 @@ diff --git a/apps/darner/src/run.rs b/apps/darner/src/run.rs
 index 072454b..9405dde 100644
 --- a/apps/darner/src/run.rs
 +++ b/apps/darner/src/run.rs
-@@ -672,6 +672,12 @@ pub fn run(
+@@ -672,6 +672,15 @@ pub fn run(
      drop(prepared);
      drop(original);
      darner_hle::runtime::set_main_image(image.base());
-+    buns_overlay::install(image.base());
-+    // The script VM drains every queued spawn/money/weapon/weather action;
++    // `install_darner` marks this process as Darner's, so the overlay timer
++    // drives the feature ticks (Darner has no victory-gpu per-frame host)
++    // even if the exe is renamed or launched without BUNS_MENU_DARNER.
++    buns_overlay::install_darner(image.base());
++    // The script VM drains every queued spawn/money/weapon/repair action;
 +    // without it those buttons only queue flags nothing executes (the bug
 +    // behind "spawn car or money not working" on Darner). Matches the
 +    // Victory forks' patched run.rs; buns_overlay also installs it.

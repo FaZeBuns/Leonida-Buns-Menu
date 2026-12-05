@@ -2539,6 +2539,14 @@ pub(crate) fn player_ped_ref(image: usize) -> Option<[u64; 2]> {
     (r[0] != 0 || r[1] != 0).then_some([r[0], r[1]])
 }
 
+/// The player's script reference for every feature: the game's own
+/// `PLAYER_PED_ID` first, then a reference built from the player global. One
+/// helper so a build where one path is unavailable (the reason some Darner
+/// buttons looked dead) still drives the other.
+pub(crate) fn player_ref(image: usize) -> Option<[u64; 2]> {
+    player_ped_ref(image).or_else(|| player_ped(image).and_then(|ped| guid_of(image, ped)))
+}
+
 /// Reads an entity's 64-bit model key from its 16-byte script reference.
 pub(crate) fn entity_model_key_ref(image: usize, guid: [u64; 2]) -> Option<u64> {
     let mut args = [guid[0], guid[1]];
@@ -3216,13 +3224,30 @@ pub fn object_selftest(image: usize) {
     }
 }
 
-/// Repairs and washes the nearest vehicle through the title's own setters.
+/// The nearest vehicle's script reference, for one-shot tools that need a car
+/// even when the player is on foot.
+pub(crate) fn nearest_vehicle_guid(image: usize) -> Option<[u64; 2]> {
+    let hit = nearest_hit(image, 120.0)?;
+    guid_of(image, hit.entity)
+}
+
+/// Repairs and washes the car the player is in, or the nearest one when they
+/// are on foot, through the title's own setters. Repairing the player's own car
+/// first is what a person pressing Repair expects; the old world scan could
+/// pick a different parked car, or report nothing while they sat in a damaged
+/// one whose pool entry was not in range.
 pub fn vehicle_repair(image: usize) -> String {
-    let Some(hit) = nearest_hit(image, 120.0) else {
-        return "no vehicle within 120 m to repair".to_owned();
-    };
-    let Some(guid) = guid_of(image, hit.entity) else {
-        return "the nearest vehicle has no script GUID".to_owned();
+    let (guid, in_car) = match player_vehicle_guid(image) {
+        Some(guid) => (guid, true),
+        None => {
+            let Some(hit) = nearest_hit(image, 120.0) else {
+                return "no vehicle within 120 m to repair".to_owned();
+            };
+            let Some(guid) = guid_of(image, hit.entity) else {
+                return "the nearest vehicle has no script GUID".to_owned();
+            };
+            (guid, false)
+        }
     };
     let mut fixed = [guid[0], guid[1]];
     invoke_slots(image, SET_VEHICLE_FIXED_RVA, &mut fixed, 0);
@@ -3236,7 +3261,11 @@ pub fn vehicle_repair(image: usize) -> String {
     }
     let mut clean = [guid[0], guid[1], 0.0f32.to_bits() as u64];
     invoke_slots(image, SET_VEHICLE_DIRT_LEVEL_RVA, &mut clean, 0);
-    let line = "repaired and washed the nearest vehicle".to_owned();
+    let line = if in_car {
+        "repaired and washed the vehicle you are in".to_owned()
+    } else {
+        "repaired and washed the nearest vehicle".to_owned()
+    };
     notify(line.clone());
     line
 }

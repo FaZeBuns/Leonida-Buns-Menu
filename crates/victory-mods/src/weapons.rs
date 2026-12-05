@@ -13,7 +13,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::menu::{self, Entry, Page};
-use crate::pedpool::{guid_of, invoke_slots, notify, player_ped, player_ped_ref};
+use crate::pedpool::{invoke_slots, notify};
 
 // ---------------------------------------------------------------------------
 // Verified build 1794606036 RVAs (native table)
@@ -139,6 +139,11 @@ static PENDING: Mutex<Option<Request>> = Mutex::new(None);
 /// Whether the menu's infinite-clip switch is on, mirrored for the script
 /// thread (reading the menu lock from the script thread is unnecessary).
 static INFINITE_WANTED: AtomicBool = AtomicBool::new(false);
+/// TEST ALL holds the infinite clip on for the length of its run, then puts it
+/// back exactly as the saved toggle had it.
+static INFINITE_TEST: AtomicBool = AtomicBool::new(false);
+/// Last state reported to the menu, so the readout changes only on a toggle.
+static INFINITE_REPORTED: AtomicBool = AtomicBool::new(false);
 static LAST_INFINITE: OnceLock<Mutex<Option<(bool, Instant)>>> = OnceLock::new();
 
 struct CollectionScan {
@@ -149,6 +154,9 @@ struct CollectionScan {
 }
 
 static SCAN: Mutex<Option<CollectionScan>> = Mutex::new(None);
+/// TEST ALL queues the item route after the collection scan finishes, so one
+/// F2 press exercises both weapon routes (the scan and the item native).
+static TEST_ITEMS_AFTER_SCAN: AtomicBool = AtomicBool::new(false);
 
 /// A pending read-back after the trainer-style item grants.
 static ITEM_CHECK: Mutex<Option<(Instant, Vec<u32>)>> = Mutex::new(None);
@@ -163,6 +171,7 @@ pub fn install(menu: &mut menu::Menu) {
             .with(Entry::Choice("weapons.collection"))
             .with(Entry::Action("weapons.give.collection"))
             .with(Entry::Action("weapons.give.full"))
+            .with(Entry::Action("weapons.give.items"))
             .with(Entry::Toggle("weapons.infinite.clip"))
             .with(Entry::Action("weapons.refill"))
             .with(Entry::Action("weapons.fillclip"))
@@ -183,6 +192,24 @@ pub fn install(menu: &mut menu::Menu) {
 
 /// Reads menu actions on the present thread and queues them for the script VM.
 pub fn tick() {
+    // Infinite clip is a held switch: read it on every tick, not only while
+    // the Weapons page is open. A saved ON (or the page's toggle) then holds
+    // from the first script tick, and turning it off releases the hold.
+    {
+        let menu = menu::global();
+        INFINITE_WANTED.store(menu.toggle("weapons.infinite.clip"), Ordering::Release);
+    }
+    let wanted = INFINITE_WANTED.load(Ordering::Acquire) || INFINITE_TEST.load(Ordering::Acquire);
+    if wanted != INFINITE_REPORTED.swap(wanted, Ordering::AcqRel) && menu::visible() {
+        menu::set_readout(
+            "weapons.status",
+            if wanted {
+                "infinite clip on — held while you shoot".to_owned()
+            } else {
+                "infinite clip off".to_owned()
+            },
+        );
+    }
     if autotest() {
         menu::set_readout("weapons.status", "autotest: giving full loadout".to_owned());
         queue(Request::GiveFull);
@@ -206,11 +233,12 @@ pub fn tick() {
     let mut req: Option<Request> = None;
     {
         let mut menu = menu::global();
-        INFINITE_WANTED.store(menu.toggle("weapons.infinite.clip"), Ordering::Release);
         if menu.take_action("weapons.give.full") {
             req = Some(Request::GiveFull);
         } else if menu.take_action("weapons.give.collection") {
             req = Some(Request::GiveSelected);
+        } else if menu.take_action("weapons.give.items") {
+            req = Some(Request::GiveItems);
         } else if menu.take_action("weapons.refill") {
             req = Some(Request::Refill);
         } else if menu.take_action("weapons.fillclip") {
@@ -231,7 +259,7 @@ pub fn tick() {
     }
 
     if let Some(request) = req {
-        menu::set_readout("weapons.status", "queued for script thread...".to_owned());
+        menu::set_readout("weapons.status", crate::scriptvm::status_short().to_owned());
         queue(request);
     }
 }
@@ -244,10 +272,36 @@ fn queue(request: Request) {
 }
 
 /// F2 TEST ALL: the full loadout through the normal queue, so the script
-/// thread reports it to `weapons.status`.
+/// thread reports it to `weapons.status`. When the collection scan finishes,
+/// the item route follows on its own so both ways of granting are exercised.
 pub(crate) fn queue_test() {
-    menu::set_readout("weapons.status", "test-all: giving full loadout".to_owned());
+    TEST_ITEMS_AFTER_SCAN.store(true, Ordering::Release);
+    menu::set_readout(
+        "weapons.status",
+        "test-all: giving full loadout, then the item route".to_owned(),
+    );
     queue(Request::GiveFull);
+}
+
+/// F2 TEST ALL: hold the infinite clip on for the run. The saved switch is
+/// left alone; [`end_test_infinite`] restores whatever it says.
+pub(crate) fn queue_test_infinite() {
+    INFINITE_TEST.store(true, Ordering::Release);
+    menu::set_readout(
+        "weapons.status",
+        "test-all: infinite clip held for the run".to_owned(),
+    );
+}
+
+/// Ends the TEST ALL hold. If the saved switch is off, the next script tick
+/// clears infinite clip on the ped again. The reported state is set to the
+/// saved switch in the same breath, so the cleanup never overwrites a real
+/// weapons Result with an "infinite clip off" line.
+pub(crate) fn end_test_infinite() {
+    // Sync first, then release the hold: a script tick between the stores must
+    // not see test-off with the old reported value and write a false result.
+    INFINITE_REPORTED.store(INFINITE_WANTED.load(Ordering::Acquire), Ordering::Release);
+    INFINITE_TEST.store(false, Ordering::Release);
 }
 
 /// `VICTORY_WEAPONS_TEST=<seconds>`: one unattended give-full, used to test the
@@ -404,7 +458,7 @@ pub fn script_thread_tick(image: usize, thread: usize) {
 }
 
 fn player_ref(image: usize) -> Result<[u64; 2], String> {
-    crate::pedpool::player_ped_ref(image).ok_or_else(|| "no player ped".to_owned())
+    crate::pedpool::player_ref(image).ok_or_else(|| "no player ped".to_owned())
 }
 
 /// `weapon.drop`: `MAKE_PED_DROP_WEAPON(ped, true, 0, false, false)`.
@@ -474,16 +528,29 @@ mod tests {
         assert_eq!(SCAN_ORDER[0], 0);
         assert!(!KNOWN_WEAPONS.is_empty());
     }
+
+    #[test]
+    fn ending_the_test_hold_leaves_the_saved_state_reported() {
+        let wanted = INFINITE_WANTED.load(Ordering::Acquire);
+        INFINITE_TEST.store(true, Ordering::Release);
+        INFINITE_REPORTED.store(true, Ordering::Release);
+        end_test_infinite();
+        assert!(!INFINITE_TEST.load(Ordering::Acquire));
+        assert_eq!(
+            INFINITE_REPORTED.load(Ordering::Acquire),
+            wanted,
+            "cleanup must not leave a stale on/off line for the next tick"
+        );
+    }
 }
 
 fn player_guid(image: usize) -> Option<[u64; 2]> {
-    let ped = player_ped(image)?;
-    guid_of(image, ped)
+    crate::pedpool::player_ref(image)
 }
 
-/// Inventory natives get the game's own `PLAYER_PED_ID` reference first.
+/// Inventory natives get the same shared player reference every feature uses.
 fn inventory_ped_ref(image: usize) -> Option<[u64; 2]> {
-    player_ped_ref(image).or_else(|| player_guid(image))
+    crate::pedpool::player_ref(image)
 }
 
 fn give_selected(image: usize, thread: usize) -> String {
@@ -646,6 +713,16 @@ fn step_collection_scan(image: usize, thread: usize) {
     let (best_idx, best_count) = scan.best.unwrap_or((SCAN_ORDER[0], 0));
     let best = &COLLECTIONS[best_idx];
     give_collection_now(image, thread, best.hash, best.label);
+    if TEST_ITEMS_AFTER_SCAN.swap(false, Ordering::AcqRel) {
+        // The scan has finished; hand the same pressed key on to the route
+        // that reliably grants every weapon, so TEST ALL covers both.
+        queue(Request::GiveItems);
+        let msg = "loadout scan done — item route next".to_owned();
+        crate::scan::log(&format!("weapons: {msg}"));
+        menu::set_readout("weapons.status", msg.clone());
+        notify(msg);
+        return;
+    }
     let msg = if best_count > 0 {
         format!(
             "gave {} — {best_count} known weapons carried (loadout settles now)",
@@ -799,7 +876,7 @@ fn remove_ammo(image: usize) -> String {
 }
 
 fn hold_infinite_clip(image: usize) {
-    let want = INFINITE_WANTED.load(Ordering::Acquire);
+    let want = INFINITE_WANTED.load(Ordering::Acquire) || INFINITE_TEST.load(Ordering::Acquire);
     let state = LAST_INFINITE.get_or_init(|| Mutex::new(None));
     let Ok(mut last) = state.lock() else {
         return;

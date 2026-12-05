@@ -1,12 +1,13 @@
-# One command for all four runtimes the launcher ships:
+# One command for the runtimes this tree can still build:
 #
 #   powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-all.ps1
 #
 # It runs the shared menu contract (the parity test every runtime links), the
-# launcher's four-build list test, builds Hydra from this tree and the three
-# forks from their pinned upstreams through build-hybrids.ps1, stages the four
-# exes into the release folder, installs them into the launcher's runtime
-# folders and rebuilds the zip.
+# launcher's build list test, builds Hydra from this tree and the two forks
+# from their pinned upstreams through build-hybrids.ps1, stages the exes into
+# the release folder, installs them into the launcher's runtime folders and
+# rebuilds the zip. Foxhound is left out while its upstream source is gone; its
+# installed build stays in the launcher and is never relabelled as current.
 #
 # Hydra is never modified. By default its shipped exe is kept unless the fresh
 # build is byte-identical; `-UpdateHydra` takes the fresh build instead (for a
@@ -38,7 +39,6 @@ if (-not $Work) {
 
 $builds = @(
     @{ Name = "Hydra"; Asset = "Victory-Hydra.exe"; Folder = "hydra" },
-    @{ Name = "Foxhound"; Asset = "Victory-Foxhound.exe"; Folder = "foxhound" },
     @{ Name = "NVIDIA"; Asset = "Victory-NVIDIA.exe"; Folder = "nvidia" },
     @{ Name = "Drumroll"; Asset = "Victory-Drumroll.exe"; Folder = "drumroll" }
 )
@@ -89,12 +89,12 @@ if (-not $SkipHydra) {
 }
 
 if (-not $SkipForks) {
-    Step "the three forks: build-hybrids.ps1 (clone, patch, test, build)"
+    Step "the two forks: build-hybrids.ps1 (clone, patch, test, build)"
     & (Join-Path $PSScriptRoot "build-hybrids.ps1") -Dist $Dist -Work $Work
     if ($LASTEXITCODE -ne 0) { throw "a fork did not build" }
 }
 else {
-    Step "the three forks: skipped, staging what is in $Dist"
+    Step "the two forks: skipped, staging what is in $Dist"
 }
 
 foreach ($build in $builds) {
@@ -113,9 +113,9 @@ foreach ($build in $builds) {
 }
 
 Step "the release zip"
-$zip = Join-Path $ReleaseDir "Buns-Menu-v0.4.8.7.zip"
+$zip = Join-Path $ReleaseDir "Buns-Menu-v0.5.4.zip"
 $names = @("BunsMod.exe", "D3D12Core.dll", "Victory-Hydra.exe",
-           "Victory-Foxhound.exe", "Victory-NVIDIA.exe", "Victory-Drumroll.exe")
+           "Victory-NVIDIA.exe", "Victory-Drumroll.exe")
 if (Test-Path (Join-Path $ReleaseDir "D3D12-LICENSE.txt")) {
     $names += "D3D12-LICENSE.txt"
 }
@@ -137,7 +137,7 @@ if ((Get-Item $zip).LastWriteTimeUtc -lt $fresh) { throw "the zip is older than 
 Write-Host ("   zip {0} bytes" -f (Get-Item $zip).Length)
 
 Step "what shipped"
-foreach ($name in @("Victory-Hydra.exe", "Victory-Foxhound.exe", "Victory-NVIDIA.exe", "Victory-Drumroll.exe", "BunsMod.exe", "Buns-Menu-v0.4.8.7.zip")) {
+foreach ($name in @("Victory-Hydra.exe", "Victory-NVIDIA.exe", "Victory-Drumroll.exe", "BunsMod.exe", "Buns-Menu-v0.5.4.zip")) {
     $path = Join-Path $ReleaseDir $name
     Write-Host ("   {0}  {1}" -f (Sha $path), $name)
 }
@@ -147,4 +147,4 @@ if (-not $NoInstall) {
         Write-Host ("   installed {0}  {1}" -f (Sha $path), $build.Folder)
     }
 }
-Write-Host "All four runtimes are staged from the same menu contract."
+Write-Host "Every build this tree can produce is staged from the same menu contract; Foxhound stays on its installed build."

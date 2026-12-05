@@ -46,11 +46,20 @@ use victory_mods::menu::{self, Kind, Line};
 
 const CLASS_NAME: &str = "BunsMenuOverlay";
 
+/// Set by [`install_darner`]: this process is Darner. It decides the
+/// Darner-only behaviours that remain (F8 instead of F1, Darner's own quality
+/// tree), authoritatively, so a renamed `darner.exe` or a launcher that forgot
+/// `BUNS_MENU_DARNER` is still treated as Darner. The feature ticks themselves
+/// no longer depend on it: the overlay is the present-thread host for every
+/// build that installs it (see `tick`).
+static DARNER_HOST: AtomicBool = AtomicBool::new(false);
+
 /// Whether this overlay is running inside Darner. Darner keeps its own F1
 /// settings menu and its own quality tree, so only F8 opens the Buns panel and
 /// the Victory quality page is left out.
 fn darner_build() -> bool {
-    std::env::var_os("BUNS_MENU_DARNER").is_some()
+    DARNER_HOST.load(Ordering::Relaxed)
+        || std::env::var_os("BUNS_MENU_DARNER").is_some()
         || std::env::current_exe().ok().is_some_and(|exe| {
             exe.file_name()
                 .and_then(|name| name.to_str())
@@ -110,6 +119,16 @@ fn colourref(rgb: [u8; 3]) -> u32 {
     u32::from(rgb[0]) | (u32::from(rgb[1]) << 8) | (u32::from(rgb[2]) << 16)
 }
 
+/// [`install`] for the Darner host: marks this process as Darner's, so its
+/// F1/quality path behaves like Darner even when the exe or environment does
+/// not say so. The feature ticks no longer depend on this marker; they run for
+/// every build that installs the overlay. Call this instead of a plain
+/// [`install`] from Darner's `run.rs`.
+pub fn install_darner(image_base: usize) {
+    DARNER_HOST.store(true, Ordering::Release);
+    install(image_base);
+}
+
 /// Installs the menu in this process and starts its window thread. Safe to
 /// call once, after the title is mapped and before its code runs.
 pub fn install(image_base: usize) {
@@ -146,7 +165,10 @@ pub fn install(image_base: usize) {
     let _ = std::thread::Builder::new()
         .name("buns-overlay".to_owned())
         .spawn(run_window);
-    tracing::info!("buns overlay: menu installed over this runtime");
+    tracing::info!(
+        darner = darner_build(),
+        "buns overlay: menu installed over this runtime"
+    );
 }
 
 /// `SizeOfImage` from the mapped title's own PE headers, so the script VM
@@ -555,23 +577,14 @@ unsafe fn tick(hwnd: HWND) {
     // Hydra starts these in `victory-gpu/src/mods.rs`; this panel thread is
     // the fork's per-frame host, so start the mod hotkeys here: F5 god,
     // F6 no-clip and F12 waypoint teleport.
-    victory_mods::pedpool::auto();
-    // The Victory forks already run the feature ticks in
-    // `victory-gpu/src/mods.rs`. Darner has no such host, so this timer is
-    // its only present-thread host: without these ticks the menu's Action
-    // flags are never consumed and script-thread features (spawn, money,
-    // weapons, weather, wardrobe) queue forever. Matches the Hydra/Victory
-    // per-frame set; the forks keep their single call site.
-    if darner_build() {
-        victory_mods::vehicles::tick();
-        victory_mods::wardrobe::tick();
-        victory_mods::weapons::tick();
-        victory_mods::weather::tick();
-        victory_mods::money::tick();
-        victory_mods::selfdrive::tick();
-    }
-    victory_mods::extras::tick();
-    victory_mods::test_all::tick();
+    // This timer is the present-thread host for every build that installs
+    // the overlay. Hydra never does: its `victory-gpu/src/mods.rs` runs the
+    // same set from its own present. The Victory forks have no such file and
+    // Darner has no such host, so without these ticks their Action flags are
+    // never consumed and every script-thread feature (spawn, money, weapons,
+    // repair, weather, wardrobe) queues forever. One shared list in
+    // `victory_mods::tick_all` keeps the two hosts from drifting apart.
+    victory_mods::tick_all();
     quality::tick();
     let mut key = None;
     let panel_open = victory_mods::menu::global().open;
@@ -621,6 +634,18 @@ unsafe fn tick(hwnd: HWND) {
 
     victory_mods::menu::refresh_readouts();
 
+    let open = menu::global().open;
+    // Mouse-look lock and the keyboard/mouse stand-in: the same service in
+    // every runtime, run once a frame where the desktop is already read.
+    // Darner included: its native capture clips alongside (same rect), while
+    // the shared sample drives the right stick the native hook starves. This
+    // runs before the notification's early return: a toast must not freeze
+    // the camera for its whole lifetime or leave the cursor clipped.
+    {
+        let game = game_window();
+        victory_mods::kbm::poll((!game.is_null()).then_some(game), open);
+    }
+
     // Hydra's notification box: the mod hotkeys and script thread raise
     // it, and it is drawn over the panel or the FPS box.
     if let Some(text) = victory_mods::pedpool::toast() {
@@ -636,15 +661,6 @@ unsafe fn tick(hwnd: HWND) {
         }
     });
 
-    let open = menu::global().open;
-    // Mouse-look lock and the keyboard/mouse stand-in: the same service in
-    // every runtime, run once a frame where the desktop is already read.
-    // Darner included: its native capture clips alongside (same rect), while
-    // the shared sample drives the right stick the native hook starves.
-    {
-        let game = game_window();
-        victory_mods::kbm::poll((!game.is_null()).then_some(game), open);
-    }
     if !open {
         with_pointer(|pointer| pointer.reset());
         if fps_box_wanted(open) {
