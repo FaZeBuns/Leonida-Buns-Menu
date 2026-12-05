@@ -54,6 +54,11 @@ const CLASS_NAME: &str = "BunsMenuOverlay";
 /// build that installs it (see `tick`).
 static DARNER_HOST: AtomicBool = AtomicBool::new(false);
 
+/// Set by [`install_larp`]. Larp has its own complete F10 settings tree and
+/// native keyboard/mouse path, so the Victory quality page is left out; the
+/// Buns panel adds only the shared feature pages.
+static LARP_HOST: AtomicBool = AtomicBool::new(false);
+
 /// Whether this overlay is running inside Darner. Darner keeps its own F1
 /// settings menu and its own quality tree, so only F8 opens the Buns panel and
 /// the Victory quality page is left out.
@@ -126,7 +131,43 @@ fn colourref(rgb: [u8; 3]) -> u32 {
 /// [`install`] from Darner's `run.rs`.
 pub fn install_darner(image_base: usize) {
     DARNER_HOST.store(true, Ordering::Release);
+    // One input path only. Darner's native keyboard/mouse and the shared
+    // keyboard-to-pad sample both owned the same keys, so a key could fire
+    // twice. Force Darner's pad-only view and feed it the one shared Hydra
+    // pad. The launcher sets these too; this covers a direct darner.exe run.
+    // Explicit user choices still win.
+    unsafe {
+        if std::env::var_os("DARNER_MNK").is_none() {
+            std::env::set_var("DARNER_MNK", "1");
+        }
+        if std::env::var_os("DARNER_CONTROLS").is_none() {
+            std::env::set_var("DARNER_CONTROLS", "gamepad");
+        }
+        if std::env::var_os("DARNER_NATIVE_MOUSE").is_none() {
+            std::env::set_var("DARNER_NATIVE_MOUSE", "0");
+        }
+    }
     install(image_base);
+}
+
+/// [`install`] for Larp: marks the host so the Victory quality page is left
+/// out (Larp's F10 tree owns quality), while the shared feature pages and the
+/// script VM still install.
+pub fn install_larp(image_base: usize) {
+    LARP_HOST.store(true, Ordering::Release);
+    install(image_base);
+}
+
+/// Whether this overlay is running inside Larp. Larp's own F10 settings tree
+/// covers quality and output, so the Buns quality page would be a dead page.
+fn larp_build() -> bool {
+    LARP_HOST.load(Ordering::Relaxed)
+        || std::env::var_os("BUNS_MENU_LARP").is_some()
+        || std::env::current_exe().ok().is_some_and(|exe| {
+            exe.file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.eq_ignore_ascii_case("larp.exe"))
+        })
 }
 
 /// Installs the menu in this process and starts its window thread. Safe to
@@ -158,7 +199,11 @@ pub fn install(image_base: usize) {
     // merges). Darner's native raw-input capture clips too, but on its own
     // the cursor locks while the camera never moves (prologue-gated hook,
     // menu-gated deltas); the shared sample is what moves it, as on Hydra.
-    victory_mods::kbm::install();
+    // Larp already has a complete native keyboard/mouse path (Raw Input and
+    // `controls.ini`); adding this one would feed the same keys twice.
+    if !larp_build() {
+        victory_mods::kbm::install();
+    }
     if std::env::var_os("BUNS_MENU_START_OPEN").is_some() {
         victory_mods::menu::global().open = true;
     }
@@ -167,6 +212,7 @@ pub fn install(image_base: usize) {
         .spawn(run_window);
     tracing::info!(
         darner = darner_build(),
+        larp = larp_build(),
         "buns overlay: menu installed over this runtime"
     );
 }
@@ -641,7 +687,7 @@ unsafe fn tick(hwnd: HWND) {
     // the shared sample drives the right stick the native hook starves. This
     // runs before the notification's early return: a toast must not freeze
     // the camera for its whole lifetime or leave the cursor clipped.
-    {
+    if !larp_build() {
         let game = game_window();
         victory_mods::kbm::poll((!game.is_null()).then_some(game), open);
     }

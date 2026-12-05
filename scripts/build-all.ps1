@@ -26,10 +26,12 @@ param(
 
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
+$version = (Select-String -Path (Join-Path $root "crates/victory-mods/src/menu.rs") -Pattern 'pub const VERSION: &str = "([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+if (-not $version) { throw "could not read the menu version" }
 $project = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $PSScriptRoot))
 if (-not $Dist) { $Dist = Join-Path $project ".data/dist-all" }
 elseif (-not [System.IO.Path]::IsPathRooted($Dist)) { $Dist = Join-Path $root $Dist }
-if (-not $ReleaseDir) { $ReleaseDir = Join-Path $project ".data/release-4.8.7" }
+if (-not $ReleaseDir) { $ReleaseDir = Join-Path $project ".data/release-$version" }
 if (-not $Runtime) { $Runtime = Join-Path $env:LOCALAPPDATA "LeonidaBuns/runtime/builds" }
 if (-not $Work) {
     $temp = $env:RUNNER_TEMP
@@ -40,8 +42,13 @@ if (-not $Work) {
 $builds = @(
     @{ Name = "Hydra"; Asset = "Victory-Hydra.exe"; Folder = "hydra" },
     @{ Name = "NVIDIA"; Asset = "Victory-NVIDIA.exe"; Folder = "nvidia" },
-    @{ Name = "Drumroll"; Asset = "Victory-Drumroll.exe"; Folder = "drumroll" }
+    @{ Name = "Drumroll"; Asset = "Victory-Drumroll.exe"; Folder = "drumroll" },
+    @{ Name = "Darner"; Asset = "Victory-Darner.exe"; Folder = "darner" },
+    @{ Name = "Larp"; Asset = "Victory-Larp.zip"; Folder = "larp"; Package = $true }
 )
+if ($SkipForks) {
+    $builds = @($builds | Where-Object { $_.Name -eq "Hydra" })
+}
 
 New-Item -ItemType Directory -Force $Dist | Out-Null
 New-Item -ItemType Directory -Force $ReleaseDir | Out-Null
@@ -55,15 +62,15 @@ function Sha([string]$Path) {
 
 Push-Location $root
 try {
-    # The shared contract: the same menu crate is linked into all four, so one
-    # run of these tests is the parity check for every runtime.
-    Step "the shared menu contract (all four runtimes link it)"
+    # The shared contract: the same menu crate is linked into every runtime,
+    # so one run of these tests is the parity check for all of them.
+    Step "the shared menu contract (every runtime links it)"
     cargo test -p victory-mods parity
     if ($LASTEXITCODE -ne 0) { throw "the menu parity contract failed" }
     cargo test -p victory-mods kbm
     if ($LASTEXITCODE -ne 0) { throw "the shared input services failed" }
 
-    Step "the launcher knows its four builds"
+    Step "the launcher knows its six builds"
     cargo test -p leonida-launcher
     if ($LASTEXITCODE -ne 0) { throw "the launcher tests failed" }
 
@@ -92,9 +99,17 @@ if (-not $SkipForks) {
     Step "the two forks: build-hybrids.ps1 (clone, patch, test, build)"
     & (Join-Path $PSScriptRoot "build-hybrids.ps1") -Dist $Dist -Work $Work
     if ($LASTEXITCODE -ne 0) { throw "a fork did not build" }
+
+    Step "Darner: build-darner.ps1 (clone, patch, build)"
+    & (Join-Path $PSScriptRoot "build-darner.ps1") -Dist $Dist -Work (Join-Path $Work "darner")
+    if ($LASTEXITCODE -ne 0) { throw "Darner did not build" }
+
+    Step "Larp: build-larp.ps1 (clone, patch, build, package)"
+    & (Join-Path $PSScriptRoot "build-larp.ps1") -Dist $Dist -Work (Join-Path $Work "larp") -Package
+    if ($LASTEXITCODE -ne 0) { throw "Larp did not build" }
 }
 else {
-    Step "the two forks: skipped, staging what is in $Dist"
+    Step "the forks, Darner and Larp: skipped, staging what is in $Dist"
 }
 
 foreach ($build in $builds) {
@@ -104,18 +119,25 @@ foreach ($build in $builds) {
         throw "$($build.Name): $from is missing"
     }
     Copy-Item $from (Join-Path $ReleaseDir $build.Asset) -Force
+    if ($build.Package) {
+        Write-Host "   staged $($build.Asset); the launcher installs its complete package"
+        continue
+    }
     if (-not $NoInstall) {
         $folder = Join-Path $Runtime $build.Folder
         New-Item -ItemType Directory -Force $folder | Out-Null
-        Copy-Item $from (Join-Path $folder "victory.exe") -Force
+        $exeName = if ($build.Name -eq "Darner") { "darner.exe" } else { "victory.exe" }
+        Copy-Item $from (Join-Path $folder $exeName) -Force
     }
     Write-Host "   staged $($build.Asset) and $(if ($NoInstall) { 'not installed' } else { "installed to builds/$($build.Folder)" })"
 }
 
 Step "the release zip"
-$zip = Join-Path $ReleaseDir "Buns-Menu-v0.5.4.zip"
-$names = @("BunsMod.exe", "D3D12Core.dll", "Victory-Hydra.exe",
-           "Victory-NVIDIA.exe", "Victory-Drumroll.exe")
+    $zip = Join-Path $ReleaseDir "Buns-Menu-v$version.zip"
+$names = @("BunsMod.exe", "D3D12Core.dll", "Victory-Hydra.exe")
+if (-not $SkipForks) {
+    $names += @("Victory-NVIDIA.exe", "Victory-Drumroll.exe", "Victory-Darner.exe", "Victory-Larp.zip")
+}
 if (Test-Path (Join-Path $ReleaseDir "D3D12-LICENSE.txt")) {
     $names += "D3D12-LICENSE.txt"
 }
@@ -137,9 +159,16 @@ if ((Get-Item $zip).LastWriteTimeUtc -lt $fresh) { throw "the zip is older than 
 Write-Host ("   zip {0} bytes" -f (Get-Item $zip).Length)
 
 Step "what shipped"
-foreach ($name in @("Victory-Hydra.exe", "Victory-NVIDIA.exe", "Victory-Drumroll.exe", "BunsMod.exe", "Buns-Menu-v0.5.4.zip")) {
+$shipped = @("Victory-Hydra.exe")
+if (-not $SkipForks) {
+    $shipped += @("Victory-NVIDIA.exe", "Victory-Drumroll.exe", "Victory-Darner.exe", "Victory-Larp.zip")
+}
+$shipped += @("BunsMod.exe", "Buns-Menu-v$version.zip")
+foreach ($name in $shipped) {
     $path = Join-Path $ReleaseDir $name
-    Write-Host ("   {0}  {1}" -f (Sha $path), $name)
+    if (Test-Path $path) {
+        Write-Host ("   {0}  {1}" -f (Sha $path), $name)
+    }
 }
 if (-not $NoInstall) {
     foreach ($build in $builds) {

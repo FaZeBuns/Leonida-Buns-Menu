@@ -134,6 +134,32 @@ impl LauncherApp {
         app
     }
 
+    /// Whether this release genuinely has no build for the selected runtime.
+    /// `latest` is the offline fallback route, which cannot list assets; only
+    /// Foxhound is known to have no build there.
+    fn release_lacks_build(&self, release: &Release) -> bool {
+        !github::has_asset(release, self.build.asset())
+            && (release.tag != "latest" || self.build == Build::Foxhound)
+    }
+
+    /// The one wording for a release that does not carry the selected build.
+    fn unavailable_status(&self, tag: &str) -> String {
+        if self.runtime_ready {
+            format!(
+                "{} has no {} build; installed {} stays playable.",
+                tag,
+                self.build.label(),
+                self.installed_version.as_deref().unwrap_or("build")
+            )
+        } else {
+            format!(
+                "{} has no {} build yet. Nothing was downloaded.",
+                tag,
+                self.build.label()
+            )
+        }
+    }
+
     fn base_phase(&self) -> Phase {
         if !self.runtime_ready || !self.d3d12_ready {
             Phase::Setup
@@ -146,7 +172,8 @@ impl LauncherApp {
 
     fn refresh(&mut self) {
         self.runtime_ready = self.paths.build_ready(self.build);
-        self.d3d12_ready = !self.build.needs_d3d12() || self.paths.build_d3d12(self.build).is_file();
+        self.d3d12_ready =
+            !self.build.needs_d3d12() || self.paths.build_d3d12(self.build).is_file();
         self.game_ready = self.game_dir.as_deref().is_some_and(Paths::is_game_dir);
         self.installed_version = self.paths.installed_version_for(self.build);
     }
@@ -158,7 +185,8 @@ impl LauncherApp {
                     self.phase = Phase::Installing;
                     self.progress = None;
                     self.status_error = false;
-                    self.status = format!("Updating the launcher to {tag}; it will restart itself...");
+                    self.status =
+                        format!("Updating the launcher to {tag}; it will restart itself...");
                 }
                 Msg::LauncherFailed(error) => {
                     self.launcher_note = Some(format!("Launcher update failed: {error}"));
@@ -166,7 +194,9 @@ impl LauncherApp {
                 Msg::Checked(Ok(release)) => {
                     let launcher_note = self.launcher_note.take();
                     self.release = Some(release.clone());
+                    let offered = github::has_asset(&release, self.build.asset());
                     if self.runtime_ready
+                        && offered
                         && github::is_newer(&release.tag, self.installed_version.as_deref())
                     {
                         self.start_install(release, true);
@@ -175,7 +205,10 @@ impl LauncherApp {
                         self.start_install(release, false);
                     } else {
                         self.phase = self.base_phase();
-                        self.status = if self.runtime_ready && self.game_ready {
+                        self.status_error = false;
+                        self.status = if self.release_lacks_build(&release) {
+                            self.unavailable_status(&release.tag)
+                        } else if self.runtime_ready && self.game_ready {
                             "Up to date. Press Play when you are ready.".to_owned()
                         } else if self.runtime_ready {
                             "Runtime ready. Choose the folder containing the game.".to_owned()
@@ -185,7 +218,6 @@ impl LauncherApp {
                                 release.tag
                             )
                         };
-                        self.status_error = false;
                     }
                     if let Some(note) = launcher_note {
                         self.status = format!("{note}. {}", self.status);
@@ -276,6 +308,16 @@ impl LauncherApp {
             return;
         }
         let build = self.build;
+        if self.release_lacks_build(&release) {
+            // Foxhound has no build in current releases. Do not start a
+            // download that can only 404; keep the installed build playable.
+            self.phase = self.base_phase();
+            self.progress = None;
+            self.pending_setup = false;
+            self.status_error = false;
+            self.status = self.unavailable_status(&release.tag);
+            return;
+        }
         self.phase = Phase::Installing;
         self.progress = Some(("Starting...".to_owned(), 0.0));
         self.status = if automatic {
@@ -361,7 +403,10 @@ impl LauncherApp {
             }
             Err(error) => {
                 self.status_error = true;
-                self.status = format!("{} selected, but the choice could not be saved: {error}", build.label());
+                self.status = format!(
+                    "{} selected, but the choice could not be saved: {error}",
+                    build.label()
+                );
             }
         }
     }
@@ -454,11 +499,32 @@ impl LauncherApp {
                 },
             );
         }
+        if let Some(release) = &self.release {
+            if self.release_lacks_build(release) {
+                return if self.runtime_ready {
+                    (
+                        format!("{} INSTALLED", self.build.label().to_uppercase()),
+                        AMBER,
+                        self.unavailable_status(&release.tag),
+                    )
+                } else {
+                    (
+                        "NOT AVAILABLE".to_owned(),
+                        AMBER,
+                        self.unavailable_status(&release.tag),
+                    )
+                };
+            }
+        }
         if !self.runtime_ready {
             return (
                 format!("{} NOT INSTALLED", self.build.label()),
                 AMBER,
-                format!("Selected build: {} ({})", self.build.label(), self.build.asset()),
+                format!(
+                    "Selected build: {} ({})",
+                    self.build.label(),
+                    self.build.asset()
+                ),
             );
         }
         if let Some(release) = &self.release {
@@ -800,7 +866,11 @@ impl LauncherApp {
                 if game_ready { GREEN } else { AMBER },
             ),
             (
-                if build.needs_d3d12() { "DirectX 12" } else { "Translator" },
+                if build.needs_d3d12() {
+                    "DirectX 12"
+                } else {
+                    "Translator"
+                },
                 if !build.needs_d3d12() {
                     "BUNDLED"
                 } else if d3d12_ready {

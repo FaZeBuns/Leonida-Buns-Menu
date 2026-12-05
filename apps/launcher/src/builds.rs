@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 /// runtime; the Victory forks are rebuilt with `victory-mods` and the Buns
 /// overlay in place of their own in-game panel. Darner is tyr0nsur's
 /// translator runtime with the same Buns overlay (F8; its own F1 menu and
-/// `%LOCALAPPDATA%\darner` settings stay where they are).
+/// `%LOCALAPPDATA%\darner` settings stay where they are). Larp is the
+/// `gamingwithhomie/larp` fork of the same Victory layer; it ships as a
+/// complete package (its own shader replacements, DLSS and FSR), so its
+/// release asset is a zip rather than a single executable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Build {
@@ -16,15 +19,17 @@ pub enum Build {
     Nvidia,
     Drumroll,
     Darner,
+    Larp,
 }
 
 impl Build {
-    pub const ALL: [Build; 5] = [
+    pub const ALL: [Build; 6] = [
         Build::Hydra,
         Build::Foxhound,
         Build::Nvidia,
         Build::Drumroll,
         Build::Darner,
+        Build::Larp,
     ];
 
     /// Folder and config name.
@@ -35,6 +40,7 @@ impl Build {
             Build::Nvidia => "nvidia",
             Build::Drumroll => "drumroll",
             Build::Darner => "darner",
+            Build::Larp => "larp",
         }
     }
 
@@ -46,6 +52,7 @@ impl Build {
             Build::Nvidia => "VIctory-NVIDIA",
             Build::Drumroll => "VIctory-Drumroll",
             Build::Darner => "Darner",
+            Build::Larp => "LARP",
         }
     }
 
@@ -57,6 +64,7 @@ impl Build {
             Build::Nvidia => "Victory-NVIDIA.exe",
             Build::Drumroll => "Victory-Drumroll.exe",
             Build::Darner => "Victory-Darner.exe",
+            Build::Larp => "Victory-Larp.zip",
         }
     }
 
@@ -64,6 +72,7 @@ impl Build {
     pub const fn exe_name(self) -> &'static str {
         match self {
             Build::Darner => "darner.exe",
+            Build::Larp => "bin/larp.exe",
             _ => "victory.exe",
         }
     }
@@ -72,6 +81,7 @@ impl Build {
     pub const fn repo(self) -> &'static str {
         match self {
             Build::Darner => "tyr0nsur/Darner",
+            Build::Larp => "gamingwithhomie/larp",
             _ => "FaZeBuns/Leonida-Buns-Menu",
         }
     }
@@ -84,13 +94,17 @@ impl Build {
             Build::Nvidia => "VIctory-NVIDIA with the Buns menu.",
             Build::Drumroll => "Drumroll (shared memory) with the Buns menu.",
             Build::Darner => "tyr0nsur's translator runtime, with its own F1 settings.",
+            Build::Larp => "gamingwithhomie/larp with the Buns menu and native F10 settings.",
         }
     }
 
     /// Whether this build is a Victory runtime (and so uses the Agility SDK,
     /// the Buns menu and the shared launch profile).
     pub const fn is_victory(self) -> bool {
-        !matches!(self, Build::Darner)
+        matches!(
+            self,
+            Build::Hydra | Build::Foxhound | Build::Nvidia | Build::Drumroll
+        )
     }
 
     /// Whether the build needs `D3D12Core.dll` beside it. Darner carries its
@@ -121,7 +135,10 @@ mod tests {
         struct Config {
             build: Build,
         }
-        let text = toml::to_string(&Config { build: Build::Nvidia }).unwrap();
+        let text = toml::to_string(&Config {
+            build: Build::Nvidia,
+        })
+        .unwrap();
         assert_eq!(text.trim(), "build = \"nvidia\"");
         let parsed: Config = toml::from_str("build = \"drumroll\"").unwrap();
         assert_eq!(parsed.build, Build::Drumroll);
@@ -130,11 +147,14 @@ mod tests {
     }
 
     #[test]
-    fn the_selector_lists_darner_beside_the_victory_builds() {
-        assert_eq!(Build::ALL.len(), 5);
-        assert_eq!(Build::ALL.last().copied(), Some(Build::Darner));
+    fn the_selector_lists_every_build_once() {
+        assert_eq!(Build::ALL.len(), 6);
+        assert_eq!(Build::ALL.last().copied(), Some(Build::Larp));
+        assert!(Build::ALL.contains(&Build::Darner));
         assert_eq!(Build::Darner.label(), "Darner");
         assert_eq!(Build::Darner.asset(), "Victory-Darner.exe");
+        assert_eq!(Build::Larp.label(), "LARP");
+        assert_eq!(Build::Larp.asset(), "Victory-Larp.zip");
         let labels: std::collections::BTreeSet<_> =
             Build::ALL.iter().map(|build| build.label()).collect();
         assert_eq!(labels.len(), Build::ALL.len());
@@ -147,5 +167,14 @@ mod tests {
         assert_eq!(Build::Darner.repo(), "tyr0nsur/Darner");
         assert_eq!(Build::Darner.exe_name(), "darner.exe");
         assert!(Build::Hydra.needs_d3d12());
+    }
+
+    #[test]
+    fn larp_installs_its_own_complete_package() {
+        assert!(!Build::Larp.is_victory());
+        assert!(!Build::Larp.needs_d3d12());
+        assert_eq!(Build::Larp.repo(), "gamingwithhomie/larp");
+        assert_eq!(Build::Larp.exe_name(), "bin/larp.exe");
+        assert_eq!(Build::Larp.asset(), "Victory-Larp.zip");
     }
 }

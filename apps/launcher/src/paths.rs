@@ -12,7 +12,6 @@ use serde::{Deserialize, Serialize};
 use crate::builds::Build;
 
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
-pub const RUNTIME_EXE: &str = "victory.exe";
 pub const D3D12_DLL: &str = "D3D12Core.dll";
 
 #[derive(Debug, Clone)]
@@ -96,7 +95,9 @@ impl Paths {
     /// exist yet, so the first run starts with the same quality defaults the
     /// launcher passes in the environment. Existing choices are never touched.
     pub fn seed_build_settings(&self, build: Build, profile: &[(&str, &str)]) -> Result<()> {
-        if build == Build::Darner {
+        // Darner and Larp own their settings (their own F1/F10 trees); the
+        // Victory quality file would be a dead file for both.
+        if matches!(build, Build::Darner | Build::Larp) {
             return Ok(());
         }
         let path = self.build_settings_path(build);
@@ -104,7 +105,8 @@ impl Paths {
             return Ok(());
         }
         self.ensure_build_dir(build)?;
-        let mut text = String::from("# saved by the Buns launcher; the in-game menu rewrites this\r\n");
+        let mut text =
+            String::from("# saved by the Buns launcher; the in-game menu rewrites this\r\n");
         for (name, value) in profile {
             text.push_str(&format!("{name}={value}\r\n"));
         }
@@ -121,6 +123,9 @@ impl Paths {
     }
 
     pub fn build_ready(&self, build: Build) -> bool {
+        if build == Build::Larp {
+            return larp_package_complete_at(&self.build_dir(build));
+        }
         self.build_exe(build).is_file()
             && (!build.needs_d3d12() || self.build_d3d12(build).is_file())
     }
@@ -167,13 +172,11 @@ impl Paths {
 
     /// The configured folder, even if it no longer contains the game.
     pub fn configured_game_dir(&self) -> Option<PathBuf> {
-        self.load_config()
-            .game_dir
-            .or_else(|| {
-                std::env::var_os("VICTORY_GAME_DIR")
-                    .filter(|v| !v.is_empty())
-                    .map(PathBuf::from)
-            })
+        self.load_config().game_dir.or_else(|| {
+            std::env::var_os("VICTORY_GAME_DIR")
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from)
+        })
     }
 
     pub fn is_game_dir(dir: &Path) -> bool {
@@ -274,6 +277,27 @@ impl Paths {
     }
 }
 
+/// Whether `dir` is a complete Larp package, not a bare exe or a half-written
+/// extraction. The launcher and the installer both use this one definition.
+pub(crate) fn larp_package_complete_at(dir: &Path) -> bool {
+    let bin = dir.join("bin");
+    is_pe_file(&bin.join("larp.exe"))
+        && dir.join("options.ini").is_file()
+        && bin.join("shader-replace").is_dir()
+        && bin.join("dlss").is_dir()
+        && bin.join("fsr").is_dir()
+        && bin.join("D3D12").join(D3D12_DLL).is_file()
+}
+
+fn is_pe_file(path: &Path) -> bool {
+    use std::io::Read as _;
+    let Ok(mut file) = std::fs::File::open(path) else {
+        return false;
+    };
+    let mut magic = [0u8; 2];
+    file.read_exact(&mut magic).is_ok() && &magic == b"MZ"
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -282,12 +306,8 @@ mod tests {
     fn config_round_trips_without_extra_fields() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        paths
-            .save_game_dir(Path::new(r"D:\Games\My Dump"))
-            .unwrap();
-        paths
-            .set_installed_version(Build::Hydra, "v0.1.0")
-            .unwrap();
+        paths.save_game_dir(Path::new(r"D:\Games\My Dump")).unwrap();
+        paths.set_installed_version(Build::Hydra, "v0.1.0").unwrap();
         let parsed = paths.load_config();
         assert_eq!(
             parsed.game_dir.as_deref(),
@@ -315,10 +335,7 @@ mod tests {
             paths.installed_version_for(Build::Hydra).as_deref(),
             Some("v0.4.8.5")
         );
-        assert_eq!(
-            paths.installed_version_for(Build::Nvidia),
-            None
-        );
+        assert_eq!(paths.installed_version_for(Build::Nvidia), None);
     }
 
     #[test]
@@ -370,10 +387,9 @@ mod tests {
         paths
             .seed_build_settings(Build::Foxhound, &profile)
             .unwrap();
-        paths
-            .seed_build_settings(Build::Nvidia, &profile)
-            .unwrap();
+        paths.seed_build_settings(Build::Nvidia, &profile).unwrap();
         paths.seed_build_settings(Build::Darner, &profile).unwrap();
+        paths.seed_build_settings(Build::Larp, &profile).unwrap();
 
         let foxhound = paths.build_settings_path(Build::Foxhound);
         let nvidia = paths.build_settings_path(Build::Nvidia);
@@ -388,13 +404,27 @@ mod tests {
         // Darner owns its %LOCALAPPDATA%\darner settings; the launcher must
         // not write a Victory settings file for it.
         assert!(!paths.build_settings_path(Build::Darner).is_file());
+        assert!(!paths.build_settings_path(Build::Larp).is_file());
+    }
+
+    #[test]
+    fn larp_uses_its_package_binary() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        assert_eq!(
+            paths.build_exe(Build::Larp),
+            dir.path().join("runtime/builds/larp/bin/larp.exe")
+        );
+        assert!(!paths.build_ready(Build::Larp));
     }
 
     #[test]
     fn runtime_config_has_the_shape_victory_reads() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path());
-        paths.write_victory_toml(Path::new(r"D:\Games\My Dump")).unwrap();
+        paths
+            .write_victory_toml(Path::new(r"D:\Games\My Dump"))
+            .unwrap();
         let text = std::fs::read_to_string(paths.runtime_dir().join("victory.toml")).unwrap();
         let value: toml::Value = toml::from_str(&text).unwrap();
         assert_eq!(

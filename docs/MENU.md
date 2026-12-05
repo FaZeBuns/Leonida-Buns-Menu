@@ -46,9 +46,9 @@ through any number of files, then choose **Import selected config** or
 | **LB + RB** | Open / close the panel |
 
 With keyboard-to-pad enabled (`VICTORY_KBM_GTA=1`, set by the launcher and
-Hydra scripts), the **backtick / tilde** key, **F2**, or the **Windows key**
-locks mouse look to the right stick. Press it again, or press **Esc**/**P**, to
-unlock. The Windows key will not open Start while the game is focused. Opening
+Hydra scripts), the **backtick / tilde** key or the **Windows key** locks mouse
+look to the right stick. Press it again, or press **Esc**/**P**, to unlock.
+(F2 is TEST ALL now.) The Windows key will not open Start while the game is focused. Opening
 the menu keeps the current mouse-lock state.
 
 ## World hotkeys

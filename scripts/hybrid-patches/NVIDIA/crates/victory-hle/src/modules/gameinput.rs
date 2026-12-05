@@ -4158,6 +4158,14 @@ mod host {
             if victory_mods::menu::captures_input() {
                 return Vec::new();
             }
+            // The launcher gives the shared keyboard/mouse table sole ownership
+            // of the keyboard so a key cannot fire both native input and the
+            // synthetic pad.
+            if std::env::var_os("VICTORY_INPUT_OWNER").as_deref()
+                == Some(std::ffi::OsStr::new("kbm"))
+            {
+                return Vec::new();
+            }
             // The F1 settings menu takes the keyboard while it is shown.
             if matches!(controls(), Controls::Gamepad | Controls::DualSense)
                 || victory_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed)

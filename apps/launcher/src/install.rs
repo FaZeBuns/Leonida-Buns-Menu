@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
+use zip::ZipArchive;
 
 use crate::builds::Build;
 use crate::github::{self, Release};
@@ -101,6 +102,20 @@ pub fn install_release(
 ) -> Result<()> {
     paths.ensure_build_dir(build)?;
     progress("Runtime", 0.0);
+    if build == Build::Larp {
+        // Larp is a complete runtime folder, not a bare exe: the package has
+        // its shader replacements, DLSS/FSR loaders and D3D12 support beside the exe.
+        // Extract our packed copy into its own build folder, replacing only
+        // package files (cache/ and data/ live alongside and are kept).
+        let archive = paths.build_dir(build).join("Victory-Larp.zip");
+        if !copy_staged(build.asset(), &archive, "Runtime", progress)? {
+            download_asset(agent, release, build.asset(), &archive, "Runtime", progress)?;
+        }
+        install_larp_package(&archive, paths, build, progress)?;
+        let _ = std::fs::remove_file(&archive);
+        progress("Runtime", 1.0);
+        return Ok(());
+    }
     if build == Build::Darner {
         if !copy_staged(build.asset(), &paths.build_exe(build), "Runtime", progress)? {
             // The release carries the renamed copy (`Victory-Darner.exe`) with
@@ -147,7 +162,7 @@ pub fn install_release(
     Ok(())
 }
 
-/// A runtime shipped beside the launcher (the release zip carries all four).
+/// A runtime shipped beside the launcher (the release zip carries all six).
 /// Copying it keeps a package install offline; without one the asset comes
 /// from the GitHub release as before.
 fn copy_staged(
@@ -188,8 +203,11 @@ fn copy_staged_from(
             destination.display()
         )
     })?;
-    if !looks_like_pe(destination)? {
-        bail!("{} is not a Windows executable; the package is broken", asset_name);
+    if !is_zip(destination) && !looks_like_pe(destination)? {
+        bail!(
+            "{} is not a Windows executable; the package is broken",
+            asset_name
+        );
     }
     progress(stage, 1.0);
     Ok(true)
@@ -203,6 +221,15 @@ fn download_asset(
     stage: &'static str,
     progress: Progress<'_>,
 ) -> Result<()> {
+    let unavailable = !github::has_asset(release, asset_name)
+        && (release.tag != "latest" || asset_name == "Victory-Foxhound.exe");
+    if unavailable {
+        bail!(
+            "{} is not included in {}; the installed build stays playable",
+            asset_name,
+            release.tag
+        );
+    }
     let url = github::asset_url(release, asset_name);
     download_url(agent, &url, asset_name, destination, stage, progress)
 }
@@ -256,7 +283,7 @@ fn download_url(
     file.flush().context("flushing the download")?;
     drop(file);
 
-    if written < 2 || !looks_like_pe(&temporary)? {
+    if written < 2 || (!is_zip(destination) && !looks_like_pe(&temporary)?) {
         let _ = std::fs::remove_file(&temporary);
         bail!("{asset_name} is not a Windows executable; the release is broken");
     }
@@ -297,6 +324,191 @@ fn temporary_path(destination: &Path) -> std::path::PathBuf {
         .and_then(|name| name.to_str())
         .unwrap_or("download");
     destination.with_file_name(format!("{name}.download"))
+}
+
+/// Installs a Larp package transactionally: extract beside the live package,
+/// validate it, move the live cache/data across, then swap whole directories.
+/// A locked exe or a full disk leaves the previous complete install in place.
+fn install_larp_package(
+    archive: &Path,
+    paths: &Paths,
+    build: Build,
+    progress: Progress<'_>,
+) -> Result<()> {
+    let root = paths.build_dir(build);
+    let staging = root.with_file_name(format!("{}.staging", build.id()));
+    let backup = root.with_file_name(format!("{}.previous", build.id()));
+    recover_larp_package(&root, &staging, &backup)?;
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).with_context(|| format!("creating {}", staging.display()))?;
+
+    if let Err(error) = extract_zip(archive, &staging, progress) {
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error);
+    }
+    if !crate::paths::larp_package_complete_at(&staging) {
+        let _ = std::fs::remove_dir_all(&staging);
+        bail!(
+            "{} did not contain a complete Larp runtime (bin/larp.exe, shader replacements, DLSS, FSR and D3D12); the installed build was left alone",
+            archive.display()
+        );
+    }
+
+    let had_root = root.exists();
+    let mut moved = Vec::new();
+    if had_root {
+        if backup.exists() {
+            let _ = std::fs::remove_dir_all(&backup);
+        }
+        // Move the live package aside as a whole first. If anything fails after
+        // this point, putting it back is enough to recover the old install.
+        if let Err(error) = std::fs::rename(&root, &backup) {
+            let _ = std::fs::remove_dir_all(&staging);
+            return Err(error).with_context(|| {
+                format!("replacing {} (close Larp if it is running)", root.display())
+            });
+        }
+
+        // Keep the player's own options and controls, not the package defaults.
+        for relative in ["options.ini", "controls.ini", "bin/controls.ini"] {
+            let old = backup.join(relative);
+            if !old.is_file() {
+                continue;
+            }
+            let new = staging.join(relative);
+            if let Some(parent) = new.parent() {
+                std::fs::create_dir_all(parent).ok();
+            }
+            if let Err(error) = std::fs::copy(&old, &new) {
+                let _ = std::fs::rename(&backup, &root);
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(error).with_context(|| format!("preserving {}", old.display()));
+            }
+        }
+
+        // Keep the player's shader cache and saves with the new package.
+        for name in ["cache", "data"] {
+            let from = backup.join(name);
+            if !from.exists() {
+                continue;
+            }
+            if let Err(error) = std::fs::rename(&from, staging.join(name)) {
+                restore_larp_moves(&staging, &backup, &moved);
+                let _ = std::fs::rename(&backup, &root);
+                let _ = std::fs::remove_dir_all(&staging);
+                return Err(error).with_context(|| format!("preserving {}", from.display()));
+            }
+            moved.push(name);
+        }
+    }
+
+    if let Err(error) = std::fs::rename(&staging, &root) {
+        if had_root {
+            restore_larp_moves(&staging, &backup, &moved);
+            let _ = std::fs::rename(&backup, &root);
+        }
+        let _ = std::fs::remove_dir_all(&staging);
+        return Err(error)
+            .with_context(|| format!("installing the Larp package into {}", root.display()));
+    }
+    if had_root {
+        let _ = std::fs::remove_dir_all(&backup);
+    }
+    progress("Installing", 1.0);
+    Ok(())
+}
+
+/// Puts moved cache/data back before the old package is restored.
+fn restore_larp_moves(staging: &Path, target: &Path, moved: &[&str]) {
+    for name in moved {
+        let _ = std::fs::rename(staging.join(name), target.join(name));
+    }
+}
+
+/// Repairs the small window where a crash can leave a complete package in
+/// `larp.previous` (or `larp.staging`) after the live directory was renamed.
+fn recover_larp_package(root: &Path, staging: &Path, backup: &Path) -> Result<()> {
+    if !root.exists() && backup.exists() {
+        std::fs::rename(backup, root).with_context(|| format!("restoring {}", root.display()))?;
+    } else if !root.exists() && staging.exists() && crate::paths::larp_package_complete_at(staging)
+    {
+        std::fs::rename(staging, root).with_context(|| format!("restoring {}", root.display()))?;
+    }
+    let Ok(root_ok) = std::fs::metadata(root).map(|meta| meta.is_dir()) else {
+        return Ok(());
+    };
+    if !root_ok {
+        return Ok(());
+    }
+    if !crate::paths::larp_package_complete_at(root)
+        && backup.exists()
+        && crate::paths::larp_package_complete_at(backup)
+    {
+        for name in ["cache", "data"] {
+            let from = root.join(name);
+            if from.exists() && !backup.join(name).exists() {
+                let _ = std::fs::rename(from, backup.join(name));
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
+        std::fs::rename(backup, root).with_context(|| format!("restoring {}", root.display()))?;
+    }
+    if crate::paths::larp_package_complete_at(root) {
+        for name in ["cache", "data"] {
+            if root.join(name).exists() {
+                continue;
+            }
+            for candidate in [staging, backup] {
+                let from = candidate.join(name);
+                if from.exists() {
+                    let _ = std::fs::rename(from, root.join(name));
+                    break;
+                }
+            }
+        }
+        let _ = std::fs::remove_dir_all(staging);
+        let _ = std::fs::remove_dir_all(backup);
+    }
+    Ok(())
+}
+
+/// Extracts a zip below `destination`, refusing entries that would escape it.
+fn extract_zip(archive: &Path, destination: &Path, progress: Progress<'_>) -> Result<()> {
+    let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
+    let mut zip = ZipArchive::new(file)
+        .with_context(|| format!("reading the zip package {}", archive.display()))?;
+    std::fs::create_dir_all(destination)
+        .with_context(|| format!("creating {}", destination.display()))?;
+    let total = zip.len().max(1);
+    for index in 0..zip.len() {
+        let mut entry = zip
+            .by_index(index)
+            .with_context(|| format!("reading entry {index} of {}", archive.display()))?;
+        let Some(relative) = entry.enclosed_name() else {
+            bail!("{} contains an unsafe path", archive.display());
+        };
+        let out = destination.join(relative);
+        if entry.is_dir() {
+            std::fs::create_dir_all(&out).with_context(|| format!("creating {}", out.display()))?;
+        } else {
+            if let Some(parent) = out.parent() {
+                std::fs::create_dir_all(parent)
+                    .with_context(|| format!("creating {}", parent.display()))?;
+            }
+            let mut target =
+                File::create(&out).with_context(|| format!("creating {}", out.display()))?;
+            std::io::copy(&mut entry, &mut target)
+                .with_context(|| format!("writing {}", out.display()))?;
+        }
+        progress("Extracting", (index + 1) as f32 / total as f32);
+    }
+    Ok(())
+}
+
+fn is_zip(path: &Path) -> bool {
+    path.extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("zip"))
 }
 
 fn looks_like_pe(path: &Path) -> Result<bool> {
@@ -361,6 +573,33 @@ pub fn launch(paths: &Paths, game_dir: &Path, build: Build) -> Result<()> {
     Ok(())
 }
 
+/// `options.ini` in the Larp package, as its own `launch.ps1` reads it:
+/// `frame_rate` is 30, 40 or 60 and `stream_budget` is `default` or MB.
+fn larp_options(dir: &Path) -> (u16, Option<u64>) {
+    let mut frame_rate = 60u16;
+    let mut stream_budget = None;
+    let Ok(text) = std::fs::read_to_string(dir.join("options.ini")) else {
+        return (frame_rate, stream_budget);
+    };
+    for line in text.lines() {
+        let line = line.split([';', '#']).next().unwrap_or_default().trim();
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        let value = value.trim();
+        match key.trim().to_ascii_lowercase().as_str() {
+            "frame_rate" if matches!(value, "30" | "40" | "60") => {
+                frame_rate = value.parse().unwrap_or(60);
+            }
+            "stream_budget" if value != "default" => {
+                stream_budget = value.parse::<u64>().ok().filter(|budget| *budget > 0);
+            }
+            _ => {}
+        }
+    }
+    (frame_rate, stream_budget)
+}
+
 /// The command the Play button runs. Series X is required for 1440p and 4K:
 /// the Series S profile's smaller graphics heap trips the title's startup
 /// assertion at those output sizes. `VICTORY_AUTO_A` advances the title's own
@@ -370,6 +609,56 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
     if !game.is_file() {
         bail!("{} was not found", game.display());
     }
+    if build == Build::Larp {
+        let dir = paths.build_dir(build);
+        let exe = paths.build_exe(build);
+        if !exe.is_file() {
+            bail!(
+                "Larp is not installed yet; press Setup to download {}",
+                build.asset()
+            );
+        }
+        let shaders = dir.join("bin").join("shader-replace");
+        if !crate::paths::larp_package_complete_at(&dir) {
+            bail!(
+                "the Larp package is incomplete (missing shader replacements, DLSS, FSR or D3D12); press Setup to reinstall it"
+            );
+        }
+        let (frame_rate, stream_budget) = larp_options(&dir);
+        let mut command = Command::new(&exe);
+        command
+            .current_dir(&dir)
+            .arg("run")
+            .arg(&game)
+            .args(["--console", "series-x"]);
+        if let Some(budget) = stream_budget {
+            command.arg("--stream-budget").arg(budget.to_string());
+        }
+        command
+            .arg("--execute")
+            .arg("--")
+            .arg("-skipToIIS")
+            .env("LARP_GAME_DIR", game_dir)
+            // Keep Larp's own cache/data inside the installed package, as its
+            // launch.ps1 does, so switching builds never mixes shader caches.
+            .env("LARP_CACHE_DIR", dir.join("cache"))
+            .env("LARP_DATA_DIR", dir.join("data"))
+            .env("LARP_SHADER_REPLACE", shaders)
+            .env("LARP_DLSS_PATH", dir.join("bin").join("dlss"))
+            .env("LARP_FSR_PATH", dir.join("bin").join("fsr"))
+            // Larp's native keyboard/mouse path (controls.ini) is the only
+            // keyboard path; the Buns overlay deliberately does not install
+            // the shared sample on this build.
+            .env("LARP_CONTROLS", "mnk")
+            .env("LARP_FRAME_RATE", frame_rate.to_string())
+            .env("LARP_PROMPTS", "auto")
+            .env("LARP_DS_TRIGGERS", "1")
+            .env("LARP_TRAINER", "0")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        return Ok(command);
+    }
     if build == Build::Darner {
         let mut command = Command::new(paths.darner_in_game(game_dir));
         command
@@ -377,11 +666,14 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
             // Darner keeps its settings, saves, logs and shader cache in
             // %LOCALAPPDATA%\darner and reads them from there.
             .env("BUNS_MENU_DARNER", "1")
-            // The Buns build is the keyboard/mouse build: MOUSE AND KEYBOARD
-            // on, so the native raw-input capture exists for the `~`/Windows
-            // key mouse-look toggle to drive. Unset means pads-only and the
-            // toggle has nothing to lock.
+            // One input path only. Darner's native keyboard plus the shared
+            // keyboard-to-pad sample made keys fire twice (and native mouse
+            // buttons plus synthetic triggers fire twice). The Buns build runs
+            // Darner as a pad-only title and feeds the one shared Hydra pad;
+            // native keyboard/mouse stay off so every key has one owner.
             .env("DARNER_MNK", "1")
+            .env("DARNER_CONTROLS", "gamepad")
+            .env("DARNER_NATIVE_MOUSE", "0")
             // The account picker only, for the first ten seconds.
             .env("VICTORY_AUTO_A", "10")
             .stdin(Stdio::null())
@@ -398,6 +690,19 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
         .arg(&game)
         .args(["--console", "series-x", "--execute"])
         .env("VICTORY_GAME_DIR", game_dir)
+        // The shared Hydra keyboard/mouse table is the only keyboard owner on
+        // the forks. NVIDIA also switches to its gamepad mode so the already
+        // installed build takes that one path; the new builds check the owner
+        // marker directly.
+        .env("VICTORY_INPUT_OWNER", "kbm")
+        .env(
+            "VICTORY_CONTROLS",
+            if build == Build::Nvidia {
+                "gamepad"
+            } else {
+                "auto"
+            },
+        )
         // The title opens on an account picker that waits for pad A. Enter is
         // pad A on the stand-in pad; pulse it through the boot screens. Real
         // input cancels the pulses, so choosing an account by hand still works.
@@ -449,11 +754,121 @@ mod tests {
         let destination = dir.path().join("runtime/builds/foxhound/victory.exe");
         let mut progress = |_: &'static str, _: f32| {};
         assert!(
-            copy_staged_from(dir.path(), "Victory-Foxhound.exe", &destination, "Runtime", &mut progress)
-                .unwrap()
+            copy_staged_from(
+                dir.path(),
+                "Victory-Foxhound.exe",
+                &destination,
+                "Runtime",
+                &mut progress
+            )
+            .unwrap()
         );
         assert_eq!(std::fs::read(&destination).unwrap(), b"MZ");
-        assert!(!copy_staged_from(dir.path(), "missing.exe", &destination, "Runtime", &mut progress).unwrap());
+        assert!(
+            !copy_staged_from(
+                dir.path(),
+                "missing.exe",
+                &destination,
+                "Runtime",
+                &mut progress
+            )
+            .unwrap()
+        );
+    }
+
+    #[test]
+    fn a_downloaded_larp_package_is_not_rejected_as_an_exe() {
+        use std::io::{Cursor, Write as _};
+        use std::net::TcpListener;
+        use zip::write::SimpleFileOptions;
+
+        let mut bytes = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut bytes);
+            writer
+                .start_file("bin/larp.exe", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"MZ").unwrap();
+            for (name, body) in [
+                ("bin/shader-replace/test.dxil", b"shader".as_slice()),
+                ("options.ini", b"frame_rate = 60\n".as_slice()),
+                ("bin/D3D12/D3D12Core.dll", b"dll".as_slice()),
+                ("bin/dlss/nvngx_dlss.dll", b"dll".as_slice()),
+                ("bin/fsr/ffx.dll", b"dll".as_slice()),
+            ] {
+                writer
+                    .start_file(name, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(body).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        let body = bytes.into_inner();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 1024];
+            let _ = std::io::Read::read(&mut stream, &mut request);
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            )
+            .unwrap();
+            stream.write_all(&body).unwrap();
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join("home"));
+        let release = Release {
+            tag: "v0.5.5".to_owned(),
+            assets: [(
+                "Victory-Larp.zip".to_owned(),
+                format!("http://{address}/Victory-Larp.zip"),
+            )]
+            .into_iter()
+            .collect(),
+        };
+        let mut progress = |_: &'static str, _: f32| {};
+        install_release(
+            &github::agent(),
+            &release,
+            &paths,
+            Build::Larp,
+            &mut progress,
+        )
+        .expect("the packed Larp runtime downloads and extracts");
+        assert!(paths.build_ready(Build::Larp));
+        assert_eq!(std::fs::read(paths.build_exe(Build::Larp)).unwrap(), b"MZ");
+    }
+
+    #[test]
+    fn a_larp_package_extracts_under_the_build_folder() {
+        use std::io::Write as _;
+        use zip::write::SimpleFileOptions;
+
+        let dir = tempfile::tempdir().unwrap();
+        let archive = dir.path().join("Victory-Larp.zip");
+        let file = File::create(&archive).unwrap();
+        let mut writer = zip::ZipWriter::new(file);
+        writer
+            .start_file("bin/larp.exe", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"MZ").unwrap();
+        writer
+            .start_file("bin/shader-replace/test.dxil", SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(b"shader").unwrap();
+        writer.finish().unwrap();
+
+        let destination = dir.path().join("runtime/builds/larp");
+        extract_zip(&archive, &destination, &mut |_, _| {}).unwrap();
+        assert_eq!(
+            std::fs::read(destination.join("bin/larp.exe")).unwrap(),
+            b"MZ"
+        );
+        assert!(destination.join("bin/shader-replace/test.dxil").is_file());
     }
 
     #[test]
@@ -491,7 +906,80 @@ mod tests {
         assert_eq!(
             env.get(std::ffi::OsStr::new("DARNER_MNK")).and_then(|v| *v),
             Some(std::ffi::OsStr::new("1")),
-            "the Buns Darner build is the keyboard/mouse build"
+            "the Buns Darner build keeps mouse and keyboard support on"
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("DARNER_CONTROLS"))
+                .and_then(|v| *v),
+            Some(std::ffi::OsStr::new("gamepad")),
+            "native Darner keyboard must not double the shared pad"
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("DARNER_NATIVE_MOUSE"))
+                .and_then(|v| *v),
+            Some(std::ffi::OsStr::new("0")),
+            "native Darner mouse must not double the shared sample"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn larp_runs_from_its_extracted_package() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(GAME_EXE), b"fixture").unwrap();
+        let paths = Paths::at(dir.path().join("home"));
+        let exe = paths.build_exe(Build::Larp);
+        std::fs::create_dir_all(exe.parent().unwrap().join("shader-replace")).unwrap();
+        for path in [
+            exe.parent().unwrap().join("D3D12/D3D12Core.dll"),
+            exe.parent().unwrap().join("dlss/nvngx_dlss.dll"),
+            exe.parent().unwrap().join("fsr/ffx.dll"),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"dll").unwrap();
+        }
+        std::fs::write(&exe, b"MZ").unwrap();
+        std::fs::write(
+            paths.build_dir(Build::Larp).join("options.ini"),
+            b"frame_rate = 40\nstream_budget = 2000\n",
+        )
+        .unwrap();
+        let command = runtime_command(&paths, dir.path(), Build::Larp).unwrap();
+        assert_eq!(command.get_program(), exe.as_os_str());
+        assert_eq!(
+            command.get_current_dir(),
+            Some(paths.build_dir(Build::Larp).as_path())
+        );
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args.first().copied(), Some(std::ffi::OsStr::new("run")));
+        assert!(args.contains(&std::ffi::OsStr::new("series-x")));
+        assert!(args.contains(&std::ffi::OsStr::new("-skipToIIS")));
+        let budget = args
+            .iter()
+            .position(|arg| *arg == std::ffi::OsStr::new("--stream-budget"))
+            .and_then(|index| args.get(index + 1))
+            .copied();
+        assert_eq!(budget, Some(std::ffi::OsStr::new("2000")));
+        let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("LARP_CONTROLS"))
+                .and_then(|v| *v),
+            Some(std::ffi::OsStr::new("mnk")),
+            "Larp uses its native keyboard/mouse path"
+        );
+        assert!(
+            env.contains_key(std::ffi::OsStr::new("LARP_SHADER_REPLACE")),
+            "the extracted shader replacements are handed to Larp"
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("LARP_FRAME_RATE"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("40")),
+            "options.ini frame_rate is honored"
+        );
+        assert!(
+            !env.contains_key(std::ffi::OsStr::new("VICTORY_KBM_GTA")),
+            "the shared keyboard sample is not added to Larp"
         );
     }
 
@@ -499,6 +987,137 @@ mod tests {
     fn darner_reports_its_own_tag() {
         assert_eq!(installed_tag(Build::Darner, "v0.4.8.8"), "v0.4.8.8");
         assert_eq!(installed_tag(Build::Hydra, "v0.4.8.8"), "v0.4.8.8");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_larp_update_keeps_user_options_cache_and_controls() {
+        use std::io::{Cursor, Write as _};
+        use zip::write::SimpleFileOptions;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join("home"));
+        let root = paths.build_dir(Build::Larp);
+        for (name, body) in [
+            ("bin/larp.exe", b"MZ".as_slice()),
+            ("options.ini", b"frame_rate = 40\n".as_slice()),
+            ("controls.ini", b"native = 1\n".as_slice()),
+            ("bin/D3D12/D3D12Core.dll", b"dll".as_slice()),
+            ("bin/dlss/nvngx_dlss.dll", b"dll".as_slice()),
+            ("bin/fsr/ffx.dll", b"dll".as_slice()),
+        ] {
+            let path = root.join(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, body).unwrap();
+        }
+        std::fs::create_dir_all(root.join("bin/shader-replace")).unwrap();
+        std::fs::create_dir_all(root.join("cache")).unwrap();
+        std::fs::write(root.join("cache/old.bin"), b"cache").unwrap();
+
+        let archive = dir.path().join("Victory-Larp.zip");
+        let mut bytes = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut bytes);
+            for (name, body) in [
+                ("bin/larp.exe", b"MZ".as_slice()),
+                ("options.ini", b"frame_rate = 60\n".as_slice()),
+                ("controls.ini", b"native = 0\n".as_slice()),
+                ("bin/shader-replace/test.dxil", b"shader".as_slice()),
+                ("bin/D3D12/D3D12Core.dll", b"dll".as_slice()),
+                ("bin/dlss/nvngx_dlss.dll", b"dll".as_slice()),
+                ("bin/fsr/ffx.dll", b"dll".as_slice()),
+            ] {
+                writer
+                    .start_file(name, SimpleFileOptions::default())
+                    .unwrap();
+                writer.write_all(body).unwrap();
+            }
+            writer.finish().unwrap();
+        }
+        std::fs::write(&archive, bytes.into_inner()).unwrap();
+
+        install_larp_package(&archive, &paths, Build::Larp, &mut |_, _| {}).unwrap();
+
+        assert!(paths.build_ready(Build::Larp));
+        assert_eq!(
+            std::fs::read_to_string(root.join("options.ini")).unwrap(),
+            "frame_rate = 40\n",
+            "the player's options are not replaced by package defaults"
+        );
+        assert_eq!(
+            std::fs::read_to_string(root.join("controls.ini")).unwrap(),
+            "native = 1\n",
+            "the player's controls are not replaced by package defaults"
+        );
+        assert_eq!(std::fs::read(root.join("cache/old.bin")).unwrap(), b"cache");
+        assert!(!root.with_file_name("larp.staging").exists());
+        assert!(!root.with_file_name("larp.previous").exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn an_incomplete_larp_package_leaves_the_old_install_alone() {
+        use std::io::{Cursor, Write as _};
+        use zip::write::SimpleFileOptions;
+
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path().join("home"));
+        let root = paths.build_dir(Build::Larp);
+        std::fs::create_dir_all(root.join("bin/shader-replace")).unwrap();
+        std::fs::create_dir_all(root.join("bin/D3D12")).unwrap();
+        std::fs::create_dir_all(root.join("bin/dlss")).unwrap();
+        std::fs::create_dir_all(root.join("bin/fsr")).unwrap();
+        std::fs::write(root.join("bin/larp.exe"), b"MZ").unwrap();
+        std::fs::write(root.join("options.ini"), b"frame_rate = 40\n").unwrap();
+        std::fs::write(root.join("bin/D3D12/D3D12Core.dll"), b"dll").unwrap();
+        std::fs::write(root.join("bin/dlss/nvngx_dlss.dll"), b"dll").unwrap();
+        std::fs::write(root.join("bin/fsr/ffx.dll"), b"dll").unwrap();
+
+        let archive = dir.path().join("Victory-Larp.zip");
+        let mut bytes = Cursor::new(Vec::new());
+        {
+            let mut writer = zip::ZipWriter::new(&mut bytes);
+            writer
+                .start_file("bin/larp.exe", SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"MZ").unwrap();
+            writer.finish().unwrap();
+        }
+        std::fs::write(&archive, bytes.into_inner()).unwrap();
+
+        assert!(install_larp_package(&archive, &paths, Build::Larp, &mut |_, _| {}).is_err());
+        assert_eq!(
+            std::fs::read_to_string(root.join("options.ini")).unwrap(),
+            "frame_rate = 40\n"
+        );
+        assert!(paths.build_ready(Build::Larp));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn forks_get_one_keyboard_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(GAME_EXE), b"fixture").unwrap();
+        let paths = Paths::at(dir.path());
+        let nvidia = runtime_command(&paths, dir.path(), Build::Nvidia).unwrap();
+        let env: std::collections::BTreeMap<_, _> = nvidia.get_envs().collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_INPUT_OWNER"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("kbm"))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_CONTROLS"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("gamepad"))
+        );
+        let drumroll = runtime_command(&paths, dir.path(), Build::Drumroll).unwrap();
+        let env: std::collections::BTreeMap<_, _> = drumroll.get_envs().collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_INPUT_OWNER"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("kbm"))
+        );
     }
 
     #[cfg(windows)]

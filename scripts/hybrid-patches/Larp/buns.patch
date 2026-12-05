@@ -1,0 +1,123 @@
+diff --git a/apps/larp/Cargo.toml b/apps/larp/Cargo.toml
+index 926e5bc..5d2b6fa 100644
+--- a/apps/larp/Cargo.toml
++++ b/apps/larp/Cargo.toml
+@@ -19,6 +19,8 @@ blake3.workspace = true
+ memchr.workspace = true
+ clap.workspace = true
+ walkdir.workspace = true
++victory-mods = { path = "../../crates/victory-mods" }
++buns-overlay = { path = "../../crates/buns-overlay" }
+ larp-tracy.workspace = true
+ tracing.workspace = true
+ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
+diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
+index 6328a09..a4f078f 100644
+--- a/apps/larp/src/run.rs
++++ b/apps/larp/src/run.rs
+@@ -49,6 +49,9 @@ pub fn run(
+     drop(prepared);
+     drop(original);
+     larp_hle::runtime::set_main_image(image.base());
++    // The Buns panel and the script VM the mod buttons drain through.
++    buns_overlay::install_larp(image.base());
++    victory_mods::scriptvm::install(image.base(), image.info().size_of_image as usize);
+     larp_hle::runtime::set_image_path(image.base(), exe);
+     larp_hle::modules::kernel::set_title_args(exe, title_args);
+     println!(
+diff --git a/crates/larp-gpu/Cargo.toml b/crates/larp-gpu/Cargo.toml
+index 4e5c14e..e8dd3f5 100644
+--- a/crates/larp-gpu/Cargo.toml
++++ b/crates/larp-gpu/Cargo.toml
+@@ -8,6 +8,7 @@ license.workspace = true
+ publish.workspace = true
+ 
+ [dependencies]
++victory-mods = { path = "../victory-mods" }
+ blake3.workspace = true
+ zlib-rs.workspace = true
+ tracing.workspace = true
+diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
+index e1e5751..82eb2f0 100644
+--- a/crates/larp-gpu/src/host.rs
++++ b/crates/larp-gpu/src/host.rs
+@@ -12564,6 +12564,7 @@ impl Host {
+                     crate::slfg::before_present(crate::reflex::presenting(), [width, height]);
+                 }
+                 presented(p.swap_chain.Present(0, present_flags()));
++                victory_mods::perf::tick();
+                 if streamline {
+                     crate::slfg::after_present();
+                 }
+@@ -12710,6 +12711,12 @@ fn title_window() -> Option<HWND> {
+             if process == windows::Win32::System::Threading::GetCurrentProcessId()
+                 && IsWindowVisible(hwnd).as_bool()
+             {
++                // The Buns menu panel is ours, not the title's.
++                let mut class = [0u16; 64];
++                let len = windows::Win32::UI::WindowsAndMessaging::GetClassNameW(hwnd, &mut class);
++                if len > 0 && String::from_utf16_lossy(&class[..len as usize]) == "BunsMenuOverlay" {
++                    return true.into();
++                }
+                 *(found.0 as *mut Option<HWND>) = Some(hwnd);
+                 return false.into();
+             }
+diff --git a/crates/larp-hle/Cargo.toml b/crates/larp-hle/Cargo.toml
+index 23b351f..4dc3ce9 100644
+--- a/crates/larp-hle/Cargo.toml
++++ b/crates/larp-hle/Cargo.toml
+@@ -8,6 +8,7 @@ license.workspace = true
+ publish.workspace = true
+ 
+ [dependencies]
++victory-mods = { path = "../victory-mods" }
+ larp-core.workspace = true
+ larp-gpu.workspace = true
+ larp-loader.workspace = true
+diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
+index a980854..d7de59b 100644
+--- a/crates/larp-hle/src/modules/gameinput.rs
++++ b/crates/larp-hle/src/modules/gameinput.rs
+@@ -1565,6 +1565,11 @@ mod host {
+ 
+     impl Source for Host {
+         fn pad(&mut self, slot: usize) -> Option<PadState> {
++            // The Buns panel reads the pad itself; while it is up the
++            // title must not also move or fire. F5 hands input back.
++            if victory_mods::menu::captures_input() {
++                return Some(PadState::default());
++            }
+             // The slots are asked about once here, so that the first poll
+             // sees the pads there are, then by a thread of their own.
+             static EMPTY: std::sync::Once = std::sync::Once::new();
+@@ -1617,6 +1622,10 @@ mod host {
+         }
+ 
+         fn keys(&mut self) -> Vec<KeyState> {
++            // The Buns menu owns the keyboard while its panel is up.
++            if victory_mods::menu::captures_input() {
++                return Vec::new();
++            }
+             keys()
+         }
+ 
+diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
+index a7baff8..ff3f3c7 100644
+--- a/crates/larp-hle/src/modules/gameinput/mouse.rs
++++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
+@@ -510,6 +510,15 @@ pub fn handle_window_message(
+     if !mnk_enabled() {
+         return false;
+     }
++    // The Buns panel owns the mouse while it is open. Release Larp's
++    // native capture and let the panel draw its own cursor; the next
++    // click in the game takes the capture back through Larp's usual path.
++    if victory_mods::menu::captures_input() {
++        if CAPTURED.load(Ordering::Relaxed) {
++            set_capture(hwnd, false);
++        }
++        return false;
++    }
+     if !REGISTERED.load(Ordering::Relaxed) {
+         register_raw_mouse(hwnd);
+     }

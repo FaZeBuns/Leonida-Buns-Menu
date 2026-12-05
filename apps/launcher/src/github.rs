@@ -83,6 +83,13 @@ fn parse_release(body: &str) -> Result<Release> {
 
 /// A public download URL for a named release asset. The fallback works even
 /// if the REST API rate limit has been hit.
+/// Whether this release actually carries the named asset. A missing asset is
+/// not an update: Foxhound has no build in recent releases, and downloading a
+/// nonexistent URL only produced `Install failed: downloading ...`.
+pub fn has_asset(release: &Release, name: &str) -> bool {
+    release.assets.contains_key(name)
+}
+
 pub fn asset_url(release: &Release, name: &str) -> String {
     release
         .assets
@@ -142,6 +149,11 @@ mod tests {
             "https://example.invalid/Victory-Hydra.exe"
         );
         assert!(asset_url(&release, "D3D12Core.dll").ends_with("/D3D12Core.dll"));
+        assert!(has_asset(&release, "Victory-Hydra.exe"));
+        assert!(
+            !has_asset(&release, "Victory-Foxhound.exe"),
+            "a missing Foxhound asset must not look like an update"
+        );
     }
 
     #[test]

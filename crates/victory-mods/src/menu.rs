@@ -19,7 +19,7 @@ use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
 /// stays `0.4.8`; the panel and the launcher show the release number instead.
-pub const VERSION: &str = "0.5.4";
+pub const VERSION: &str = "0.5.5";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -620,9 +620,7 @@ impl Menu {
             }
         }
         files.sort_by(|a, b| {
-            let modified = |path: &std::path::Path| {
-                path.metadata().and_then(|m| m.modified()).ok()
-            };
+            let modified = |path: &std::path::Path| path.metadata().and_then(|m| m.modified()).ok();
             modified(b)
                 .cmp(&modified(a))
                 .then_with(|| a.file_name().cmp(&b.file_name()))
@@ -1659,7 +1657,9 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Submenu("Font") => "The GDI face the panel draws with",
         Entry::Submenu("Scale") => "Row height and font size",
         Entry::Submenu("Profiles") => "Ten local slots for the whole look",
-        Entry::Submenu("Config") => "Pick, import, export, refresh, open and reset the config folder",
+        Entry::Submenu("Config") => {
+            "Pick, import, export, refresh, open and reset the config folder"
+        }
         Entry::Submenu("Colors") => "Selection, border, chrome and text colour pages",
         Entry::Submenu("Selection Colors") => "Highlighted rows and their gradients",
         Entry::Submenu("Border Colors") => "The animated edge palette",
@@ -1713,9 +1713,7 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Choice("menu.banner.file") => {
             "Left/Right picks one of the images found in the banners folder"
         }
-        Entry::Action("menu.banner.import") => {
-            "Loads the selected image and reloads it live"
-        }
+        Entry::Action("menu.banner.import") => "Loads the selected image and reloads it live",
         Entry::Action("menu.banner.refresh") => {
             "Rescans the banners folder and reloads the Left/Right list"
         }
@@ -2416,8 +2414,7 @@ pub fn visible() -> bool {
 }
 
 /// Whether F5 inside the panel handed input back to the title.
-static RELEASES_INPUT: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
+static RELEASES_INPUT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// F5 inside the panel: keep the panel up but give the title the keyboard,
 /// mouse and pad again.
@@ -2614,13 +2611,25 @@ mod tests {
                 ("b.cfg".to_owned(), std::path::PathBuf::from("b")),
             ],
         );
-        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("a")));
+        assert_eq!(
+            m.selected_file("files"),
+            Some(std::path::PathBuf::from("a"))
+        );
         m.turn(1);
-        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("b")));
+        assert_eq!(
+            m.selected_file("files"),
+            Some(std::path::PathBuf::from("b"))
+        );
         m.turn(1);
-        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("a")));
+        assert_eq!(
+            m.selected_file("files"),
+            Some(std::path::PathBuf::from("a"))
+        );
         m.turn(-1);
-        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("b")));
+        assert_eq!(
+            m.selected_file("files"),
+            Some(std::path::PathBuf::from("b"))
+        );
 
         // A refresh that still contains b keeps the cursor on b; a refresh
         // without it starts over at the first file.
@@ -2631,12 +2640,18 @@ mod tests {
                 ("b.cfg".to_owned(), std::path::PathBuf::from("b")),
             ],
         );
-        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("b")));
+        assert_eq!(
+            m.selected_file("files"),
+            Some(std::path::PathBuf::from("b"))
+        );
         m.set_file_options(
             "files",
             vec![("c.cfg".to_owned(), std::path::PathBuf::from("c"))],
         );
-        assert_eq!(m.selected_file("files"), Some(std::path::PathBuf::from("c")));
+        assert_eq!(
+            m.selected_file("files"),
+            Some(std::path::PathBuf::from("c"))
+        );
         assert_eq!(m.file_count("files"), 1);
     }
 
@@ -2745,7 +2760,10 @@ mod tests {
             text.contains("format=buns-menu-config"),
             "written: {text:?}"
         );
-        assert!(text.contains("version=0.5.4"), "written: {text:?}");
+        assert!(
+            text.contains(&format!("version={VERSION}")),
+            "written: {text:?}"
+        );
         crate::banner::export_all().expect("banner export");
         for name in ["export.png", "export.jpg", "export.gif"] {
             assert!(
@@ -2832,7 +2850,7 @@ choice size=gone
         // This is what Import config writes after applying the old file.
         let upgraded = menu.settings_text();
         assert!(upgraded.contains("format=buns-menu-config"));
-        assert!(upgraded.contains("version=0.5.4"));
+        assert!(upgraded.contains(&format!("version={VERSION}")));
         assert!(upgraded.contains("choice menu.theme=vice"));
         assert!(!upgraded.contains("future.key"), "unknown keys stay out");
     }

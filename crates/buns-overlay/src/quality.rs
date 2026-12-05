@@ -230,7 +230,9 @@ fn save() -> usize {
     let text = lines.join("\r\n") + "\r\n";
     match std::fs::write(&path, &text) {
         Ok(()) => {
-            *written().lock().unwrap_or_else(|poison| poison.into_inner()) = text;
+            *written()
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) = text;
             values.len()
         }
         Err(error) => {
@@ -269,8 +271,9 @@ fn apply_saved() {
 /// `strip_dead_pages`, so the root's Hydra row now opens a real page.
 pub fn install() {
     // Darner has its own full F1 quality tree and does not read the Victory
-    // variables; a second page writing them would be a dead menu.
-    if super::darner_build() {
+    // variables; a second page writing them would be a dead menu. Larp's F10
+    // tree is the same: its quality and output switches are not VICTORY_*.
+    if super::darner_build() || super::larp_build() {
         return;
     }
     apply_saved();
@@ -281,13 +284,12 @@ pub fn install() {
         let from_file = saved
             .get(knob.var)
             .and_then(|value| knob.values.iter().position(|known| known == value));
-        let from_env = std::env::var(knob.var)
-            .ok()
-            .and_then(|value| knob.values.iter().position(|known| *known == value.as_str()));
-        let initial = knob
-            .values
-            .iter()
-            .position(|known| known == &knob.initial);
+        let from_env = std::env::var(knob.var).ok().and_then(|value| {
+            knob.values
+                .iter()
+                .position(|known| *known == value.as_str())
+        });
+        let initial = knob.values.iter().position(|known| known == &knob.initial);
         let at = from_file.or(from_env).or(initial).unwrap_or(0);
         shared.set_choice(knob.var, knob.labels[at]);
     }
@@ -299,21 +301,22 @@ pub fn install() {
     if !has_root {
         shared.add_root(Entry::Submenu("Hydra"));
     }
-    let mut page = Page::new("Hydra")
-        .with(Entry::Readout("quality.status"));
+    let mut page = Page::new("Hydra").with(Entry::Readout("quality.status"));
     for preset in PRESETS {
         page = page.with(Entry::Action(preset.action));
     }
     for knob in KNOBS {
         page = page.with(Entry::Choice(knob.var));
     }
-    page = page
-        .with(Entry::Action("quality.apply"))
-        .with(Entry::Note("saved per build; the title restarts to apply it"));
+    page = page.with(Entry::Action("quality.apply")).with(Entry::Note(
+        "saved per build; the title restarts to apply it",
+    ));
     shared.add_page(page);
     shared.set_readout("quality.status", "choose a preset, or tune the rows below");
     drop(shared);
-    *written().lock().unwrap_or_else(|poison| poison.into_inner()) = values_text();
+    *written()
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner()) = values_text();
 }
 
 fn values_text() -> String {
@@ -326,6 +329,10 @@ fn values_text() -> String {
 
 /// Runs once a frame from the overlay's tick.
 pub fn tick() {
+    // No page was installed on a runtime that owns its own quality tree.
+    if super::darner_build() || super::larp_build() {
+        return;
+    }
     for preset in PRESETS {
         if !menu::take_action(preset.action) {
             continue;
@@ -358,7 +365,9 @@ pub fn tick() {
     // without pressing the apply action. Nothing restarts on its own.
     let text = values_text();
     let changed = {
-        let written = written().lock().unwrap_or_else(|poison| poison.into_inner());
+        let written = written()
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         *written != text
     };
     if changed {
@@ -425,15 +434,16 @@ mod tests {
             .iter()
             .find(|page| page.name == "Hydra")
             .expect("the Hydra quality page");
-        assert!(page
-            .entries
-            .iter()
-            .any(|entry| matches!(entry, Entry::Action("quality.apply"))));
+        assert!(
+            page.entries
+                .iter()
+                .any(|entry| matches!(entry, Entry::Action("quality.apply")))
+        );
         for preset in PRESETS {
             assert!(
-                page.entries
-                    .iter()
-                    .any(|entry| matches!(entry, Entry::Action(action) if *action == preset.action)),
+                page.entries.iter().any(
+                    |entry| matches!(entry, Entry::Action(action) if *action == preset.action)
+                ),
                 "{} has no row",
                 preset.label
             );
@@ -463,7 +473,11 @@ mod tests {
                 "{} labels and values differ",
                 knob.var
             );
-            assert!(shared.choice(knob.var).is_some(), "{} has no options", knob.var);
+            assert!(
+                shared.choice(knob.var).is_some(),
+                "{} has no options",
+                knob.var
+            );
         }
     }
 

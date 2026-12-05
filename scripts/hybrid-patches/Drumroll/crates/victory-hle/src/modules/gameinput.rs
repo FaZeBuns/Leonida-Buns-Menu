@@ -1364,6 +1364,13 @@ mod host {
             if victory_mods::menu::captures_input() {
                 return Vec::new();
             }
+            // The shared Hydra keyboard/mouse table is the only keyboard owner
+            // in the launcher, so a key cannot fire native input and the pad.
+            if std::env::var_os("VICTORY_INPUT_OWNER").as_deref()
+                == Some(std::ffi::OsStr::new("kbm"))
+            {
+                return Vec::new();
+            }
             #[cfg(feature = "diagnostics")]
             let mut down = scripted();
             #[cfg(not(feature = "diagnostics"))]

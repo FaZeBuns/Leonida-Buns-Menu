@@ -133,7 +133,9 @@ keyboard and mouse drive the same XInput pad as a physical controller:
 Mouse look is locked with the **backtick / tilde** key or the
 **Windows key**; press the same key again to unlock. **Esc** or **P** also unlocks. (**F2**
 used to lock mouse look; it now runs TEST ALL.) These binds are the same on
-Hydra, Darner, NVIDIA and Drumroll. The
+Hydra, Darner, NVIDIA and Drumroll. Larp keeps its own native GTA-style
+keyboard/mouse path and its own `controls.ini` (package root or `bin`), so it
+never receives this table twice. The
 Windows key is swallowed while the game is focused, so it will not open Start.
 Opening the Buns Menu preserves the current mouse lock state: if it was locked,
 it stays locked; if it was unlocked, it stays unlocked. While the menu is open,
@@ -169,6 +171,35 @@ For how the launcher works and how releases are published, see
 **[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
+
+## What's new in 0.5.5
+
+- **Larp is the sixth build.** The launcher now installs
+  `gamingwithhomie/larp` with the same Buns menu as the other runtimes. Larp
+  needs its complete runtime folder, so the release carries
+  `Victory-Larp.zip` (the official shader replacements, DLSS, FSR and D3D12
+  support with our patched `bin\larp.exe`). It installs under
+  `runtime\builds\larp`, keeps its cache and saves inside that folder, and
+  starts through `bin\larp.exe run ... --console series-x --execute`, reads
+  Larp's `options.ini` frame-rate and stream-budget settings, and keeps the
+  player's `options.ini`, `controls.ini`, cache and saves across updates.
+  **F1/F8** opens the Buns panel; Larp's own **F10** settings tree stays
+  unchanged. Larp is GPL-3.0-or-later; its corresponding source is the public
+  `gamingwithhomie/larp` repository, and the exact commit is recorded in
+  `scripts/build-larp.ps1`.
+- **Darner no longer double-fires keys.** Darner was reading its native
+  keyboard/mouse and the shared Hydra keyboard-to-pad sample at the same time,
+  so some keys pressed twice and mouse buttons overlapped synthetic triggers.
+  The Buns Darner build now runs Darner as a pad-only title and gives the one
+  shared Hydra pad sole ownership of the keyboard and mouse. The keybind table
+  is the same one Hydra uses. NVIDIA, Drumroll and new Foxhound builds use the
+  same one-owner path; an already-installed old Foxhound binary cannot be
+  rebuilt while its upstream is unavailable.
+- **No more fake Foxhound install errors.** When a release does not contain
+  `Victory-Foxhound.exe`, the launcher says the build is unavailable instead of
+  downloading a 404 and showing `Install failed: downloading Victory-Foxhound.exe`.
+  The installed Foxhound stays playable and is never relabelled as current.
+- **Version 0.5.5** in the panel and launcher footer.
 
 ## What's new in 0.5.4
 
@@ -335,7 +366,7 @@ For how the launcher works and how releases are published, see
 - **Hotkeys, toasts and cursor lock match Hydra:** in all three forks, F5/F6/F12
   and their notification toasts work, and `~` or the Windows key locks and
   restores the cursor exactly as Hydra does.
-- **Release zip carries all four runtimes:** installs from the zip work without
+- **Release zip carries all six runtimes:** installs from the zip work without
   a second download, and the launcher still fetches individual release assets
   when one is missing.
 

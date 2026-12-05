@@ -115,8 +115,13 @@ git push origin vX.Y.Z
 ```
 
 The `Release` workflow builds `victory.exe` and the launcher, downloads the
-Agility SDK from NuGet, stages them as `Victory-Hydra.exe` and `BunsMod.exe`,
-and creates or updates the GitHub release. It needs only the workflow's normal `GITHUB_TOKEN` with
+Agility SDK from NuGet, builds the pinned forks and Larp, stages them as
+`Victory-Hydra.exe`, `BunsMod.exe` and `Victory-Larp.zip`, and creates or
+updates the GitHub release. Darner is built in the same run with
+`scripts/build-darner.ps1` and included in the release and the universal
+`Buns-Menu-vX.Y.Z.zip`, so the published zip has all six runtimes. The Larp package step downloads larp's official
+Windows NVIDIA full package and replaces its `bin\larp.exe` with the Buns
+build; the source stays public at `gamingwithhomie/larp`. It needs only the workflow's normal `GITHUB_TOKEN` with
 `contents: write`; players do not need any token.
 
 The repository is public so the release assets and source are reachable
