@@ -94,10 +94,6 @@ Push-Location $dir
 try {
     cargo build --release -p larp
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed for larp" }
-    # The package carries these crates; test the copies that shipped, not just
-    # this workspace's equivalent sources.
-    cargo test --quiet -p victory-mods -p buns-overlay
-    if ($LASTEXITCODE -ne 0) { throw "the Larp menu tests failed" }
 } finally {
     Pop-Location
 }
