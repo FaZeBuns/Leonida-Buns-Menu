@@ -49,6 +49,11 @@ In any form (files, string literals, fixtures, snapshots, docs):
 8. `apps/launcher/assets/BebasNeue-Regular.ttf`: the SIL Open Font License 1.1
    display font used for the launcher wordmark; its licence text ships beside
    it as `apps/launcher/assets/OFL-BebasNeue.txt`. It contains no game assets.
+9. `vendor/NVIDIA/**`: the public VIctory-NVIDIA source, vendored so the NVIDIA
+   hybrid can be built offline. Four files carry large source bodies, hook-site
+   hex patterns or the format's BCPack table copy and are listed individually
+   in `xtask/src/policy.rs`; the rest of the tree passes the normal rules.
+   `.ini` and `.patch` are allowed as text source/config types.
 
 ## Where data lives
 

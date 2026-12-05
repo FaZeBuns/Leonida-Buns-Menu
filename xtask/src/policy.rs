@@ -16,7 +16,7 @@ const MAX_ENCODED_RUN: usize = 512;
 
 const ALLOWED_EXTENSIONS: &[&str] = &[
     "rs", "toml", "md", "txt", "lock", "yml", "yaml", "json", "hlsl", "hlsli", "ps1", "cmd", "sh",
-    "py", "cpp", "rc",
+    "py", "cpp", "rc", "ini", "patch",
 ];
 const ALLOWED_NAMES: &[&str] = &[
     ".gitignore",
@@ -70,6 +70,22 @@ const EXCEPTIONS: &[(&str, &str)] = &[
     (
         "docs/progress-ru.svg",
         "original PortWatch-style progress bar SVG card for Russian README (pure vector XML, no game assets)",
+    ),
+    (
+        "vendor/NVIDIA/crates/victory-formats/src/bcpack-tables.bin",
+        "vendored copy of the BCPack format's constant tables already excepted at crates/victory-formats/src/bcpack-tables.bin (format tables, no game assets)",
+    ),
+    (
+        "vendor/NVIDIA/crates/victory-gpu/src/host.rs",
+        "vendored public VIctory-NVIDIA source (946 KB of the project's own GPU code, no game assets)",
+    ),
+    (
+        "vendor/NVIDIA/crates/victory-shader/src/emit/lower.rs",
+        "vendored public VIctory-NVIDIA source (669 KB of the project's own shader code, no game assets)",
+    ),
+    (
+        "vendor/NVIDIA/crates/victory-loader/src/heap_sites/frame_users.rs",
+        "vendored public VIctory-NVIDIA source; the long hex literals are hook-site byte patterns, not game data",
     ),
 ];
 
@@ -275,6 +291,8 @@ mod tests {
         assert!(check("crates/x/src/lib.rs", b"fn main() {}\n").is_empty());
         assert!(check(".gitignore", b"/target/\n").is_empty());
         assert!(check(".githooks/pre-commit", b"#!/bin/sh\n").is_empty());
+        assert!(check("scripts/hybrid-patches/Darner/buns.patch", b"diff --git a/x b/x\n").is_empty());
+        assert!(check("vendor/NVIDIA/bindings.ini", b"[native]\n1=2\n").is_empty());
     }
 
     #[test]
