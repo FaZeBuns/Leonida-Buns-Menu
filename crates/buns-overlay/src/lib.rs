@@ -62,6 +62,11 @@ fn darner_build() -> bool {
 /// output and 1x scale, times the menu's own width switch.
 const PANEL_UNITS: f32 = 378.0;
 
+/// Serialises every test that touches the shared menu: the menu is
+/// process-wide, so the harness and the quality tests must not interleave.
+#[cfg(test)]
+static TEST_MENU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// How far the cursor may move and still count as a click, in screen pixels.
 const CLICK_SLOP: i32 = 4;
 
@@ -129,6 +134,11 @@ pub fn install(image_base: usize) {
     // answers to it, and this build's quality page does.
     quality::install();
     strip_dead_pages();
+    // Every build shares one `~`/Windows-key lock: Hydra's GTA-style
+    // stand-in (ClipCursor/recenter plus the right-stick sample the runtime
+    // merges). Darner's native raw-input capture clips too, but on its own
+    // the cursor locks while the camera never moves (prologue-gated hook,
+    // menu-gated deltas); the shared sample is what moves it, as on Hydra.
     victory_mods::kbm::install();
     if std::env::var_os("BUNS_MENU_START_OPEN").is_some() {
         victory_mods::menu::global().open = true;
@@ -546,9 +556,22 @@ unsafe fn tick(hwnd: HWND) {
     // the fork's per-frame host, so start the mod hotkeys here: F5 god,
     // F6 no-clip and F12 waypoint teleport.
     victory_mods::pedpool::auto();
-    // The panel's feature actions (including Self > First Person) need their
-    // present-thread tick in the fork runtimes too.
+    // The Victory forks already run the feature ticks in
+    // `victory-gpu/src/mods.rs`. Darner has no such host, so this timer is
+    // its only present-thread host: without these ticks the menu's Action
+    // flags are never consumed and script-thread features (spawn, money,
+    // weapons, weather, wardrobe) queue forever. Matches the Hydra/Victory
+    // per-frame set; the forks keep their single call site.
+    if darner_build() {
+        victory_mods::vehicles::tick();
+        victory_mods::wardrobe::tick();
+        victory_mods::weapons::tick();
+        victory_mods::weather::tick();
+        victory_mods::money::tick();
+        victory_mods::selfdrive::tick();
+    }
     victory_mods::extras::tick();
+    victory_mods::test_all::tick();
     quality::tick();
     let mut key = None;
     let panel_open = victory_mods::menu::global().open;
@@ -616,8 +639,12 @@ unsafe fn tick(hwnd: HWND) {
     let open = menu::global().open;
     // Mouse-look lock and the keyboard/mouse stand-in: the same service in
     // every runtime, run once a frame where the desktop is already read.
-    let game = game_window();
-    victory_mods::kbm::poll((!game.is_null()).then_some(game), open);
+    // Darner included: its native capture clips alongside (same rect), while
+    // the shared sample drives the right stick the native hook starves.
+    {
+        let game = game_window();
+        victory_mods::kbm::poll((!game.is_null()).then_some(game), open);
+    }
     if !open {
         with_pointer(|pointer| pointer.reset());
         if fps_box_wanted(open) {
@@ -1519,8 +1546,6 @@ mod harness {
     use victory_mods::keys::Key;
     use victory_mods::pad;
 
-    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
     /// Desktop state the test sets.
     struct Scripted {
         cursor: (i32, i32),
@@ -1575,7 +1600,7 @@ mod harness {
     /// A clean menu at the root, open or closed, with the settings the tests
     /// assume. One test at a time: the menu is process-wide.
     fn fresh(open: bool) -> std::sync::MutexGuard<'static, ()> {
-        let guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let guard = TEST_MENU_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         victory_mods::menu::install_default();
         strip_dead_pages();
         let mut menu = victory_mods::menu::global();
@@ -1635,12 +1660,12 @@ mod harness {
         let mut pointer = pointer_at(&path);
         let mut desk = Scripted::default();
         let plan = plan_for(&pointer);
-        // Row 1 is entry 0 ("Self"); row 2 is entry 1 ("Wardrobe"). Use "Self".
-        desk.cursor = (plan.x + 60, row_y(&plan, 1));
+        // Row 1 is entry 0 ("TEST ALL"); row 2 is entry 1 ("Self"). Use "Self".
+        desk.cursor = (plan.x + 60, row_y(&plan, 2));
         pointer.poll(&desk, std::ptr::null_mut(), &plan);
         assert_eq!(
             victory_mods::menu::global().cursor,
-            0,
+            1,
             "hover selects the row"
         );
 
@@ -1654,7 +1679,7 @@ mod harness {
         {
             let mut menu = victory_mods::menu::global();
             menu.stack = vec![0];
-            menu.cursor = 0;
+            menu.cursor = 1;
         }
         victory_mods::menu::key(Key::Enter);
         let entered = victory_mods::menu::global().current().unwrap().name;
@@ -1770,6 +1795,8 @@ mod harness {
         let path = std::env::temp_dir().join("buns-harness-right.pos");
         let mut pointer = pointer_at(&path);
         let mut desk = Scripted::default();
+        // Past "TEST ALL" to the first submenu.
+        victory_mods::menu::key(Key::Down);
         victory_mods::menu::key(Key::Enter);
         assert_eq!(victory_mods::menu::global().depth(), 2);
         let plan = plan_for(&pointer);

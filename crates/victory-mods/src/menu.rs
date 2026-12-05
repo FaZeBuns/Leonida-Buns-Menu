@@ -1298,6 +1298,7 @@ fn label(entry: &Entry) -> String {
         _ if matches!(entry, Entry::Submenu(_)) => name.to_owned(),
         _ if name.starts_with("vehicle.class.") => "Model".to_owned(),
         _ if name.starts_with("vehicle.summon.") => "Summon selected".to_owned(),
+        "test.all" => "TEST ALL FEATURES (F2)".to_owned(),
         "vehicle.spawn" => "Spawn selected".to_owned(),
         "vehicle.spawn.enter" => "Spawn into driver seat".to_owned(),
         "vehicle.spawn.copy" => "Spawn copy of nearest".to_owned(),
@@ -1766,6 +1767,9 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Readout("player.health") => "F10 at full health, then after a hit",
         Entry::Action("player.health.scan") => "One press of the health probe (also F10)",
         Entry::Toggle("player.god") => "Holds the found health at its full value",
+        Entry::Action("test.all") => {
+            "Queues money, spawn, weapons, weather, wardrobe, emote and heal at once"
+        }
         Entry::Action("menu.close") => "Closes this panel",
         Entry::Action("menu.discord") => "Opens the Buns Menu Discord invite in your browser",
         Entry::Readout("fps") => "Frames presented each second",
@@ -1812,6 +1816,7 @@ pub fn install_default() {
     // spawner, money, weather, world and Hydra. Everything else stays out.
     menu.add_page(
         Page::new("Home")
+            .with(Entry::Action("test.all"))
             .with(Entry::Submenu("Self"))
             .with(Entry::Submenu("Wardrobe"))
             .with(Entry::Submenu("Weapons"))

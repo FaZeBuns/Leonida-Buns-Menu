@@ -44,7 +44,18 @@ diff --git a/crates/darner-hle/src/modules/gameinput.rs b/crates/darner-hle/src/
 index 152186c..7fceac8 100644
 --- a/crates/darner-hle/src/modules/gameinput.rs
 +++ b/crates/darner-hle/src/modules/gameinput.rs
-@@ -110,6 +110,32 @@ const ASYNC_ENUMERATION: u32 = 1;
+@@ -122,7 +122,10 @@ const RIGHT_STICK: u32 = 0x2000;
+
+ #[cfg(windows)]
+ #[path = "mnk.rs"]
+ pub(super) mod mnk;
++#[cfg(windows)]
++#[path = "buns_mouse.rs"]
++pub(super) mod buns_mouse;
+
+ /// Devices: host pad slots, the keyboard's stand-in pad, the keyboard, and the mouse.
+ const PADS: usize = 4;
+@@ -110,6 +113,32 @@ const ASYNC_ENUMERATION: u32 = 1;
  const MENU: u32 = 0x1;
  const VIEW: u32 = 0x2;
  const A: u32 = 0x4;
@@ -77,7 +88,27 @@ index 152186c..7fceac8 100644
  const B: u32 = 0x8;
  const X: u32 = 0x10;
  const Y: u32 = 0x20;
-@@ -4097,6 +4123,7 @@ mod host {
+@@ -3908,12 +3937,18 @@ mod host {
+             let focused = focused_window();
+             if let Some(hwnd) = focused {
+                 super::GAME_HWND.store(hwnd as usize, Ordering::Relaxed);
+             }
+             let map_active = crate::mousehook::is_map_active();
+             let in_menu = crate::mousehook::is_menu_or_paused();
+             let want = super::should_capture_mouse(
+                 super::native_mouse_enabled(),
+-                super::USER_WANT_CAPTURE.load(Ordering::Relaxed),
++                // The shared `~`/Win lock owns the toggle (as on Hydra); F9
++                // stays a kill-switch, and the Buns panel releases outright.
++                // Without the shared lock the cursor clips while the camera
++                // never turns (the native deltas stay gated/starved).
++                super::USER_WANT_CAPTURE.load(Ordering::Relaxed)
++                    && victory_mods::kbm::locked()
++                    && !victory_mods::menu::captures_input(),
+                 focused.is_some(),
+                 in_menu,
+             );
+@@ -4097,6 +4132,7 @@ mod host {
          }
  
          fn pad(&mut self, slot: usize) -> Option<PadState> {
@@ -85,19 +116,46 @@ index 152186c..7fceac8 100644
              if controls() == Controls::Keyboard {
                  return None;
              }
-@@ -4171,9 +4198,24 @@ mod host {
+@@ -4171,9 +4206,51 @@ mod host {
                  );
              }
              self.pads[slot]
 +            })();
 +            // The Buns panel reads the pad itself; while it is up the title
-+            // must not also move or fire. F5 hands input back.
++            // must not also move or fire. F5 hands input back. The panel also
++            // owns the mouse while it is up: the native capture is released
++            // alongside the shared lock (both stay off after it closes until
++            // the next `~`/Windows-key press, so the two never disagree).
 +            if victory_mods::menu::captures_input() {
++                super::buns_mouse::release_for_menu();
 +                return Some(PadState::default());
 +            }
++            // The shared `~`/Windows-key lock lives in the overlay thread
++            // (victory_mods::kbm, as on Hydra); this poll only keeps the
++            // direct-exe default on MOUSE AND KEYBOARD.
++            super::buns_mouse::poll();
 +            if slot == 0 && auto_a_active() {
 +                if let Some(pad) = out.as_mut() {
 +                    pad.buttons |= A;
++                }
++            }
++            // Hydra parity: merge the shared keyboard/mouse stand-in. The
++            // native raw-input hook alone leaves Darner locked but never
++            // turning (prologue-gated, menu-gated, or WM_INPUT starved); the
++            // shared sample drives the right stick exactly as on Hydra, so
++            // the camera moves whenever the cursor is locked.
++            if slot == 0 {
++                if let Some(extra) = victory_mods::kbm::sample(0) {
++                    let mut pad = out.unwrap_or_default();
++                    pad.buttons |= extra.buttons;
++                    let further = |a: f32, b: f32| if b.abs() > a.abs() { b } else { a };
++                    pad.left_trigger = further(pad.left_trigger, extra.left_trigger);
++                    pad.right_trigger = further(pad.right_trigger, extra.right_trigger);
++                    pad.left_x = further(pad.left_x, extra.left_x);
++                    pad.left_y = further(pad.left_y, extra.left_y);
++                    pad.right_x = further(pad.right_x, extra.right_x);
++                    pad.right_y = further(pad.right_y, extra.right_y);
++                    out = Some(pad);
 +                }
 +            }
 +            out
@@ -110,7 +168,7 @@ index 152186c..7fceac8 100644
              // The F1 settings menu takes the keyboard while it is shown.
              if matches!(controls(), Controls::Gamepad | Controls::DualSense)
                  || darner_gpu::SETTINGS_MENU_OPEN.load(std::sync::atomic::Ordering::Relaxed)
-@@ -4192,6 +4234,11 @@ mod host {
+@@ -4192,6 +4269,11 @@ mod host {
                      .collect();
                  down.extend(held);
              }
@@ -122,3 +180,53 @@ index 152186c..7fceac8 100644
              down.into_iter()
                  .enumerate()
                  .map(|(i, vk)| KeyState {
+diff --git a/crates/darner-hle/src/modules/buns_mouse.rs b/crates/darner-hle/src/modules/buns_mouse.rs
+new file mode 100644
+index 0000000..0000000 100644
+--- /dev/null
++++ b/crates/darner-hle/src/modules/buns_mouse.rs
+@@ -0,0 +1,44 @@
++//! Buns direct-exe default for the Darner build.
++//!
++//! The `~`/Windows-key lock itself lives in one place for every runtime:
++//! victory_mods::kbm (installed and polled by the overlay, merged into the
++//! pad below, exactly as on Hydra). Darner once edge-detected those keys a
++//! second time here and swallowed the Windows keys on a second low-level
++//! hook; the two owners then fought (two hooks in one chain, two locks that
++//! disagree), and with the shared sample disabled the cursor clipped via
++//! ClipCursor while the camera never turned. So this module no longer
++//! toggles or hooks anything: it keeps the direct-exe default (MOUSE AND
++//! KEYBOARD on unless explicitly off) and releases the native capture the
++//! moment the Buns panel takes the mouse. The overlay's `want` already
++//! requires the shared lock, so closing the panel stays unlocked until the
++//! next `~`/Windows-key press, like Hydra.
++
++fn ensure_init() {
++    static ONCE: std::sync::Once = std::sync::Once::new();
++    ONCE.call_once(|| {
++        // The Buns build is the keyboard/mouse build even when darner.exe is
++        // started directly instead of through the launcher (which passes
++        // DARNER_MNK=1 itself): without MOUSE AND KEYBOARD there is no native
++        // capture at all. Explicit choices still win: DARNER_MNK=0 stays
++        // pads-only, DARNER_NATIVE_MOUSE=0 stays off.
++        if std::env::var_os("DARNER_MNK").is_none()
++            && !std::env::var_os("DARNER_NATIVE_MOUSE").is_some_and(|v| v == "0")
++        {
++            // SAFETY: once, before any input poll reads the switch.
++            unsafe { std::env::set_var("DARNER_MNK", "1") };
++        }
++    });
++}
++
++/// Keeps the direct-exe default on MOUSE AND KEYBOARD. Runs on the input
++/// poll thread (every 8 ms); idempotent across the pad slots' polls.
++pub(super) fn poll() {
++    ensure_init();
++}
++
++/// Releases the native capture while the Buns panel is up. Both locks stay
++/// off after it closes until the next `~`/Windows-key press.
++pub(super) fn release_for_menu() {
++    ensure_init();
++    super::apply_effective_capture(std::ptr::null_mut(), false, false);
++}

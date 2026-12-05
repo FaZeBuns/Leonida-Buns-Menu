@@ -109,6 +109,15 @@ pub fn tick() {
     }
 }
 
+/// F2 TEST ALL: the same $1,000 add the env self-test uses, through the
+/// normal queue so the script thread reports it to `money.status`.
+pub(crate) fn queue_test() {
+    if let Ok(mut slot) = PENDING.lock() {
+        *slot = Some(Request::Add(1_000));
+        PENDING_FLAG.store(true, Ordering::Release);
+    }
+}
+
 pub fn script_thread_tick(image: usize) {
     if image == 0 || !PENDING_FLAG.swap(false, Ordering::AcqRel) {
         return;

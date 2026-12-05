@@ -15,6 +15,7 @@ pub(crate) fn tick() {
     victory_mods::money::tick();
     victory_mods::extras::tick();
     victory_mods::selfdrive::tick();
+    victory_mods::test_all::tick();
     // Toggles and choices only mark the menu dirty. Writing them here, on the
     // present thread, means a normal exit or a crash cannot lose the last
     // change; `autosave` is a no-op unless something actually changed.

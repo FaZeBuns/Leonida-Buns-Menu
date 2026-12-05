@@ -329,6 +329,14 @@ fn queue(req: Request) {
     }
 }
 
+/// F2 TEST ALL: spawn Lucia through the normal queue, so the script thread
+/// reports it to `wardrobe.status`.
+pub(crate) fn queue_test() {
+    let picked = character_by_label("Lucia").unwrap_or(&CHARACTERS[0]);
+    menu::set_readout("wardrobe.status", "queued for script thread...".to_owned());
+    queue(Request::SpawnCharacter(picked));
+}
+
 /// `VICTORY_MODEL_TEST=<seconds>:<character>`: one unattended character swap,
 /// used to test the character-manager route without a keyboard.
 fn autotest() {

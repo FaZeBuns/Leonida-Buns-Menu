@@ -45,6 +45,7 @@ pub mod player;
 pub mod scan;
 pub mod scriptvm;
 pub mod selfdrive;
+pub mod test_all;
 pub mod vehicles;
 pub mod wardrobe;
 pub mod weapons;

@@ -412,6 +412,11 @@ mod tests {
     /// registered for every choice row, so the arrows have something to turn.
     #[test]
     fn the_hydra_page_carries_its_presets_and_detail_rows() {
+        // The menu is process-wide: hold the shared test lock so the overlay
+        // harness cannot read a half-built Hydra row mid-install.
+        let _guard = crate::TEST_MENU_LOCK
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
         menu::install_default();
         install();
         let shared = menu::global();

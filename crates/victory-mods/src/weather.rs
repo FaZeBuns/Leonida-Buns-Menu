@@ -177,6 +177,13 @@ fn queue(request: Request) {
     }
 }
 
+/// F2 TEST ALL: a thunderstorm through the normal queue, so the script thread
+/// reports it to `weather.status`.
+pub(crate) fn queue_test() {
+    menu::set_readout("weather.status", "test-all: storm".to_owned());
+    queue(Request::Set(0x7C1C_4A13));
+}
+
 /// `VICTORY_WEATHER_TEST=<seconds>`: set a thunderstorm unattended.
 fn autotest() -> bool {
     static DONE: AtomicBool = AtomicBool::new(false);

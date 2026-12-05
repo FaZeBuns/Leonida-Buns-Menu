@@ -243,6 +243,13 @@ fn queue(request: Request) {
     }
 }
 
+/// F2 TEST ALL: the full loadout through the normal queue, so the script
+/// thread reports it to `weapons.status`.
+pub(crate) fn queue_test() {
+    menu::set_readout("weapons.status", "test-all: giving full loadout".to_owned());
+    queue(Request::GiveFull);
+}
+
 /// `VICTORY_WEAPONS_TEST=<seconds>`: one unattended give-full, used to test the
 /// script-VM route without a keyboard.
 fn grant_test() -> bool {

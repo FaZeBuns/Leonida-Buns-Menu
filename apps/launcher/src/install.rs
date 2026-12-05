@@ -377,6 +377,11 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
             // Darner keeps its settings, saves, logs and shader cache in
             // %LOCALAPPDATA%\darner and reads them from there.
             .env("BUNS_MENU_DARNER", "1")
+            // The Buns build is the keyboard/mouse build: MOUSE AND KEYBOARD
+            // on, so the native raw-input capture exists for the `~`/Windows
+            // key mouse-look toggle to drive. Unset means pads-only and the
+            // toggle has nothing to lock.
+            .env("DARNER_MNK", "1")
             // The account picker only, for the first ten seconds.
             .env("VICTORY_AUTO_A", "10")
             .stdin(Stdio::null())
@@ -482,6 +487,12 @@ mod tests {
         );
         assert_eq!(command.get_current_dir(), Some(dir.path()));
         assert_eq!(command.get_args().count(), 0);
+        let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("DARNER_MNK")).and_then(|v| *v),
+            Some(std::ffi::OsStr::new("1")),
+            "the Buns Darner build is the keyboard/mouse build"
+        );
     }
 
     #[test]

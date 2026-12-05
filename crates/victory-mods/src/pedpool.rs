@@ -3593,6 +3593,7 @@ pub fn hotkeys() {
             let mut f7_was = false;
         let mut f3_was = false;
         let mut f4_was = false;
+        let mut f2_was = false;
         loop {
             // SAFETY: GetAsyncKeyState only reads keyboard state.
             let f9 = unsafe { GetAsyncKeyState(0x78) } < 0;
@@ -3604,6 +3605,7 @@ pub fn hotkeys() {
             let f7 = unsafe { GetAsyncKeyState(0x76) } < 0;
             let f3 = unsafe { GetAsyncKeyState(0x72) } < 0;
             let f4 = unsafe { GetAsyncKeyState(0x73) } < 0;
+            let f2 = unsafe { GetAsyncKeyState(0x71) } < 0;
             let key_w = unsafe { GetAsyncKeyState(0x57) } < 0;
             let key_s = unsafe { GetAsyncKeyState(0x53) } < 0;
             let key_a = unsafe { GetAsyncKeyState(0x41) } < 0;
@@ -3795,6 +3797,12 @@ pub fn hotkeys() {
                 crate::vehicles::request_bring();
                 notify("CAR: queued for the game thread".to_owned());
             }
+            if f2 && !f2_was {
+                // F2 is TEST ALL now (the mouse-look lock moved to `~` and
+                // the Windows key): fan out one check per feature, whether
+                // the panel is open or not.
+                crate::test_all::request();
+            }
             f9_was = f9;
             f10_was = f10;
             f11_was = f11;
@@ -3804,6 +3812,7 @@ pub fn hotkeys() {
             f7_was = f7;
             f3_was = f3;
             f4_was = f4;
+            f2_was = f2;
             std::thread::sleep(Duration::from_millis(40));
         }
     });

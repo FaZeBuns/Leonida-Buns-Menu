@@ -345,19 +345,44 @@ pub fn tick() {
     }
 
     if let Some(action) = requested {
-        let target_readout = action.status_readout();
-        let queued_msg = if !crate::scriptvm::is_installed() {
-            "script VM hook inactive on this build".to_owned()
-        } else if !crate::scriptvm::is_ready() {
-            "queued — waiting for game scripts to finish loading".to_owned()
-        } else {
-            "queued for script VM...".to_owned()
-        };
-        menu::set_readout(target_readout, queued_msg);
+        menu::set_readout(action.status_readout(), queued_msg());
         queue(Request::Action(action));
     } else if refresh {
         queue(Request::Nearest);
     }
+}
+
+/// What a queued action reports while it waits for the script thread: shared
+/// by the menu path and the TEST ALL fan-out so both say the same thing.
+fn queued_msg() -> String {
+    if !crate::scriptvm::is_installed() {
+        "script VM hook inactive on this build".to_owned()
+    } else if !crate::scriptvm::is_ready() {
+        "queued — waiting for game scripts to finish loading".to_owned()
+    } else {
+        "queued for script VM...".to_owned()
+    }
+}
+
+/// F2 TEST ALL: spawn the default Super Emerus through the normal queue, so
+/// the script thread reports it to `vehicle.status` like a menu press.
+pub(crate) fn queue_test_spawn() {
+    let Some(class) = class_named("Super") else {
+        menu::set_readout(
+            "vehicle.status",
+            "test-all: no Super class in this build".to_owned(),
+        );
+        return;
+    };
+    let Some(model) = selected(class, None) else {
+        menu::set_readout(
+            "vehicle.status",
+            "test-all: Super has no models".to_owned(),
+        );
+        return;
+    };
+    menu::set_readout("vehicle.status", queued_msg());
+    queue(Request::Action(Action::Spawn(class, model, false)));
 }
 
 /// Runs queued vehicle and entity spawner actions on an idle game script thread.

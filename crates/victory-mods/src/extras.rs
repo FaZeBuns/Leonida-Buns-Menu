@@ -202,6 +202,12 @@ fn shvi_selftest() {
     }
 }
 
+/// F2 TEST ALL: heal through the normal queue, so the script thread reports
+/// it to `extras.status`.
+pub(crate) fn queue_test_heal() {
+    queue(Request::Heal);
+}
+
 pub fn tick() {
     crate::firstperson::tick();
     crate::shvi_cmd::tick();

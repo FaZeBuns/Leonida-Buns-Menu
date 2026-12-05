@@ -92,11 +92,12 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **F9** | One memory scan pass |
 | **F10** | Health probe |
 | **F12** | Teleport to the map waypoint |
+| **F2** | TEST ALL: money, spawn, weapons, weather, wardrobe, emote, heal at once (Home page button too) |
 | **F4** | Bring a nearby vehicle to you |
 | **LB + RB** (controller) | Open / close the menu |
 | **D-pad** (controller) | Move the cursor or change a choice |
 | **A / B** (controller) | Accept / back or close |
-| **Backtick / Tilde**, **F2**, **Windows** | Lock / unlock mouse look (keyboard-to-pad) |
+| **Backtick / Tilde**, **Windows** | Lock / unlock mouse look (keyboard-to-pad) |
 
 The menu's own pages are **Home**, **Self / Player**, **Vehicles**, **Hydra**,
 **Scan**, **Overlay**, **Visual / Panel**, **Render**, **Mods / Hooks**,
@@ -129,8 +130,9 @@ keyboard and mouse drive the same XInput pad as a physical controller:
 | `Ctrl`, `C` | R3 |
 | Left / middle / right mouse | RT / RB / LT |
 
-Mouse look is locked with the **backtick / tilde** key, **F2**, or the
-**Windows key**; press the same key again to unlock. **Esc** or **P** also unlocks. The
+Mouse look is locked with the **backtick / tilde** key or the
+**Windows key**; press the same key again to unlock. **Esc** or **P** also unlocks. (**F2**
+used to lock mouse look; it now runs TEST ALL.) The
 Windows key is swallowed while the game is focused, so it will not open Start.
 Opening the Buns Menu preserves the current mouse lock state: if it was locked,
 it stays locked; if it was unlocked, it stays unlocked. While the menu is open,
@@ -166,6 +168,22 @@ For how the launcher works and how releases are published, see
 **[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
+
+## What's new in 0.5.3
+
+- **Fixed mouse look doing nothing on Darner.** Pressing backtick/tilde or the
+  Windows key locked the cursor but the camera never moved: Darner drove the
+  camera only through its native raw-input hook, which stays starved while the
+  cursor clips. Darner now runs the same shared keyboard/mouse lock as Hydra,
+  launches as the keyboard/mouse build, and merges the shared right-stick
+  sample into its pad — so locking the mouse turns the camera, on every
+  runtime.
+- **F2 is now TEST ALL.** One press (or the Home page button) queues a safe
+  check in every script-thread feature at once — $1,000, a Super Emerus
+  spawn, the full weapon loadout, a thunderstorm, the Take the L emote and a
+  heal, with the Lucia outfit sequenced after the vehicle resolves — each
+  reporting to its own status readout. Backtick/tilde and the Windows key
+  remain the mouse-look lock.
 
 ## What's new in 0.5.2
 

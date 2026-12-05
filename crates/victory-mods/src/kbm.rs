@@ -5,7 +5,7 @@
 //! keys press buttons and the left stick, the mouse drives the right stick,
 //! LMB/RMB are the triggers and MMB is RB (`VICTORY_KBM_GTA`, on here; `=0`
 //! turns it off, `VICTORY_MOUSE_SENS` and `VICTORY_MOUSE_INVERT_Y` tune the
-//! look). `~` or F2 locks mouse-look, Esc/P releases it, and the Windows key
+//! look). Backtick/tilde locks mouse-look, Esc/P releases it, and the Windows key
 //! is swallowed by a low-level hook so the Start menu never opens. This is the
 //! same table, smoothing and lock behaviour Hydra's `gameinput` uses.
 
@@ -324,16 +324,17 @@ fn client(game: HWND) -> Option<RECT> {
     })
 }
 
-/// Runs the lock once a frame: `~`/F2 toggle, Esc/P release, cursor clipped to
-/// the title's client and recentred while locked. `open` is the Buns panel:
-/// the panel owns the cursor, so the lock is released while it is up.
+/// Runs the lock once a frame: backtick/tilde toggle, Esc/P release, cursor
+/// clipped to the title's client and recentred while locked. `open` is the
+/// Buns panel: the panel owns the cursor, so the lock is released while it is
+/// up. (F2 used to lock too; it is TEST ALL now.)
 pub fn poll(game: Option<HWND>, open: bool) {
     if !enabled() {
         return;
     }
     install();
     let mut inner = state();
-    let toggle = down(0x71) || down(0xC0) || WIN_TOGGLE.swap(false, Ordering::AcqRel);
+    let toggle = down(0xC0) || WIN_TOGGLE.swap(false, Ordering::AcqRel);
     let edge = toggle && !inner.toggle_was;
     inner.toggle_was = toggle;
     if edge && !open && game.is_some() {

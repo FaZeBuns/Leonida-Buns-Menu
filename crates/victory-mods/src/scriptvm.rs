@@ -1075,6 +1075,16 @@ struct ActiveSpawn {
 
 static ACTIVE_SPAWN: Mutex<Option<ActiveSpawn>> = Mutex::new(None);
 
+/// Whether no spawn is currently tracked. The staged TEST ALL fan-out uses
+/// this to queue the ped only after the vehicle resolves: both share this
+/// single slot, so queueing both at once would orphan the vehicle.
+pub fn spawn_idle() -> bool {
+    ACTIVE_SPAWN
+        .lock()
+        .map(|slot| slot.is_none())
+        .unwrap_or(false)
+}
+
 /// The reference of the most recent successful ped spawn, for the wardrobe's
 /// "spawn then control" fallback.
 static LAST_PED_SPAWN: Mutex<Option<[u64; 2]>> = Mutex::new(None);

@@ -146,6 +146,18 @@ fn selftest() {
     }
 }
 
+/// F2 TEST ALL: play the first clip through the normal stage machine, so the
+/// script thread reports it to `emotes.status`.
+pub(crate) fn queue_test() {
+    if let Ok(mut slot) = STAGE.lock() {
+        *slot = Some(Stage::Loading {
+            index: 0,
+            since: Instant::now(),
+        });
+    }
+    set_status("Take the L: loading dictionary…");
+}
+
 pub fn tick() {
     selftest();
     if !menu::visible() {
