@@ -21,8 +21,13 @@ New-Item -ItemType Directory -Force $Dist | Out-Null
 New-Item -ItemType Directory -Force $Work | Out-Null
 
 # Pinned to the revisions tested with the Buns menu. Update deliberately.
+# Foxhound's upstream (readmet3xt-lab/foxhound) was taken down in December
+# 2026 — GitHub reports "Repository not found", so no release build can
+# fetch it. It stays out of the matrix until its source is available again
+# (vendored snapshot like NVIDIA's, or a restored upstream); its launcher
+# keeps the installed build and retries later, so Foxhound players lose
+# nothing. Its patches stay checked in under scripts/hybrid-patches.
 $forks = @(
-    @{ Name = "Foxhound"; Repo = "readmet3xt-lab/foxhound"; Commit = "1e6a61be7f22028417254b70505bffa54a46eb55"; Menu = "none" },
     @{ Name = "NVIDIA"; Repo = "trustno1-coder/VIctory-NVIDIA"; Commit = "f5c3d24346c16bc7f96b2ccca0ad8789e5ac6367"; Menu = "nvidia" },
     @{ Name = "Drumroll"; Repo = "liam-mcelhaney122/VIctory-Drumroll"; Commit = "b3e7d82db4073951f2394a30630b231f60c1486f"; Menu = "none" }
 )

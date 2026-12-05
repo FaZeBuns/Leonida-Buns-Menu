@@ -184,6 +184,9 @@ For how the launcher works and how releases are published, see
   heal, with the Lucia outfit sequenced after the vehicle resolves — each
   reporting to its own status readout. Backtick/tilde and the Windows key
   remain the mouse-look lock.
+- **No new Foxhound build this time.** Its upstream source is currently
+  unavailable, so this release carries no new Foxhound exe; its launcher
+  keeps the installed build and retries the update later.
 
 ## What's new in 0.5.2
 
