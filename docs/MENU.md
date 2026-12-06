@@ -2,13 +2,13 @@
 
 ## Opening and closing
 
-- **F1** or **F8** opens and closes the panel.
+- **F8** opens and closes the panel (**F1** outside Darner/Larp).
 - **LB + RB** on a controller opens and closes it too.
 - The panel takes the mouse and controller while it is open. Click a row to
   select it, click a toggle/choice to change it, or use the keyboard/controller.
 - **Esc**, **Backspace** or **Delete** goes back one page; at the root it
   closes the panel. **B** does the same on a controller.
-- **F7** toggles the FPS overlay even while the panel is closed.
+- **F7** toggles the FPS overlay even while the panel is closed (not on Larp).
 
 Every toggle and choice is written to `%LOCALAPPDATA%\VIctory\config\menu.cfg`
 automatically on the presented frame where it changes, so closing the game and
@@ -66,7 +66,12 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 | F7 | FPS overlay on/off |
 | F9 | One memory scan pass |
 | F10 | Health probe |
-| F1 / F8 | Open the panel |
+| F8 (F1 outside Darner/Larp) | Open the panel |
+
+On **Larp** these world hotkeys are off: F2-F12 stay with Larp's built-in
+keyboard input and its own F10 settings tree. F8 and LB + RB open the Buns
+panel (F1 stays Larp's), and F5 only hands input back while the panel is open.
+No-clip remains available from **Self → No-clip** on Larp.
 
 ## Pages
 
@@ -183,7 +188,7 @@ Panel -> Banner**.
 
 ## Troubleshooting the panel
 
-- **No panel:** focus the game window and press F1/F8. If the game is running
+- **No panel:** focus the game window and press F8 (or F1 outside Darner/Larp). If the game is running
   full-screen exclusive, try borderless/windowed.
 - **Panel draws but keys do not move:** click the game window first so it owns
   the keyboard focus.

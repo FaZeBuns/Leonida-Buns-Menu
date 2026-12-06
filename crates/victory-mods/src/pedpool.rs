@@ -2090,6 +2090,13 @@ pub fn script_player_tick(image: usize) {
         return;
     }
 
+    // No-clip is also a menu toggle, so Larp can reach it without F6. F6
+    // writes the same toggle, keeping the two paths in step.
+    let menu_noclip = crate::menu::toggle("player.noclip");
+    if menu_noclip != NOCLIP.load(Ordering::Acquire) {
+        NOCLIP.store(menu_noclip, Ordering::Release);
+    }
+
     // F5: God Mode toggle on the script thread.
     if PENDING_GOD_TOGGLE.swap(false, Ordering::AcqRel) {
         let on = !GOD.load(Ordering::SeqCst);
@@ -3594,6 +3601,10 @@ pub fn hotkeys() {
         return;
     }
     std::thread::spawn(|| {
+        // Larp owns its keyboard (including F10's settings tree), so this
+        // thread may not act on F2-F12 there. It still runs the money file
+        // automation and keeps the no-clip key mask current below.
+        let keyboard = !crate::larp_host();
         let mut session: Option<(Vec<Track>, Vec<usize>)> = None;
         // Unattended money runs: `VICTORY_MONEY_SCAN=90` scans ninety seconds
         // after start, reading the amounts from money.txt, and
@@ -3689,7 +3700,7 @@ pub fn hotkeys() {
                     }
                 }
             }
-            if f9 && !f9_was {
+            if keyboard && f9 && !f9_was {
                 let image = crate::scan::image_base();
                 match collect_tracks(image) {
                     Some(tracks) => {
@@ -3721,7 +3732,7 @@ pub fn hotkeys() {
                     }
                 }
             }
-            if f10 && !f10_was {
+            if keyboard && f10 && !f10_was {
                 match session.take() {
                     Some((mut tracks, splits)) if !splits.is_empty() => {
                         say("F10: recording your stand-still for 5 s".to_owned());
@@ -3736,7 +3747,7 @@ pub fn hotkeys() {
                     _ => say("F10: hold F9 while walking first, then tap F10".to_owned()),
                 }
             }
-            if f11 && !f11_was {
+            if keyboard && f11 && !f11_was {
                 let image = crate::scan::image_base();
                 if unsafe { GetAsyncKeyState(0x11) } < 0 {
                     // Ctrl+F11 keeps the old teleport test.
@@ -3766,27 +3777,28 @@ pub fn hotkeys() {
                     notify("MONEY: see the log for what changed");
                 }
             }
-            if f12 && !f12_was {
+            if keyboard && f12 && !f12_was {
                 PENDING_WAYPOINT_TP.store(true, Ordering::Release);
             }
-            if f7 && !f7_was && !crate::menu::visible() {
+            if keyboard && f7 && !f7_was && !crate::menu::visible() {
                 let on = !crate::menu::toggle("overlay.fps");
                 let mut menu = crate::menu::global();
                 menu.set_toggle("overlay.fps", on);
                 notify(format!("FPS overlay: {}", if on { "on" } else { "off" }));
             }
-            if f3 && !f3_was {
+            if keyboard && f3 && !f3_was {
                 let image = crate::scan::image_base();
                 probe_ped(image);
             }
             // While the menu is open F5 belongs to the panel: it toggles
             // whether the menu keeps the mouse and input or hands them back.
-            if f5 && !f5_was && !crate::menu::visible() {
+            if keyboard && f5 && !f5_was && !crate::menu::visible() {
                 PENDING_GOD_TOGGLE.store(true, Ordering::Release);
             }
-            if f6 && !f6_was {
+            if keyboard && f6 && !f6_was {
                 let on = !NOCLIP.load(Ordering::SeqCst);
                 NOCLIP.store(on, Ordering::SeqCst);
+                crate::menu::global().set_toggle("player.noclip", on);
                 say(format!(
                     "noclip: {} at {:.0} m/s",
                     if on { "on" } else { "off" },
@@ -3820,13 +3832,13 @@ pub fn hotkeys() {
                 key_bits |= KEY_BIT_SHIFT;
             }
             NOCLIP_KEYS.store(key_bits, Ordering::Relaxed);
-            if f4 && !f4_was {
+            if keyboard && f4 && !f4_was {
                 // Do not call the closest-vehicle native from this thread: it
                 // has no script-thread context and crashes inside the title.
                 crate::vehicles::request_bring();
                 notify("CAR: queued for the game thread".to_owned());
             }
-            if f2 && !f2_was {
+            if keyboard && f2 && !f2_was {
                 // F2 is TEST ALL now (the mouse-look lock moved to `~` and
                 // the Windows key): fan out one check per feature, whether
                 // the panel is open or not.

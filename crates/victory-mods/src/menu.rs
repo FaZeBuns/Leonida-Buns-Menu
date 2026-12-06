@@ -19,7 +19,7 @@ use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
 /// stays `0.4.8`; the panel and the launcher show the release number instead.
-pub const VERSION: &str = "0.5.5";
+pub const VERSION: &str = "0.5.5.1";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -1440,6 +1440,7 @@ fn label(entry: &Entry) -> String {
         "player.lift" => "Lift 5 m".to_owned(),
         "player.hold" => "Hold position".to_owned(),
         "player.fly" => "Fly (hover)".to_owned(),
+        "player.noclip" => "No-clip".to_owned(),
         "player.noclip.speed" => "No-clip speed".to_owned(),
         "player.fly.up" => "Fly: up 2 m".to_owned(),
         "player.fly.down" => "Fly: down 2 m".to_owned(),
@@ -1762,7 +1763,10 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Action("player.lift") => "Five metres straight up, if you are stuck",
         Entry::Toggle("player.hold") => "Pins you to the marked spot until switched off",
         Entry::Toggle("player.fly") => "Hovers where you are; no falling, no gravity",
-        Entry::Choice("player.noclip.speed") => "Metres per second while no-clip (F6) is on",
+        Entry::Toggle("player.noclip") => {
+            "Fly through the world with WASD (F6 on builds that have it)"
+        }
+        Entry::Choice("player.noclip.speed") => "Metres per second while no-clip is on",
         Entry::Action("player.fly.up") => "Raises the hover two metres",
         Entry::Action("player.fly.down") => "Lowers the hover two metres",
         Entry::Readout("player.spot") => "The spot the last mark remembered",
@@ -1840,6 +1844,7 @@ pub fn install_default() {
         Page::new("Self")
             .with(Entry::Toggle("player.hold"))
             .with(Entry::Toggle("player.fly"))
+            .with(Entry::Toggle("player.noclip"))
             .with(Entry::Choice("player.noclip.speed"))
             .with(Entry::Toggle("player.god"))
             .with(Entry::Note("no-clip speed, flight and invincibility")),
@@ -2072,7 +2077,9 @@ pub fn install_default() {
     );
     menu.add_page(
         Page::new("Keys")
-            .with(Entry::Note("F8 opens this panel, F7 the FPS box"))
+            .with(Entry::Note("F8 opens this panel; the FPS box is on Overlay"))
+            .with(Entry::Note("Larp keeps F1-F12 native; only F8 opens this"))
+            .with(Entry::Note("Larp no-clip is Self, then No-clip"))
             .with(Entry::Note("controller: LB+RB opens, D-pad moves"))
             .with(Entry::Note("controller: A accepts, B goes back"))
             .with(Entry::Note("up and down move the cursor"))
@@ -2251,6 +2258,7 @@ pub fn install_default() {
         ("menu.hints", true),
         ("menu.footer", true),
         ("player.hold", false),
+        ("player.noclip", false),
         ("player.god", false),
         ("vehicle.spawn.enter", false),
     ] {

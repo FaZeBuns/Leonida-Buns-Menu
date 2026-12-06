@@ -912,14 +912,24 @@ impl LauncherApp {
         paint_glass_card(painter, rect);
 
         let inner = rect.shrink2(Vec2::new(16.0, 14.0));
+        let larp = self.build == Build::Larp;
 
         // Card Header
         let header_h = 22.0;
-        paint_section_title(painter, inner.min, "CONTROLS & KEYBINDS", CYAN);
+        paint_section_title(
+            painter,
+            inner.min,
+            if larp {
+                "LARP NATIVE INPUT"
+            } else {
+                "CONTROLS & KEYBINDS"
+            },
+            CYAN,
+        );
         painter.text(
             egui::pos2(inner.right(), inner.top() + header_h * 0.5),
             Align2::RIGHT_CENTER,
-            "KBM + CONTROLLER",
+            if larp { "NO BUNS HOTKEYS" } else { "KBM + CONTROLLER" },
             semibold_font(10.0),
             TEXT_MUTED,
         );
@@ -937,7 +947,11 @@ impl LauncherApp {
         let row_h = (remaining_for_rows / 10.0).clamp(22.0, 27.5);
 
         // Section 1: Menu & Input
-        paint_group_label(painter, egui::pos2(inner.left(), y), "MENU & INPUT");
+        paint_group_label(
+            painter,
+            egui::pos2(inner.left(), y),
+            if larp { "BUNS MENU" } else { "MENU & INPUT" },
+        );
         y += 18.0;
 
         const MENU_KEYS: &[(&str, &str)] = &[
@@ -947,7 +961,14 @@ impl LauncherApp {
             ("F5 (in menu)", "Switch menu / game input"),
             ("~ / F2 / Win", "Lock or unlock mouse look"),
         ];
-        for (key, desc) in MENU_KEYS {
+        const LARP_MENU_KEYS: &[(&str, &str)] = &[
+            ("F8", "Open or close Buns Menu"),
+            ("Arrows + Enter", "Navigate pages and select"),
+            ("Esc / Backspace", "Go back or close menu"),
+            ("F5 (in menu)", "Switch menu / game input"),
+            ("LB + RB", "Controller opens or closes it"),
+        ];
+        for (key, desc) in if larp { LARP_MENU_KEYS } else { MENU_KEYS } {
             let row_rect =
                 Rect::from_min_size(egui::pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
             paint_keybind_row(painter, row_rect, key, desc);
@@ -962,7 +983,11 @@ impl LauncherApp {
         y += 8.0;
 
         // Section 2: World Hotkeys
-        paint_group_label(painter, egui::pos2(inner.left(), y), "WORLD HOTKEYS");
+        paint_group_label(
+            painter,
+            egui::pos2(inner.left(), y),
+            if larp { "NATIVE LARP KEYS" } else { "WORLD HOTKEYS" },
+        );
         y += 18.0;
 
         const WORLD_KEYS: &[(&str, &str)] = &[
@@ -972,7 +997,14 @@ impl LauncherApp {
             ("F7", "Toggle FPS overlay"),
             ("F12", "Teleport to map waypoint"),
         ];
-        for (key, desc) in WORLD_KEYS {
+        const LARP_WORLD_KEYS: &[(&str, &str)] = &[
+            ("F10", "Larp settings (native)"),
+            ("F", "Account picker (native)"),
+            ("Space", "Screen narration (native)"),
+            ("Shift", "Player (native)"),
+            ("No Buns F4-F12", "World hotkeys stay off"),
+        ];
+        for (key, desc) in if larp { LARP_WORLD_KEYS } else { WORLD_KEYS } {
             let row_rect =
                 Rect::from_min_size(egui::pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
             paint_keybind_row(painter, row_rect, key, desc);

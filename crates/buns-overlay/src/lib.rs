@@ -9,7 +9,7 @@
 //! simpler menu beside it.
 //!
 //! The window is topmost, takes no focus and is shown only while the menu is
-//! open (F8; F1 also opens it except in Darner, where F1 is Darner's own menu).
+//! open (F8; F1 also opens it except in Darner and Larp, where F1 is their own).
 
 #![cfg(windows)]
 
@@ -53,11 +53,6 @@ const CLASS_NAME: &str = "BunsMenuOverlay";
 /// no longer depend on it: the overlay is the present-thread host for every
 /// build that installs it (see `tick`).
 static DARNER_HOST: AtomicBool = AtomicBool::new(false);
-
-/// Set by [`install_larp`]. Larp has its own complete F10 settings tree and
-/// native keyboard/mouse path, so the Victory quality page is left out; the
-/// Buns panel adds only the shared feature pages.
-static LARP_HOST: AtomicBool = AtomicBool::new(false);
 
 /// Whether this overlay is running inside Darner. Darner keeps its own F1
 /// settings menu and its own quality tree, so only F8 opens the Buns panel and
@@ -154,14 +149,14 @@ pub fn install_darner(image_base: usize) {
 /// out (Larp's F10 tree owns quality), while the shared feature pages and the
 /// script VM still install.
 pub fn install_larp(image_base: usize) {
-    LARP_HOST.store(true, Ordering::Release);
+    victory_mods::set_larp_host();
     install(image_base);
 }
 
 /// Whether this overlay is running inside Larp. Larp's own F10 settings tree
 /// covers quality and output, so the Buns quality page would be a dead page.
 fn larp_build() -> bool {
-    LARP_HOST.load(Ordering::Relaxed)
+    victory_mods::larp_host()
         || std::env::var_os("BUNS_MENU_LARP").is_some()
         || std::env::current_exe().ok().is_some_and(|exe| {
             exe.file_name()
@@ -175,6 +170,10 @@ fn larp_build() -> bool {
 pub fn install(image_base: usize) {
     if STARTED.set(()).is_err() {
         return;
+    }
+    // Keep the env/exe fallback in step with the explicit install_larp call.
+    if larp_build() {
+        victory_mods::set_larp_host();
     }
     victory_mods::scan::set_image_base(image_base);
     // The script VM powers every async feature (vehicle/ped/object spawn,
@@ -632,10 +631,16 @@ unsafe fn tick(hwnd: HWND) {
     // `victory_mods::tick_all` keeps the two hosts from drifting apart.
     victory_mods::tick_all();
     quality::tick();
+    let larp = larp_build();
     let mut key = None;
     let panel_open = victory_mods::menu::global().open;
     for pressed in victory_mods::keys::poll() {
         key = Some(pressed);
+        // Larp owns its keyboard. Only the panel toggle and the panel's own
+        // navigation reach the menu; F5/F6/F7/F9/F10 stay Larp's keys.
+        if larp && !larp_menu_key(pressed, panel_open) {
+            continue;
+        }
         // F7 is the mod hotkey while the panel is closed; sending it to
         // the menu as well would toggle the FPS box twice.
         if pressed != Key::F7 || panel_open {
@@ -644,8 +649,9 @@ unsafe fn tick(hwnd: HWND) {
     }
 
     // F1 is the old habit; the menu itself only knows F8. In Darner F1 belongs
-    // to Darner's own settings menu, so the Buns panel stays on F8 there.
-    if !darner_build() {
+    // to Darner's own settings menu and in Larp it belongs to Larp, so those
+    // two builds keep the Buns panel on F8 only.
+    if !darner_build() && !larp_build() {
         let f1 = unsafe { GetAsyncKeyState(0x70) as u16 & 0x8000 != 0 };
         let was = F1_DOWN.with(Cell::get);
         if f1 && !was {
@@ -1812,7 +1818,13 @@ mod harness {
         let _ = std::fs::remove_file(&path);
         let mut pointer = pointer_at(&path);
         let mut desk = Scripted::default();
-        let plan = plan_for(&pointer);
+        let mut plan = plan_for(&pointer);
+        // The root page is tall enough at 1080p that a legitimate extra status
+        // row can fill the screen and leave no vertical drag range. This test
+        // is about the drag arithmetic, not the screen edge, so give it room;
+        // the clamp is covered below against the same height.
+        plan.ch = plan.h + 500;
+        let screen_h = plan.ch;
 
         // A 3 px nudge is a click, not a drag; the header row does nothing.
         desk.cursor = (plan.x + 100, plan.y + 4);
@@ -1833,20 +1845,41 @@ mod harness {
         desk.cursor = (plan.x + 130, plan.y + 14);
         pointer.poll(&desk, std::ptr::null_mut(), &plan);
         assert_eq!(pointer.origin, (30, 10));
-        let moved = plan_for(&pointer);
+        let mut moved = plan_for(&pointer);
+        moved.ch = screen_h;
         assert_eq!((moved.x, moved.y), (90, 70), "the window follows the box");
 
         // Past the bottom-right corner: clamped to the title's client area.
         desk.cursor = (5000, 5000);
         pointer.poll(&desk, std::ptr::null_mut(), &moved);
-        assert_eq!(pointer.origin, (1920 - 756, 1080 - moved.h));
+        assert_eq!(pointer.origin, (1920 - 756, screen_h - moved.h));
         desk.left = false;
         pointer.poll(&desk, std::ptr::null_mut(), &moved);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            format!("{} {}", 1920 - 756, 1080 - moved.h),
+            format!("{} {}", 1920 - 756, screen_h - moved.h),
             "the box file holds Hydra's format"
         );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_full_height_panel_has_no_vertical_drag_range() {
+        let _guard = fresh(true);
+        let path = std::env::temp_dir().join("buns-harness-full-height.pos");
+        let mut pointer = pointer_at(&path);
+        let mut desk = Scripted::default();
+        let mut plan = plan_for(&pointer);
+        plan.ch = plan.h;
+
+        desk.cursor = (plan.x + 100, plan.y + 4);
+        desk.left = true;
+        pointer.poll(&desk, std::ptr::null_mut(), &plan);
+        desk.cursor = (plan.x + 130, plan.y + 14);
+        pointer.poll(&desk, std::ptr::null_mut(), &plan);
+        assert_eq!(pointer.origin, (30, 0), "the screen edge holds y while x moves");
+        desk.left = false;
+        pointer.poll(&desk, std::ptr::null_mut(), &plan);
         let _ = std::fs::remove_file(&path);
     }
 
@@ -1982,6 +2015,43 @@ mod harness {
         let stalled = hud_sample(&mut hud, start + Duration::from_millis(200 * 62), 12 * 62)
             .expect("the last good sample");
         assert_eq!(stalled.history.len(), 50);
+    }
+}
+
+/// The keys the shared panel takes on Larp, whose title reads the same
+/// keyboard. F8 toggles the panel; while it is open the arrows/Enter/Escape
+/// navigate it. F5 is the panel's hand-back gesture. The mod hotkeys are not
+/// part of Larp's input; its own F10 settings tree keeps F10.
+fn larp_menu_key(key: Key, panel_open: bool) -> bool {
+    if panel_open {
+        !matches!(key, Key::F7 | Key::F9 | Key::F10)
+    } else {
+        key == Key::F8
+    }
+}
+
+#[cfg(test)]
+mod larp_key_tests {
+    use super::larp_menu_key;
+    use crate::Key;
+
+    #[test]
+    fn larp_keeps_its_native_keys() {
+        for key in [
+            Key::F5,
+            Key::F6,
+            Key::F7,
+            Key::F9,
+            Key::F10,
+            Key::Up,
+            Key::Enter,
+        ] {
+            assert!(!larp_menu_key(key, false), "closed panel must not take {key:?}");
+        }
+        assert!(larp_menu_key(Key::F8, false));
+        assert!(larp_menu_key(Key::F8, true));
+        assert!(larp_menu_key(Key::Up, true));
+        assert!(!larp_menu_key(Key::F10, true));
     }
 }
 

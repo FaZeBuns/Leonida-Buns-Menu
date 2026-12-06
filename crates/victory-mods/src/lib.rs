@@ -52,6 +52,20 @@ pub mod weapons;
 pub mod weather;
 pub mod writewatch;
 
+/// Set by `buns_overlay::install_larp`: Larp owns its keyboard path, so the
+/// shared mod hotkey thread must not act on F2-F12 there. It still runs the
+/// money automation and samples the no-clip movement keys without acting on
+/// the title's F-keys.
+static LARP_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_larp_host() {
+    LARP_HOST.store(true, std::sync::atomic::Ordering::Release);
+}
+
+pub fn larp_host() -> bool {
+    LARP_HOST.load(std::sync::atomic::Ordering::Acquire)
+}
+
 pub use dump::{Json, Snapshot, write_snapshot};
 pub use codehook::RemapFn;
 pub use hooks::{Code, Hook, ImportHook, Pattern};

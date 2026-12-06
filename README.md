@@ -82,7 +82,7 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 
 | Key | Action |
 | :--- | :--- |
-| **F1** or **F8** | Open / close the menu (in Darner use **F8**: Darner keeps **F1**) |
+| **F8** (or **F1** outside Darner/Larp) | Open / close the menu |
 | **Arrow keys** | Move the cursor / change a choice |
 | **Enter** | Toggle, activate, or open a submenu |
 | **Esc**, **Backspace** | Back one page; close at the root |
@@ -98,6 +98,12 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **D-pad** (controller) | Move the cursor or change a choice |
 | **A / B** (controller) | Accept / back or close |
 | **Backtick / Tilde**, **Windows** | Lock / unlock mouse look (keyboard-to-pad) |
+
+On **Larp**, the world hotkeys above (F2-F12) are left to Larp's own native
+keyboard controls. The Buns panel opens with **F8** or **LB + RB** (not F1,
+which stays Larp's); **F5** only hands input back while the panel is open.
+No-clip is on **Self → No-clip** instead of F6. Larp's **F10** settings tree
+and its keyboard prompts stay untouched.
 
 The menu's own pages are **Home**, **Self / Player**, **Vehicles**, **Hydra**,
 **Scan**, **Overlay**, **Visual / Panel**, **Render**, **Mods / Hooks**,
@@ -154,7 +160,7 @@ menu has its own keyboard and controller navigation.
 3. Press **SETUP** once, then select the folder. The launcher downloads the runtime and Agility SDK
    and marks each row **READY**.
 4. Press **PLAY**. The launcher closes and the game starts with the menu loaded.
-   Press **F1** or **F8** in game.
+   Press **F8** (or **F1** outside Darner/Larp) in game.
 
 On later launches the launcher:
 
@@ -172,6 +178,21 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.1
+
+- **Larp keeps its built-in keyboard input.** The launcher no longer forces
+  `LARP_CONTROLS=mnk`; Larp's own `auto` mode uses the keyboard until a gamepad
+  is used, then switches to the pad. This is the path a Steam Deck controller
+  would use, though the Windows build itself has not been run on a Steam Deck.
+- **No Buns world hotkeys on Larp.** F2-F12 are Larp's keys: its own F10
+  settings tree, account picker and keyboard prompts handle them. The Buns
+  panel still opens with F8 or LB + RB, and F5 only hands input back while the
+  panel is open. The shared keyboard-to-pad stand-in is not installed on Larp.
+  F6 and the other Buns-only hotkey actions are therefore unbound on this
+  build. No-clip is still reachable from **Self → No-clip**; the menu pages
+  keep the actions they expose.
+- **Version 0.5.5.1** in the panel and launcher footer.
+
 ## What's new in 0.5.5
 
 - **Larp is the sixth build.** The launcher now installs
@@ -183,7 +204,7 @@ For how the launcher works and how releases are published, see
   starts through `bin\larp.exe run ... --console series-x --execute`, reads
   Larp's `options.ini` frame-rate and stream-budget settings, and keeps the
   player's `options.ini`, `controls.ini`, cache and saves across updates.
-  **F1/F8** opens the Buns panel; Larp's own **F10** settings tree stays
+  **F8** opens the Buns panel; Larp's own **F10** settings tree stays
   unchanged. Larp is GPL-3.0-or-later; its corresponding source is the public
   `gamingwithhomie/larp` repository, and the exact commit is recorded in
   `scripts/build-larp.ps1`.
@@ -553,7 +574,7 @@ For how the launcher works and how releases are published, see
 
 ## What you get
 
-- **In-game menu** (`F1` / `F8`) with mouse and keyboard navigation.
+- **In-game menu** (`F8`; `F1` outside Darner/Larp) with mouse and keyboard navigation.
 - **Player tools:** god mode, no-clip, waypoint teleport, bring nearby vehicle,
   position readouts, health probe and player scans.
 - **Wardrobe & characters:** naked/strip toggle, outfit presets, a ped spawner
@@ -632,7 +653,7 @@ Use this when you want to build or modify the runtime yourself.
    - It downloads the required DirectX 12 Agility SDK, builds the runtime, and
      runs the GPU probe.
 3. **Launch it.** The setup offers to start the game; after that, double-click
-   **`Run-Leonida-Buns-Menu.cmd`**. In game, press **F1** or **F8** for the menu.
+   **`Run-Leonida-Buns-Menu.cmd`**. In game, press **F8** (or **F1** outside Darner/Larp) for the menu.
 
 This repository **does not contain or download game files**. You must own a
 legal copy of the game and point the setup at your own dump. The setup only
@@ -721,7 +742,7 @@ says `files` was not found, you selected the wrong level.
 | `files` not found | Select the folder that directly contains the exe, not its parent. |
 | `cargo` or `link.exe` not found | Run `Setup-Leonida-Buns-Menu.cmd -InstallBuildTools`. |
 | `0x887E0003` at startup | The Agility SDK is missing or the wrong version. Press **SETUP** again or run `.\Get-Agility-SDK.cmd` for a source build. |
-| Menu does not open | Click the game window to focus it, then press **F1** or **F8**. |
+| Menu does not open | Click the game window to focus it, then press **F8** (or **F1** outside Darner/Larp). |
 | Stutter while moving | Run `.\Warm-Shaders.cmd` after the first launch or a driver update. |
 | Low VRAM | Use `Run-Leonida-Buns-Menu.cmd -FourGB`. |
 | Build/test details | See **[docs/QUICKSTART.md](docs/QUICKSTART.md)**. |

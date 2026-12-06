@@ -646,10 +646,10 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
             .env("LARP_SHADER_REPLACE", shaders)
             .env("LARP_DLSS_PATH", dir.join("bin").join("dlss"))
             .env("LARP_FSR_PATH", dir.join("bin").join("fsr"))
-            // Larp's native keyboard/mouse path (controls.ini) is the only
-            // keyboard path; the Buns overlay deliberately does not install
-            // the shared sample on this build.
-            .env("LARP_CONTROLS", "mnk")
+            // Larp owns its keyboard and mouse path (Raw Input and optional
+            // controls.ini). Leave controls on its default `auto`: keyboard
+            // until a gamepad is used, so the same install works on a Steam
+            // Deck controller without forcing PC mode.
             .env("LARP_FRAME_RATE", frame_rate.to_string())
             .env("LARP_PROMPTS", "auto")
             .env("LARP_DS_TRIGGERS", "1")
@@ -822,7 +822,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at(dir.path().join("home"));
         let release = Release {
-            tag: "v0.5.5".to_owned(),
+            tag: "v0.5.5.1".to_owned(),
             assets: [(
                 "Victory-Larp.zip".to_owned(),
                 format!("http://{address}/Victory-Larp.zip"),
@@ -961,11 +961,9 @@ mod tests {
             .copied();
         assert_eq!(budget, Some(std::ffi::OsStr::new("2000")));
         let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
-        assert_eq!(
-            env.get(std::ffi::OsStr::new("LARP_CONTROLS"))
-                .and_then(|v| *v),
-            Some(std::ffi::OsStr::new("mnk")),
-            "Larp uses its native keyboard/mouse path"
+        assert!(
+            !env.contains_key(std::ffi::OsStr::new("LARP_CONTROLS")),
+            "Larp picks its native auto keyboard/gamepad mode"
         );
         assert!(
             env.contains_key(std::ffi::OsStr::new("LARP_SHADER_REPLACE")),

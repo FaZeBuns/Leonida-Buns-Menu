@@ -1,9 +1,10 @@
 //! Keyboard edges for the menu.
 //!
-//! The title reads the pad, not the keyboard, so nothing else in the runtime
-//! looks at these keys. Edges are taken from the host's own key state, which the
-//! window procedure already receives; polling it keeps the menu independent of
-//! which thread owns the window's message loop.
+//! Most builds read the pad, not the keyboard, so nothing else in the runtime
+//! looks at these keys. Larp reads its own keyboard too; its overlay filters
+//! this list so only the panel's keys reach it. Edges are taken from the host's
+//! own key state, which the window procedure already receives; polling it keeps
+//! the menu independent of which thread owns the window's message loop.
 
 /// The keys the menu uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

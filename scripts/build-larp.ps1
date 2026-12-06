@@ -144,9 +144,9 @@ Menu version: $menuVersion
 Larp source:  https://github.com/$repo @ $commit
 Official runtime package: $officialVersion ($officialAsset)
 
-The Buns panel opens with F1 or F8 (LB + RB on a pad). F5 hands input back to
+The Buns panel opens with F8 (LB + RB on a pad); F1 stays Larp's. F5 hands input back to
 the game while the panel is open. Larp's own F10 settings tree is unchanged.
-The launcher starts this package with Larp's native keyboard/mouse path and its
+The launcher starts this package with Larp's native auto keyboard/gamepad path and its
 own shader replacements; do not launch this exe without the rest of this folder.
 "@
 Write-Text (Join-Path $larpRoot "BUNS-MENU.txt") $readme
