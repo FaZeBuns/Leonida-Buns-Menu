@@ -608,7 +608,7 @@ mod tests {
             .set_installed_version(Build::Hydra, "v0.4.8.5")
             .unwrap();
         paths
-            .set_installed_version(Build::Foxhound, "v0.4.8.7")
+            .set_installed_version(Build::Drumroll, "v0.4.8.7")
             .unwrap();
         assert_eq!(
             paths.installed_version_for(Build::Hydra).as_deref(),
@@ -664,19 +664,19 @@ mod tests {
         let paths = Paths::at(dir.path());
         let profile = [("VICTORY_MENU_OUTPUT", "3840x2160")];
         paths
-            .seed_build_settings(Build::Foxhound, &profile)
+            .seed_build_settings(Build::Drumroll, &profile)
             .unwrap();
         paths.seed_build_settings(Build::Nvidia, &profile).unwrap();
         paths.seed_build_settings(Build::Darner, &profile).unwrap();
         paths.seed_build_settings(Build::Larp, &profile).unwrap();
 
-        let foxhound = paths.build_settings_path(Build::Foxhound);
+        let drumroll = paths.build_settings_path(Build::Drumroll);
         let nvidia = paths.build_settings_path(Build::Nvidia);
-        assert_ne!(foxhound, nvidia);
-        assert!(foxhound.is_file());
+        assert_ne!(drumroll, nvidia);
+        assert!(drumroll.is_file());
         assert!(nvidia.is_file());
         assert!(
-            std::fs::read_to_string(&foxhound)
+            std::fs::read_to_string(&drumroll)
                 .unwrap()
                 .contains("VICTORY_MENU_OUTPUT=3840x2160")
         );

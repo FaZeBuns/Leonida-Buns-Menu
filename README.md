@@ -104,7 +104,8 @@ On **Larp**, **F5** god mode (with the panel closed), **F6** no-clip and
 (F1-F4, F7, F9-F11) stays with Larp's native keyboard controls, including its
 **F10** settings tree. The Buns panel opens with **F8** or **LB + RB** (not
 F1, which stays Larp's); **F5** hands input back while the panel is open.
-No-clip is also on **Self → No-clip**. Larp's keyboard prompts stay untouched.
+No-clip is also on **Self → No-clip**. Larp's `controls.ini` still overrides
+any default row.
 
 The menu's own pages are **Home**, **Self / Player**, **Vehicles**, **Hydra**,
 **Scan**, **Overlay**, **Visual / Panel**, **Render**, **Mods / Hooks**,
@@ -137,12 +138,16 @@ keyboard and mouse drive the same XInput pad as a physical controller:
 | `Ctrl`, `C` | R3 |
 | Left / middle / right mouse | RT / RB / LT |
 
+Larp's native path uses the same keys, but maps middle mouse to **R3** and the
+side buttons to **LB / RB**. Its `controls.ini` can change any of them.
+
 Mouse look is locked with the **backtick / tilde** key or the
 **Windows key**; press the same key again to unlock. **Esc** or **P** also unlocks. (**F2**
 used to lock mouse look; it now runs TEST ALL.) These binds are the same on
-Hydra, Darner, NVIDIA and Drumroll. Larp keeps its own native GTA-style
-keyboard/mouse path and its own `controls.ini` (package root or `bin`), so it
-never receives this table twice. The
+Hydra, Darner, NVIDIA and Drumroll. Larp keeps its own native mouse and
+keyboard path, but its default keys are this same table; a `controls.ini` in
+the package root or `bin` overrides any row. It therefore never receives this
+table twice. The
 Windows key is swallowed while the game is focused, so it will not open Start.
 Opening the Buns Menu preserves the current mouse lock state: if it was locked,
 it stays locked; if it was unlocked, it stays unlocked. While the menu is open,
@@ -178,6 +183,41 @@ For how the launcher works and how releases are published, see
 **[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
+
+## What's new in 0.5.5.3
+
+- **The Windows key locks and unlocks mouse look on NVIDIA and Drumroll.**
+  Those two forks installed their own low-level Windows-key hook, which
+  swallowed the key before the shared keyboard/mouse service could see it;
+  the hook changed only the pointer visibility, so `~` worked but Windows did
+  not. The forks now leave the key, the cursor clip and Esc/P to the one
+  shared service, and their window procedure only keeps the pointer hidden
+  while that service reports the look locked. Windows now toggles exactly as
+  it does on Hydra.
+- **Larp's keyboard uses Hydra's key table.** With no custom `controls.ini`,
+  Larp's native mouse and keyboard path now presses the same controls as
+  Hydra: Esc/`,` menu, Enter/Space A, Backspace/X B, R X, F Y, Tab/Q LB, E RB,
+  Shift L3, Ctrl/C R3, V/M View, Z/B/N/T D-pad and the arrow keys. The mouse,
+  raw input and `controls.ini` override path are unchanged. Larp's map moved
+  to **Insert** so `M` can be View, and the old `1`-`4` D-pad extras were
+  dropped.
+- **Opening the Larp panel no longer releases the mouse.** F8 now leaves
+  Larp's native capture exactly as it was: locked stays locked, unlocked
+  stays unlocked. The panel also stops reporting a controller disconnect
+  when it opens, because the input host no longer invents four connected pad
+  slots that disappear again when the panel closes.
+- **Menu settings reach the disk on the frame they change.** Autosave now
+  runs after every key and before a notification's early return, and a failed
+  write stays dirty so the next tick retries instead of losing the change.
+  `%LOCALAPPDATA%\VIctory\config\menu.cfg` remains the one file every build
+  reads, so a choice made in Hydra, NVIDIA, Drumroll, Darner or Larp comes
+  back on the next launch.
+- **Foxhound is gone from the launcher and releases.** Its upstream source has
+  been unavailable since December 2026; the build selector, release assets,
+  workflows and build scripts now carry Hydra, NVIDIA, Drumroll, Darner and
+  Larp only. An old `build = "foxhound"` config opens on Hydra instead of
+  failing to load.
+- **Version 0.5.5.3** in the panel and launcher footer.
 
 ## What's new in 0.5.5.2
 
@@ -219,7 +259,7 @@ For how the launcher works and how releases are published, see
 
 ## What's new in 0.5.5
 
-- **Larp is the sixth build.** The launcher now installs
+- **Larp joins the launcher.** The launcher now installs
   `gamingwithhomie/larp` with the same Buns menu as the other runtimes. Larp
   needs its complete runtime folder, so the release carries
   `Victory-Larp.zip` (the official shader replacements, DLSS, FSR and D3D12
@@ -237,13 +277,7 @@ For how the launcher works and how releases are published, see
   so some keys pressed twice and mouse buttons overlapped synthetic triggers.
   The Buns Darner build now runs Darner as a pad-only title and gives the one
   shared Hydra pad sole ownership of the keyboard and mouse. The keybind table
-  is the same one Hydra uses. NVIDIA, Drumroll and new Foxhound builds use the
-  same one-owner path; an already-installed old Foxhound binary cannot be
-  rebuilt while its upstream is unavailable.
-- **No more fake Foxhound install errors.** When a release does not contain
-  `Victory-Foxhound.exe`, the launcher says the build is unavailable instead of
-  downloading a 404 and showing `Install failed: downloading Victory-Foxhound.exe`.
-  The installed Foxhound stays playable and is never relabelled as current.
+  is the same one Hydra uses. NVIDIA and Drumroll use the same one-owner path.
 - **Version 0.5.5** in the panel and launcher footer.
 
 ## What's new in 0.5.4
@@ -283,8 +317,9 @@ For how the launcher works and how releases are published, see
 - **Darner updates show in the launcher.** The status badge no longer reports
   a Darner runtime as current just because it is Darner; a newer release shows
   UPDATE like every other build, and the automatic install already covered it.
-- **No new Foxhound build.** Its upstream source is still unavailable; the
-  launcher keeps the installed Foxhound build and retries later.
+- **No new Foxhound build (removed in 0.5.5.3).** Its upstream source is
+  still unavailable; that release kept the installed Foxhound build and
+  retried later.
 
 ## What's new in 0.5.3
 
@@ -301,9 +336,9 @@ For how the launcher works and how releases are published, see
   heal, with the Lucia outfit sequenced after the vehicle resolves — each
   reporting to its own status readout. Backtick/tilde and the Windows key
   remain the mouse-look lock.
-- **No new Foxhound build this time.** Its upstream source is currently
-  unavailable, so this release carries no new Foxhound exe; its launcher
-  keeps the installed build and retries the update later.
+- **No new Foxhound build this time (removed in 0.5.5.3).** Its upstream
+  source was unavailable, so this release carried no new Foxhound exe; its
+  launcher kept the installed build and retried the update later.
 
 ## What's new in 0.5.2
 
@@ -411,7 +446,7 @@ For how the launcher works and how releases are published, see
 - **Hotkeys, toasts and cursor lock match Hydra:** in all three forks, F5/F6/F12
   and their notification toasts work, and `~` or the Windows key locks and
   restores the cursor exactly as Hydra does.
-- **Release zip carries all six runtimes:** installs from the zip work without
+- **Release zip carries every runtime:** installs from the zip work without
   a second download, and the launcher still fetches individual release assets
   when one is missing.
 

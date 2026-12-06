@@ -49,7 +49,8 @@ With keyboard-to-pad enabled (`VICTORY_KBM_GTA=1`, set by the launcher and
 Hydra scripts), the **backtick / tilde** key or the **Windows key** locks mouse
 look to the right stick. Press it again, or press **Esc**/**P**, to unlock.
 (F2 is TEST ALL now.) The Windows key will not open Start while the game is focused. Opening
-the menu keeps the current mouse-lock state.
+the menu keeps the current mouse-lock state, including on Larp, whose native
+mouse path uses the same default key table and `controls.ini` overrides.
 
 ## World hotkeys
 

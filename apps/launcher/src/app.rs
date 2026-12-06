@@ -135,11 +135,10 @@ impl LauncherApp {
     }
 
     /// Whether this release genuinely has no build for the selected runtime.
-    /// `latest` is the offline fallback route, which cannot list assets; only
-    /// Foxhound is known to have no build there.
+    /// `latest` is the offline fallback route, which cannot list assets; it
+    /// downloads the public asset URL instead.
     fn release_lacks_build(&self, release: &Release) -> bool {
-        !github::has_asset(release, self.build.asset())
-            && (release.tag != "latest" || self.build == Build::Foxhound)
+        !github::has_asset(release, self.build.asset()) && release.tag != "latest"
     }
 
     /// The one wording for a release that does not carry the selected build.
@@ -309,8 +308,8 @@ impl LauncherApp {
         }
         let build = self.build;
         if self.release_lacks_build(&release) {
-            // Foxhound has no build in current releases. Do not start a
-            // download that can only 404; keep the installed build playable.
+            // The release does not carry this build. Do not start a download
+            // that can only 404; keep the installed build playable.
             self.phase = self.base_phase();
             self.progress = None;
             self.pending_setup = false;

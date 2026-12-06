@@ -406,6 +406,9 @@ impl Pointer {
                 self.click = Some(press.local);
             }
             self.save();
+            // Dragging sets `menu.pos.x/y` to free; write that choice now,
+            // not on the next 60-tick pass or after the next toast.
+            menu::autosave();
         }
 
         if let Some(at) = self.click.take() {
@@ -645,7 +648,11 @@ unsafe fn tick(hwnd: HWND) {
         // F7 is the mod hotkey while the panel is closed; sending it to
         // the menu as well would toggle the FPS box twice.
         if pressed != Key::F7 || panel_open {
-            menu::global().key(pressed);
+            if menu::global().key(pressed) {
+                // Write on the same frame as the key, not only on the next
+                // 60-tick pass: a toast must not delay a changed setting.
+                menu::autosave();
+            }
         }
     }
 
@@ -657,6 +664,7 @@ unsafe fn tick(hwnd: HWND) {
         let was = F1_DOWN.with(Cell::get);
         if f1 && !was {
             menu::global().key(Key::F8);
+            menu::autosave();
         }
         F1_DOWN.with(|slot| slot.set(f1));
     }
@@ -699,13 +707,9 @@ unsafe fn tick(hwnd: HWND) {
         victory_mods::kbm::poll((!game.is_null()).then_some(game), open);
     }
 
-    // Hydra's notification box: the mod hotkeys and script thread raise
-    // it, and it is drawn over the panel or the FPS box.
-    if let Some(text) = victory_mods::pedpool::toast() {
-        unsafe { toast_frame(hwnd, &text) };
-        return;
-    }
-
+    // The periodic save runs before the toast's early return: a notification
+    // can stay up for seconds, and the settings it covered must still reach
+    // the disk while it does.
     TICKS.with(|ticks| {
         let next = ticks.get().wrapping_add(1);
         ticks.set(next);
@@ -713,6 +717,13 @@ unsafe fn tick(hwnd: HWND) {
             victory_mods::menu::autosave();
         }
     });
+
+    // Hydra's notification box: the mod hotkeys and script thread raise
+    // it, and it is drawn over the panel or the FPS box.
+    if let Some(text) = victory_mods::pedpool::toast() {
+        unsafe { toast_frame(hwnd, &text) };
+        return;
+    }
 
     if !open {
         with_pointer(|pointer| pointer.reset());

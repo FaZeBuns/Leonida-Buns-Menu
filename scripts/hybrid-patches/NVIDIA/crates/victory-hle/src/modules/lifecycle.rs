@@ -18,7 +18,6 @@ use windows_sys::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RE
 use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, ScreenToClient};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetCapture, ReleaseCapture, SetCapture};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{VK_LWIN, VK_RWIN};
 use windows_sys::Win32::UI::WindowsAndMessaging::{self as wm, HMENU};
 use windows_sys::core::{PCSTR, PCWSTR, w};
 
@@ -195,95 +194,6 @@ pub extern "system" fn UnregisterAppConstrainedChangeNotification(registration: 
 /// title's window from the others of the process.
 const TITLE_PROC: PCWSTR = w!("victory.wndproc");
 
-/// True after the user locks mouse look with `~` or the Windows key. Hydra's
-/// lifecycle reads the same state on `WM_SETCURSOR` to hide the pointer.
-static CURSOR_LOCKED: AtomicBool = AtomicBool::new(false);
-/// Whether the last `WM_SETCURSOR` hid the pointer and it must be restored.
-static CURSOR_HIDDEN: AtomicBool = AtomicBool::new(false);
-/// The title's window, for the Windows-key hook's posts.
-static CURSOR_HWND: AtomicUsize = AtomicUsize::new(0);
-/// The Windows key is held, so its auto-repeat toggles only once.
-static CURSOR_WIN_DOWN: AtomicBool = AtomicBool::new(false);
-
-fn post_cursor(hwnd: HWND) {
-    let lparam = (wm::HTCLIENT as isize) | ((wm::WM_MOUSEMOVE as isize) << 16);
-    // SAFETY: asynchronous post to our own window; the message carries a
-    // hit-test code and a mouse-move notification, never a pointer.
-    unsafe {
-        wm::PostMessageW(hwnd, wm::WM_SETCURSOR, hwnd as usize, lparam);
-    }
-}
-
-fn toggle_cursor_lock(hwnd: HWND) {
-    let locked = !CURSOR_LOCKED.load(Ordering::Relaxed);
-    CURSOR_LOCKED.store(locked, Ordering::Release);
-    if locked {
-        CURSOR_HIDDEN.store(true, Ordering::Relaxed);
-    }
-    post_cursor(hwnd);
-    cursor_lock_changed(hwnd);
-}
-
-fn unlock_cursor(hwnd: HWND) {
-    CURSOR_LOCKED.store(false, Ordering::Release);
-    post_cursor(hwnd);
-    cursor_lock_changed(hwnd);
-}
-
-/// Swallows the Windows key while the title is in front, so Start never opens,
-/// and asks the title's window to toggle the cursor lock.
-unsafe extern "system" fn cursor_key_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    // SAFETY: a WH_KEYBOARD_LL hook is handed a KBDLLHOOKSTRUCT.
-    let key = unsafe { &*(lparam as *const wm::KBDLLHOOKSTRUCT) };
-    let windows_key = key.vkCode == VK_LWIN as u32 || key.vkCode == VK_RWIN as u32;
-    let game = CURSOR_HWND.load(Ordering::Relaxed);
-    if code == wm::HC_ACTION as i32
-        && windows_key
-        && game != 0
-        && unsafe { wm::GetForegroundWindow() as usize } == game
-    {
-        if wparam == wm::WM_KEYDOWN as usize || wparam == wm::WM_SYSKEYDOWN as usize {
-            if !CURSOR_WIN_DOWN.swap(true, Ordering::AcqRel) {
-                // SAFETY: asynchronous post to our own game window.
-                unsafe {
-                    wm::PostMessageW(game as HWND, wm::WM_APP + 1, 0, 0);
-                }
-            }
-        } else if wparam == wm::WM_KEYUP as usize || wparam == wm::WM_SYSKEYUP as usize {
-            CURSOR_WIN_DOWN.store(false, Ordering::Release);
-        }
-        return 1;
-    }
-    // SAFETY: the next hook in the chain, as the API asks.
-    unsafe { wm::CallNextHookEx(std::ptr::null_mut(), code, wparam, lparam) }
-}
-
-fn install_cursor_hook() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        std::thread::spawn(|| {
-            // SAFETY: a hook whose callback lives as long as the process.
-            unsafe {
-                let hook = wm::SetWindowsHookExW(
-                    wm::WH_KEYBOARD_LL,
-                    Some(cursor_key_hook),
-                    std::ptr::null_mut(),
-                    0,
-                );
-                if hook.is_null() {
-                    tracing::warn!("cursor hook: the Windows key hook could not be installed");
-                    return;
-                }
-                let mut msg = wm::MSG::default();
-                while wm::GetMessageW(&mut msg, std::ptr::null_mut(), 0, 0) > 0 {
-                    let _ = wm::TranslateMessage(&msg);
-                    wm::DispatchMessageW(&msg);
-                }
-                let _ = wm::UnhookWindowsHookEx(hook);
-            }
-        });
-    });
-}
 /// An owned black backdrop window placed behind an aspect-fitted fullscreen window.
 const BACKDROP_PROP: PCWSTR = w!("victory.backdrop");
 
@@ -897,9 +807,6 @@ fn hook(hwnd: HWND, orig_w: i32, orig_h: i32) {
     if hwnd.is_null() {
         return;
     }
-    if unsafe { wm::GetParent(hwnd) }.is_null() {
-        install_cursor_hook();
-    }
     // SAFETY: a window this thread just created. The title's procedure is
     // stored before ours can run.
     unsafe {
@@ -964,65 +871,24 @@ fn release_drag_capture(hwnd: HWND) {
     }
 }
 
-fn cursor_lock_changed(_: HWND) {}
-
 extern "system" fn window_proc(
     hwnd: HWND,
     message: u32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    // Cursor lock, as Hydra: `~` and the Windows key hide the pointer while
-    // the mouse is captured, and unlocking restores the title's own cursor.
-    if message == wm::WM_APP + 1 {
-        toggle_cursor_lock(hwnd);
-        return 0;
-    }
-    if message == wm::WM_SETFOCUS && !unsafe { wm::GetPropW(hwnd, TITLE_PROC) }.is_null() {
-        CURSOR_HWND.store(hwnd as usize, Ordering::Relaxed);
-    }
-    if (message == wm::WM_KEYDOWN || message == wm::WM_SYSKEYDOWN) && lparam & (1 << 30) == 0 {
-        let key = wparam as u32;
-        if key == 0xC0 || key == VK_LWIN as u32 || key == VK_RWIN as u32 {
-            toggle_cursor_lock(hwnd);
-        } else if (key == 0x1B || key == u32::from(b'P')) && CURSOR_LOCKED.load(Ordering::Relaxed) {
-            unlock_cursor(hwnd);
-        }
-    }
-    if message == wm::WM_SETCURSOR && (lparam & 0xFFFF) == wm::HTCLIENT as isize {
-        if CURSOR_LOCKED.load(Ordering::Relaxed) {
-            CURSOR_HIDDEN.store(true, Ordering::Relaxed);
-            // SAFETY: a plain call on this window's own thread.
-            unsafe { wm::SetCursor(std::ptr::null_mut()) };
-            return 1;
-        }
-        if CURSOR_HIDDEN.swap(false, Ordering::Relaxed) {
-            // SAFETY: the title's procedure is stored by `hook`; this runs on
-            // the window's own UI thread.
-            unsafe {
-                let title = wm::GetPropW(hwnd, TITLE_PROC);
-                if title.is_null() {
-                    wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW));
-                    return 0;
-                }
-                let title = std::mem::transmute::<*mut c_void, wm::WNDPROC>(title);
-                let result = wm::CallWindowProcW(title, hwnd, message, wparam, lparam);
-                if wm::GetCursor().is_null() {
-                    wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW));
-                }
-                return result;
-            }
-        }
-    }
-    if message == wm::WM_KILLFOCUS {
-        CURSOR_LOCKED.store(false, Ordering::Relaxed);
-        CURSOR_HIDDEN.store(false, Ordering::Relaxed);
-        // SAFETY: release the pointer and restore the standard arrow when the
-        // title is no longer the one being played.
-        unsafe {
-            wm::ClipCursor(std::ptr::null());
-            wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW));
-        }
+    // The shared keyboard/mouse service owns `~`, the Windows key, Esc/P and
+    // the cursor clip. This procedure only keeps the pointer hidden while
+    // that service says mouse look is locked; the old low-level hook here
+    // swallowed the Windows key before `kbm` could ever see it, so the key
+    // hid the pointer without locking or unlocking the look.
+    if message == wm::WM_SETCURSOR
+        && (lparam & 0xFFFF) == wm::HTCLIENT as isize
+        && victory_mods::kbm::locked()
+    {
+        // SAFETY: a plain call on this window's own thread.
+        unsafe { wm::SetCursor(std::ptr::null_mut()) };
+        return 1;
     }
     if message == wm::WM_SETFOCUS {
         english_input();

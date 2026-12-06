@@ -13,9 +13,11 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Build {
+    /// `foxhound` is accepted as an alias so a config written before the
+    /// runtime was removed still loads; the launcher then shows Hydra.
     #[default]
+    #[serde(alias = "foxhound")]
     Hydra,
-    Foxhound,
     Nvidia,
     Drumroll,
     Darner,
@@ -23,9 +25,8 @@ pub enum Build {
 }
 
 impl Build {
-    pub const ALL: [Build; 6] = [
+    pub const ALL: [Build; 5] = [
         Build::Hydra,
-        Build::Foxhound,
         Build::Nvidia,
         Build::Drumroll,
         Build::Darner,
@@ -36,7 +37,6 @@ impl Build {
     pub const fn id(self) -> &'static str {
         match self {
             Build::Hydra => "hydra",
-            Build::Foxhound => "foxhound",
             Build::Nvidia => "nvidia",
             Build::Drumroll => "drumroll",
             Build::Darner => "darner",
@@ -48,7 +48,6 @@ impl Build {
     pub const fn label(self) -> &'static str {
         match self {
             Build::Hydra => "Victory-Hydra",
-            Build::Foxhound => "Foxhound",
             Build::Nvidia => "VIctory-NVIDIA",
             Build::Drumroll => "VIctory-Drumroll",
             Build::Darner => "Darner",
@@ -60,7 +59,6 @@ impl Build {
     pub const fn asset(self) -> &'static str {
         match self {
             Build::Hydra => "Victory-Hydra.exe",
-            Build::Foxhound => "Victory-Foxhound.exe",
             Build::Nvidia => "Victory-NVIDIA.exe",
             Build::Drumroll => "Victory-Drumroll.exe",
             Build::Darner => "Victory-Darner.exe",
@@ -90,7 +88,6 @@ impl Build {
     pub const fn description(self) -> &'static str {
         match self {
             Build::Hydra => "The main Leonida runtime.",
-            Build::Foxhound => "Foxhound's runtime with the Buns menu.",
             Build::Nvidia => "VIctory-NVIDIA with the Buns menu.",
             Build::Drumroll => "Drumroll (shared memory) with the Buns menu.",
             Build::Darner => "tyr0nsur's translator runtime, with its own F1 settings.",
@@ -101,10 +98,7 @@ impl Build {
     /// Whether this build is a Victory runtime (and so uses the Agility SDK,
     /// the Buns menu and the shared launch profile).
     pub const fn is_victory(self) -> bool {
-        matches!(
-            self,
-            Build::Hydra | Build::Foxhound | Build::Nvidia | Build::Drumroll
-        )
+        matches!(self, Build::Hydra | Build::Nvidia | Build::Drumroll)
     }
 
     /// Whether the build needs `D3D12Core.dll` beside it. Darner carries its
@@ -144,11 +138,15 @@ mod tests {
         assert_eq!(parsed.build, Build::Drumroll);
         let parsed: Config = toml::from_str("build = \"darner\"").unwrap();
         assert_eq!(parsed.build, Build::Darner);
+        // A pre-0.5.5.3 config that selected the removed Foxhound build still
+        // opens on a build this launcher can install.
+        let parsed: Config = toml::from_str("build = \"foxhound\"").unwrap();
+        assert_eq!(parsed.build, Build::Hydra);
     }
 
     #[test]
     fn the_selector_lists_every_build_once() {
-        assert_eq!(Build::ALL.len(), 6);
+        assert_eq!(Build::ALL.len(), 5);
         assert_eq!(Build::ALL.last().copied(), Some(Build::Larp));
         assert!(Build::ALL.contains(&Build::Darner));
         assert_eq!(Build::Darner.label(), "Darner");

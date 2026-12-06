@@ -1338,8 +1338,11 @@ mod host {
             })();
             // The Buns menu reads XInput itself and takes the pad while its
             // panel is open, as Hydra's runtime does; F5 hands it back.
+            // Only a slot that really has a pad is listed to the title: a
+            // fabricated slot reads as a controller that connects when the
+            // panel opens and disconnects when it closes.
             if victory_mods::menu::captures_input() {
-                return Some(PadState::default());
+                return host.map(|_| PadState::default());
             }
             // Hydra's GTA-style keyboard + mouse stand-in: keys press buttons
             // and the left stick, the mouse drives the right stick, LMB/RMB

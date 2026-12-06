@@ -6,8 +6,7 @@
 # launcher's build list test, builds Hydra from this tree and the two forks
 # from their pinned upstreams through build-hybrids.ps1, stages the exes into
 # the release folder, installs them into the launcher's runtime folders and
-# rebuilds the zip. Foxhound is left out while its upstream source is gone; its
-# installed build stays in the launcher and is never relabelled as current.
+# rebuilds the zip.
 #
 # Hydra is never modified. By default its shipped exe is kept unless the fresh
 # build is byte-identical; `-UpdateHydra` takes the fresh build instead (for a
@@ -70,7 +69,7 @@ try {
     cargo test -p victory-mods kbm
     if ($LASTEXITCODE -ne 0) { throw "the shared input services failed" }
 
-    Step "the launcher knows its six builds"
+    Step "the launcher knows its five builds"
     cargo test -p leonida-launcher
     if ($LASTEXITCODE -ne 0) { throw "the launcher tests failed" }
 
@@ -176,4 +175,4 @@ if (-not $NoInstall) {
         Write-Host ("   installed {0}  {1}" -f (Sha $path), $build.Folder)
     }
 }
-Write-Host "Every build this tree can produce is staged from the same menu contract; Foxhound stays on its installed build."
+Write-Host "Every build this tree can produce is staged from the same menu contract."

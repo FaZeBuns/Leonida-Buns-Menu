@@ -75,25 +75,43 @@ index 23b351f..4dc3ce9 100644
  larp-gpu.workspace = true
  larp-loader.workspace = true
 diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
-index a980854..d7de59b 100644
+index a980854..a96438e 100644
 --- a/crates/larp-hle/src/modules/gameinput.rs
 +++ b/crates/larp-hle/src/modules/gameinput.rs
-@@ -1565,6 +1565,11 @@ mod host {
+@@ -1563,8 +1563,9 @@ mod host {
+         ps_cache: Vec<(u64, PadState)>,
+     }
  
-     impl Source for Host {
-         fn pad(&mut self, slot: usize) -> Option<PadState> {
-+            // The Buns panel reads the pad itself; while it is up the
-+            // title must not also move or fire. F5 hands input back.
-+            if victory_mods::menu::captures_input() {
-+                return Some(PadState::default());
-+            }
+-    impl Source for Host {
+-        fn pad(&mut self, slot: usize) -> Option<PadState> {
++    impl Host {
++        /// The real pad in a host slot, or `None` when the slot is empty.
++        fn host_pad(&mut self, slot: usize) -> Option<PadState> {
              // The slots are asked about once here, so that the first poll
              // sees the pads there are, then by a thread of their own.
              static EMPTY: std::sync::Once = std::sync::Once::new();
-@@ -1617,6 +1622,10 @@ mod host {
+@@ -1615,8 +1616,28 @@ mod host {
+             ps_slot(slot, u64::MAX);
+             None
          }
++    }
++
++    impl Source for Host {
++        fn pad(&mut self, slot: usize) -> Option<PadState> {
++            let pad = self.host_pad(slot);
++            if victory_mods::menu::captures_input() {
++                // The title must not move or fire while the panel is up. Hand
++                // back a pad only for a slot that really has one: Larp treats
++                // every listed slot as a connected controller, so inventing
++                // four of them connects controllers that are not there and
++                // then disconnects them when the panel closes.
++                return pad.map(|_| PadState::default());
++            }
++            pad
++        }
  
          fn keys(&mut self) -> Vec<KeyState> {
++            super::mouse::panel_capture();
 +            // The Buns menu owns the keyboard while its panel is up.
 +            if victory_mods::menu::captures_input() {
 +                return Vec::new();
@@ -102,22 +120,350 @@ index a980854..d7de59b 100644
          }
  
 diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
-index a7baff8..ff3f3c7 100644
+index a7baff8..db17807 100644
 --- a/crates/larp-hle/src/modules/gameinput/mouse.rs
 +++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
-@@ -510,6 +510,15 @@ pub fn handle_window_message(
+@@ -12,7 +12,7 @@
+ 
+ use std::collections::HashMap;
+ use std::sync::{Mutex, OnceLock};
+-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+ use std::time::Instant;
+ 
+ use super::{
+@@ -53,6 +53,12 @@ static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
+ static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
+ static CAPTURED: AtomicBool = AtomicBool::new(false);
+ static REGISTERED: AtomicBool = AtomicBool::new(false);
++/// The window the capture belongs to, for the panel's temporary release.
++static CAPTURE_HWND: AtomicUsize = AtomicUsize::new(0);
++/// Whether the Buns panel currently owns the pointer.
++static PANEL_ACTIVE: AtomicBool = AtomicBool::new(false);
++/// Whether the panel temporarily showed the pointer and cleared the clip.
++static PANEL_SUSPENDED: AtomicBool = AtomicBool::new(false);
+ static SENS_BITS: AtomicU32 = AtomicU32::new(0);
+ static INVERT_Y: AtomicBool = AtomicBool::new(false);
+ static WHEEL_INVERT: AtomicBool = AtomicBool::new(false);
+@@ -288,29 +294,47 @@ fn load_config() -> &'static Bindings {
+                 buttons.push((vk, bit));
+             }
+         };
++        // Larp's defaults are Hydra's GTA keyboard table, so the gameplay
++        // keyboard feels the same in every build. A custom controls.ini still
++        // overrides each named action; the extra keys below are the rest of
++        // Hydra's table.
+         push_bind(&["menu", "start"], 0x1B, MENU);
+         push_bind(&["pause"], b'P', MENU);
+         push_bind(&["view", "back", "select"], b'V', VIEW);
+-        push_bind(&["map"], b'M', MENU);
+-        push_bind(&["a", "sprint"], 0x10, A);
++        // M is View in Hydra, so Larp's map gets its own key.
++        push_bind(&["map"], 0x2D, MENU);
++        push_bind(&["a"], 0x0D, A);
+         push_bind(&["confirm"], 0x0D, A);
+-        push_bind(&["x", "jump"], 0x20, X);
+-        push_bind(&["b", "reload"], b'R', B);
+-        push_bind(&["cancel"], 0x08, B);
++        push_bind(&["jump"], 0x20, A);
++        push_bind(&["b", "cancel"], 0x08, B);
++        push_bind(&["x"], b'R', X);
++        push_bind(&["reload"], b'X', B);
+         push_bind(&["y", "enter_vehicle"], b'F', Y);
+-        push_bind(&["interact"], b'E', RIGHT);
++        push_bind(&["interact"], b'E', RIGHT_SHOULDER);
+         push_bind(&["lb", "weapon_wheel"], 0x09, LEFT_SHOULDER);
+-        push_bind(&["rb", "cover"], b'Q', RIGHT_SHOULDER);
+-        push_bind(&["ls", "crouch"], 0x11, LEFT_STICK);
+-        push_bind(&["rs", "look_behind"], b'C', RIGHT_STICK);
++        push_bind(&["cover"], b'Q', LEFT_SHOULDER);
++        push_bind(&["ls", "sprint"], 0xA0, LEFT_STICK);
++        push_bind(&["rs", "crouch", "look_behind"], 0xA2, RIGHT_STICK);
+         push_bind(&["dpadup", "dpad_up"], 0x26, UP);
+         push_bind(&["dpaddown", "dpad_down"], 0x28, DOWN);
+         push_bind(&["dpadleft", "dpad_left"], 0x25, LEFT);
+         push_bind(&["dpadright", "dpad_right"], 0x27, RIGHT);
+-        buttons.push((b'1', UP));
+-        buttons.push((b'2', DOWN));
+-        buttons.push((b'3', LEFT));
+-        buttons.push((b'4', RIGHT));
++        // The rest of Hydra's table: comma pauses, Q is LB, X is B, R is X,
++        // V/M are View, B/N/Z/T are the D-pad, and Ctrl/C are R3.
++        for (vk, bit) in [
++            (0xBC, MENU),
++            (b'Q', LEFT_SHOULDER),
++            (b'R', X),
++            (b'X', B),
++            (b'M', VIEW),
++            (b'B', UP),
++            (b'N', LEFT),
++            (b'Z', DOWN),
++            (b'T', RIGHT),
++            (b'C', RIGHT_STICK),
++        ] {
++            buttons.push((vk, bit));
++        }
+ 
+         let single_key = |names: &[&str], default: u8| -> u8 {
+             key_for(names, default).into_iter().next().unwrap_or(default)
+@@ -326,8 +350,10 @@ fn load_config() -> &'static Bindings {
+ 
+         Bindings {
+             buttons,
+-            left_trigger_vk: single_key(&["lt", "aim_key"], b'Z'),
+-            right_trigger_vk: single_key(&["rt", "shoot_key"], b'X'),
++            // Hydra has no keyboard trigger fallback: the mouse buttons are
++            // the triggers. A controls.ini can still name aim_key/shoot_key.
++            left_trigger_vk: single_key(&["lt", "aim_key"], 0),
++            right_trigger_vk: single_key(&["rt", "shoot_key"], 0),
+             move_up: single_key(&["moveup", "move_up"], b'W'),
+             move_down: single_key(&["movedown", "move_down"], b'S'),
+             move_left: single_key(&["moveleft", "move_left"], b'A'),
+@@ -388,8 +414,20 @@ fn bound_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+         (C::LeftStick, keys(LEFT_STICK)),
+         (C::RightStick, then(keys(RIGHT_STICK), &[VK_MBUTTON])),
+         // The mouse buttons are the triggers first (`mnk_pad`): aim and shoot.
+-        (C::LeftTrigger, then(vec![VK_RBUTTON], &[cfg.left_trigger_vk])),
+-        (C::RightTrigger, then(vec![VK_LBUTTON], &[cfg.right_trigger_vk])),
++        (
++            C::LeftTrigger,
++            then(vec![VK_RBUTTON], &[cfg.left_trigger_vk])
++                .into_iter()
++                .filter(|&vk| vk != 0)
++                .collect(),
++        ),
++        (
++            C::RightTrigger,
++            then(vec![VK_LBUTTON], &[cfg.right_trigger_vk])
++                .into_iter()
++                .filter(|&vk| vk != 0)
++                .collect(),
++        ),
+         (C::LeftStickUp, vec![cfg.move_up]),
+         (C::LeftStickDown, vec![cfg.move_down]),
+         (C::LeftStickLeft, vec![cfg.move_left]),
+@@ -464,28 +502,41 @@ pub fn register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) {
+ }
+ 
+ #[cfg(windows)]
+-pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
+-    use windows_sys::Win32::Foundation::RECT;
++unsafe fn clip_to_client(hwnd: windows_sys::Win32::Foundation::HWND) {
++    use windows_sys::Win32::Foundation::{POINT, RECT};
+     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+-    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, ShowCursor};
++    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect};
++    let mut rc = RECT::default();
++    if unsafe { GetClientRect(hwnd, &mut rc) } == 0 {
++        return;
++    }
++    let mut tl = POINT { x: rc.left, y: rc.top };
++    let mut br = POINT { x: rc.right, y: rc.bottom };
++    unsafe {
++        ClientToScreen(hwnd, &mut tl);
++        ClientToScreen(hwnd, &mut br);
++        let clip = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
++        ClipCursor(&clip);
++    }
++}
++
++#[cfg(windows)]
++pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
++    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, ShowCursor};
+     let prev = CAPTURED.swap(capture, Ordering::Relaxed);
+     if prev == capture {
+         return;
+     }
++    if capture {
++        CAPTURE_HWND.store(hwnd as usize, Ordering::Relaxed);
++    }
+     unsafe {
+         if capture {
+-            let mut rc = RECT::default();
+-            if GetClientRect(hwnd, &mut rc) != 0 {
+-                let mut tl = windows_sys::Win32::Foundation::POINT { x: rc.left, y: rc.top };
+-                let mut br = windows_sys::Win32::Foundation::POINT { x: rc.right, y: rc.bottom };
+-                ClientToScreen(hwnd, &mut tl);
+-                ClientToScreen(hwnd, &mut br);
+-                let clip = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
+-                ClipCursor(&clip);
+-            }
++            clip_to_client(hwnd);
+             while ShowCursor(0) >= 0 {}
+             tracing::debug!("mouse: captured for camera look");
+         } else {
++            PANEL_SUSPENDED.store(false, Ordering::Relaxed);
+             ClipCursor(std::ptr::null());
+             while ShowCursor(1) < 0 {}
+             MOUSE_BUTTONS.store(0, Ordering::Relaxed);
+@@ -495,6 +546,72 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
+     }
+ }
+ 
++/// A private message from the input poll thread to the game window thread.
++/// `ShowCursor` is per-thread, so the pointer work must run on the thread that
++/// owns the game window, not on the poll thread.
++#[cfg(windows)]
++const WM_BUNS_PANEL: u32 = 0x8000 + 0x42;
++
++/// Applies the panel's pointer state on the game window thread. While the
++/// panel owns input, show the cursor and clear the clip; when it closes (or F5
++/// hands input back), restore both if the player had the look locked.
++/// `CAPTURED` itself is never changed here.
++#[cfg(windows)]
++fn apply_panel_capture(hwnd: windows_sys::Win32::Foundation::HWND, active: bool) {
++    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, ShowCursor};
++    if PANEL_ACTIVE.swap(active, Ordering::Relaxed) == active {
++        return;
++    }
++    if active {
++        if !CAPTURED.load(Ordering::Relaxed) {
++            PANEL_SUSPENDED.store(false, Ordering::Relaxed);
++            return;
++        }
++        if PANEL_SUSPENDED.swap(true, Ordering::AcqRel) {
++            return;
++        }
++        // SAFETY: the pointer and clip belong to this process, and the
++        // capture flag says this module set them.
++        unsafe {
++            ClipCursor(std::ptr::null());
++            while ShowCursor(1) < 0 {}
++        }
++        MOUSE_BUTTONS.store(0, Ordering::Relaxed);
++        discard_motion();
++        tracing::debug!("mouse: panel shows the pointer");
++    } else if PANEL_SUSPENDED.swap(false, Ordering::AcqRel) && CAPTURED.load(Ordering::Relaxed) {
++        // SAFETY: restore the same clip/hidden cursor the player chose.
++        unsafe {
++            clip_to_client(hwnd);
++            while ShowCursor(0) >= 0 {}
++        }
++        tracing::debug!("mouse: panel restored the lock");
++    }
++}
++
++/// Tells the game window thread that the panel changed. This only posts; the
++/// cursor calls happen in `apply_panel_capture`, on the owning thread.
++#[cfg(windows)]
++pub(super) fn panel_capture() {
++    let active = victory_mods::menu::captures_input();
++    if PANEL_ACTIVE.load(Ordering::Relaxed) == active {
++        return;
++    }
++    let hwnd = CAPTURE_HWND.load(Ordering::Relaxed) as windows_sys::Win32::Foundation::HWND;
++    if hwnd.is_null() {
++        return;
++    }
++    // SAFETY: asynchronous post to this process's game window.
++    unsafe {
++        windows_sys::Win32::UI::WindowsAndMessaging::PostMessageW(
++            hwnd,
++            WM_BUNS_PANEL,
++            usize::from(active),
++            0,
++        );
++    }
++}
++
+ #[cfg(windows)]
+ pub fn handle_window_message(
+     hwnd: windows_sys::Win32::Foundation::HWND,
+@@ -510,6 +627,28 @@ pub fn handle_window_message(
      if !mnk_enabled() {
          return false;
      }
-+    // The Buns panel owns the mouse while it is open. Release Larp's
-+    // native capture and let the panel draw its own cursor; the next
-+    // click in the game takes the capture back through Larp's usual path.
++    // Focus loss must always release the capture and clear the panel's
++    // temporary pointer state, even while the Buns panel is open. Otherwise
++    // Alt-Tabbing with the panel up could leave the pointer clipped/hidden
++    // after the panel closes.
++    if message == wm::WM_KILLFOCUS
++        || (message == wm::WM_ACTIVATE && (wparam & 0xFFFF) == 0)
++    {
++        MAP_RELEASED.store(false, Ordering::Relaxed);
++        crate::mapmouse::on_focus_lost();
++        set_capture(hwnd, false);
++        return false;
++    }
++    if message == WM_BUNS_PANEL {
++        apply_panel_capture(hwnd, wparam != 0);
++        return false;
++    }
++    // The Buns panel owns the mouse while it is open. Its pointer state is
++    // applied by `WM_BUNS_PANEL`; ignore the title's mouse messages so they
++    // cannot change the lock. F5 is the panel's input hand-back.
 +    if victory_mods::menu::captures_input() {
-+        if CAPTURED.load(Ordering::Relaxed) {
-+            set_capture(hwnd, false);
-+        }
 +        return false;
 +    }
      if !REGISTERED.load(Ordering::Relaxed) {
          register_raw_mouse(hwnd);
      }
+@@ -547,20 +686,6 @@ pub fn handle_window_message(
+     }
+ 
+     match message {
+-        wm::WM_KILLFOCUS => {
+-            MAP_RELEASED.store(false, Ordering::Relaxed);
+-            crate::mapmouse::on_focus_lost();
+-            set_capture(hwnd, false);
+-            false
+-        }
+-        wm::WM_ACTIVATE => {
+-            if (wparam & 0xFFFF) == 0 {
+-                MAP_RELEASED.store(false, Ordering::Relaxed);
+-                crate::mapmouse::on_focus_lost();
+-                set_capture(hwnd, false);
+-            }
+-            false
+-        }
+         wm::WM_LBUTTONDOWN => {
+             if !CAPTURED.load(Ordering::Relaxed) && super::maps_keys() {
+                 set_capture(hwnd, true);
+@@ -722,6 +847,14 @@ fn smooth_mouse_stick(dx: f32, dy: f32, sens: f32, invert_y: bool) -> (f32, f32)
+ 
+ /// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
+ pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
++    // The Buns panel owns the pointer while it is up. Return a pad at rest
++    // rather than the last held buttons or motion, but leave `CAPTURED` and
++    // the clip untouched: opening the panel must not change the lock.
++    if victory_mods::menu::captures_input() {
++        discard_motion();
++        MOUSE_BUTTONS.store(0, Ordering::Relaxed);
++        return PadState::default();
++    }
+     let cfg = load_config();
+     let on = |vk: u8| -> f32 {
+         if key_held(keys, vk) {
+@@ -943,4 +1076,32 @@ mod tests {
+         assert_eq!(parse_vk("NUM0"), Some(0x60));
+         assert_eq!(parse_vk("0x45"), Some(0x45));
+     }
++
++    #[test]
++    fn the_shipped_defaults_are_hydras_key_table() {
++        let cfg = load_config();
++        let has = |vk: u8, bit: u32| cfg.buttons.iter().any(|&(key, bound)| key == vk && bound == bit);
++        assert_eq!(cfg.left_trigger_vk, 0, "LMB/RMB are the triggers");
++        assert_eq!(cfg.right_trigger_vk, 0);
++        assert!(has(0x1B, MENU), "Esc menu");
++        assert!(has(0xBC, MENU), "comma menu");
++        assert!(has(0x0D, A) && has(0x20, A), "Enter/Space A");
++        assert!(has(0x08, B) && has(b'X', B), "Backspace/X B");
++        assert!(has(b'R', X), "R X");
++        assert!(has(b'F', Y), "F Y");
++        assert!(has(0x09, LEFT_SHOULDER) && has(b'Q', LEFT_SHOULDER));
++        assert!(has(b'E', RIGHT_SHOULDER));
++        assert!(has(0xA0, LEFT_STICK), "Shift L3");
++        assert!(has(0xA2, RIGHT_STICK) && has(b'C', RIGHT_STICK));
++        assert!(has(b'V', VIEW) && has(b'M', VIEW), "V/M View");
++        assert!(has(0x2D, MENU), "Insert map");
++        assert!(has(b'B', UP) && has(0x26, UP));
++        assert!(has(b'N', LEFT) && has(0x25, LEFT));
++        assert!(has(b'Z', DOWN) && has(0x28, DOWN));
++        assert!(has(b'T', RIGHT) && has(0x27, RIGHT));
++        assert!(
++            !cfg.buttons.iter().any(|&(key, _)| (b'1'..=b'4').contains(&key)),
++            "the old number-key D-pad extras are gone"
++        );
++    }
+ }

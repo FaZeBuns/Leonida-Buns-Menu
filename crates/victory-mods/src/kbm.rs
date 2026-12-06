@@ -18,7 +18,8 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, ClipCursor, DispatchMessageW, GetClientRect, GetCursorPos, GetForegroundWindow,
     GetMessageW, GetWindowThreadProcessId, SetCursorPos, SetWindowsHookExW, ShowCursor,
-    TranslateMessage, UnhookWindowsHookEx, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_SYSKEYDOWN,
+    TranslateMessage, UnhookWindowsHookEx, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP,
+    WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 /// Gamepad buttons; the title maps each bit to one of its pad buttons. The
@@ -201,6 +202,7 @@ struct Inner {
     anchor: Option<(i32, i32)>,
     last: Option<Instant>,
     toggle_was: bool,
+    esc_was: bool,
     hidden: bool,
 }
 
@@ -210,11 +212,17 @@ static STATE: Mutex<Inner> = Mutex::new(Inner {
     anchor: None,
     last: None,
     toggle_was: false,
+    esc_was: false,
     hidden: false,
 });
 
 static LOCKED: AtomicBool = AtomicBool::new(false);
 static WIN_TOGGLE: AtomicBool = AtomicBool::new(false);
+/// The Windows key is held. Auto-repeat keydowns set the toggle only once.
+static WIN_DOWN: AtomicBool = AtomicBool::new(false);
+/// The look was locked when the Buns panel opened, so closing it restores the
+/// lock instead of silently leaving the player unlocked.
+static PANEL_WAS_LOCKED: AtomicBool = AtomicBool::new(false);
 
 /// Whether mouse-look is locked right now (read by the panel's readout).
 pub fn locked() -> bool {
@@ -249,13 +257,24 @@ pub fn install() {
     });
 }
 
+/// Records one Windows-key message. A repeated keydown is one press.
+fn note_windows_key(wparam: usize) {
+    if wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize {
+        if !WIN_DOWN.swap(true, Ordering::AcqRel) {
+            WIN_TOGGLE.store(true, Ordering::Release);
+        }
+    } else if wparam == WM_KEYUP as usize || wparam == WM_SYSKEYUP as usize {
+        WIN_DOWN.store(false, Ordering::Release);
+    }
+}
+
 unsafe extern "system" fn keyboard_hook(code: i32, wparam: usize, lparam: isize) -> isize {
     if code >= 0 {
         let vk = unsafe { (*(lparam as *const KbdLlHook)).vk_code };
-        if vk == 0x5B || vk == 0x5C {
-            if wparam == WM_KEYDOWN as usize || wparam == WM_SYSKEYDOWN as usize {
-                WIN_TOGGLE.store(true, Ordering::Release);
-            }
+        // Only the game's own foreground window may swallow Start. The old
+        // fork hook did the same; a global swallow would break Alt-Tab.
+        if (vk == 0x5B || vk == 0x5C) && foreground_ours() {
+            note_windows_key(wparam);
             return 1;
         }
     }
@@ -326,14 +345,19 @@ fn client(game: HWND) -> Option<RECT> {
 
 /// Runs the lock once a frame: backtick/tilde toggle, Esc/P release, cursor
 /// clipped to the title's client and recentred while locked. `open` is the
-/// Buns panel: the panel owns the cursor, so the lock is released while it is
-/// up. (F2 used to lock too; it is TEST ALL now.)
+/// Buns panel: the panel owns the cursor, so a locked look is released while
+/// it is up and restored when it closes. (F2 used to lock too; it is TEST ALL
+/// now.)
 pub fn poll(game: Option<HWND>, open: bool) {
     if !enabled() {
         return;
     }
     install();
     let mut inner = state();
+    // Recover the latch if a keyup was missed (focus loss, hook restart).
+    if !down(0x5B) && !down(0x5C) {
+        WIN_DOWN.store(false, Ordering::Relaxed);
+    }
     let toggle = down(0xC0) || WIN_TOGGLE.swap(false, Ordering::AcqRel);
     let edge = toggle && !inner.toggle_was;
     inner.toggle_was = toggle;
@@ -341,17 +365,36 @@ pub fn poll(game: Option<HWND>, open: bool) {
         let next = !inner.lock;
         set_lock(&mut inner, next);
     }
-    if open || game.is_none() || !foreground_ours() {
+    if open {
+        if inner.lock && game.is_some() && foreground_ours() {
+            PANEL_WAS_LOCKED.store(true, Ordering::Relaxed);
+        }
         release(&mut inner);
         return;
+    }
+    if game.is_none() || !foreground_ours() {
+        PANEL_WAS_LOCKED.store(false, Ordering::Relaxed);
+        release(&mut inner);
+        return;
+    }
+    let restored = PANEL_WAS_LOCKED.swap(false, Ordering::Relaxed);
+    if restored {
+        // The panel was opened while the look was locked. Closing it puts the
+        // player back in the same state, as Hydra does.
+        set_lock(&mut inner, true);
     }
     let Some(game) = game else {
         return;
     };
-    if inner.lock && (down(0x1B) || down(b'P' as i32)) {
+    // Esc/P unlocks on the press edge. A held Esc that just closed the panel
+    // must not immediately unlock the state the panel restored.
+    let escape = down(0x1B) || down(b'P' as i32);
+    if inner.lock && !restored && escape && !inner.esc_was {
         release(&mut inner);
+        inner.esc_was = escape;
         return;
     }
+    inner.esc_was = escape;
     if !inner.lock {
         return;
     }
@@ -447,6 +490,27 @@ mod tests {
         let all = keyboard_pad(&|_| true);
         assert!(all.buttons & MENU != 0 && all.buttons & RIGHT_STICK != 0);
         assert!(all.buttons & LEFT_STICK != 0 && all.buttons & RIGHT_SHOULDER != 0);
+    }
+
+    #[test]
+    fn holding_windows_sets_the_toggle_once() {
+        WIN_DOWN.store(false, Ordering::Relaxed);
+        WIN_TOGGLE.store(false, Ordering::Relaxed);
+        // The foreground check is deliberately outside this helper; the test
+        // exercises the repeat latch directly.
+        note_windows_key(WM_KEYDOWN as usize);
+        assert!(WIN_TOGGLE.load(Ordering::Relaxed), "the first keydown toggles");
+        WIN_TOGGLE.store(false, Ordering::Relaxed);
+        note_windows_key(WM_KEYDOWN as usize);
+        assert!(
+            !WIN_TOGGLE.load(Ordering::Relaxed),
+            "auto-repeat must not toggle again"
+        );
+        note_windows_key(WM_KEYUP as usize);
+        note_windows_key(WM_KEYDOWN as usize);
+        assert!(WIN_TOGGLE.load(Ordering::Relaxed), "a fresh press toggles");
+        WIN_TOGGLE.store(false, Ordering::Relaxed);
+        WIN_DOWN.store(false, Ordering::Relaxed);
     }
 
     #[test]

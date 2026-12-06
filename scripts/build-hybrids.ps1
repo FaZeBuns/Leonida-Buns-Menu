@@ -21,12 +21,6 @@ New-Item -ItemType Directory -Force $Dist | Out-Null
 New-Item -ItemType Directory -Force $Work | Out-Null
 
 # Pinned to the revisions tested with the Buns menu. Update deliberately.
-# Foxhound's upstream (readmet3xt-lab/foxhound) was taken down in December
-# 2026 — GitHub reports "Repository not found", so no release build can
-# fetch it. It stays out of the matrix until its source is available again
-# (vendored snapshot like NVIDIA's, or a restored upstream); its launcher
-# keeps the installed build and retries later, so Foxhound players lose
-# nothing. Its patches stay checked in under scripts/hybrid-patches.
 $forks = @(
     @{ Name = "NVIDIA"; Repo = "trustno1-coder/VIctory-NVIDIA"; Commit = "f5c3d24346c16bc7f96b2ccca0ad8789e5ac6367"; Menu = "nvidia" },
     @{ Name = "Drumroll"; Repo = "liam-mcelhaney122/VIctory-Drumroll"; Commit = "b3e7d82db4073951f2394a30630b231f60c1486f"; Menu = "none" }
@@ -60,9 +54,10 @@ foreach ($fork in ($forks | Where-Object { -not $Only -or $_.Name -eq $Only })) 
     }
 
     # The files that carry the tested fork-side fixes: the script VM install,
-    # the auto-A default, the Hydra-style cursor lock and the patched pad/key
-    # host. They are checked in under scripts/hybrid-patches so a release build
-    # from a clean checkout has exactly the same runtime as the local build.
+    # the auto-A default, the shared keyboard/mouse lock and the patched
+    # pad/key host. They are checked in under scripts/hybrid-patches so a
+    # release build from a clean checkout has exactly the same runtime as the
+    # local build.
     $patchDir = Join-Path $root "scripts/hybrid-patches/$($fork.Name)"
     if (Test-Path $patchDir) {
         Get-ChildItem -Path $patchDir -Recurse -File | ForEach-Object {
@@ -116,8 +111,11 @@ foreach ($fork in ($forks | Where-Object { -not $Only -or $_.Name -eq $Only })) 
             "            })();",
             "            // The Buns menu reads XInput itself and takes the pad while its",
             "            // panel is open, as Hydra's runtime does; F5 hands it back.",
+            "            // Only a slot that really has a pad is listed to the title:",
+            "            // a fabricated slot reads as a controller that connects when",
+            "            // the panel opens and disconnects when it closes.",
             "            if victory_mods::menu::captures_input() {",
-            "                return Some(PadState::default());",
+            "                return host.map(|_| PadState::default());",
             "            }",
             "            // Hydra's GTA-style keyboard + mouse stand-in: keys press buttons",
             "            // and the left stick, the mouse drives the right stick, LMB/RMB",
@@ -180,7 +178,6 @@ foreach ($fork in ($forks | Where-Object { -not $Only -or $_.Name -eq $Only })) 
     if (-not $gpuRsText.Contains("victory_mods::perf::tick()")) {
         $gnl = if ($gpuRsText.Contains("`r`n")) { "`r`n" } else { "`n" }
         $anchor = switch ($fork.Name) {
-            "Foxhound" { "                crate::streamline::present_returned(called);" }
             "NVIDIA" { "                retry = Some(p.swap_chain.Present(0, DXGI_PRESENT(0)).0);" }
             default { "            let status = p.swap_chain.Present(0, DXGI_PRESENT(0));" }
         }

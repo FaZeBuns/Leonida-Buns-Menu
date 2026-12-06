@@ -33,17 +33,18 @@ victory.exe run <game folder>\game_scarlett_master.exe --console series-x --exec
 ```
 
 with its working directory set to `runtime\`, then closes itself. The runtime
-loads the menu and the saved menu settings from `%LOCALAPPDATA%\VIctory\menu.cfg`.
+loads the menu and the saved menu settings from `%LOCALAPPDATA%\VIctory\config\menu.cfg`.
 
 The game accepts XInput controllers directly. In the menu, **LB + RB** opens or
 closes it, the **D-pad** moves or changes a choice, **A** accepts, and **B**
 goes back or closes. The launch profile also sets `VICTORY_KBM_GTA=1`, so a
 keyboard and mouse can drive the GTA-style stand-in pad alongside a physical
-controller. Press the **backtick / tilde** key, **F2**, or the **Windows key**
-to lock mouse look to the right stick; press it again, or **Esc**/**P**, to
-unlock. The Windows key is swallowed while the game has focus. Opening the Buns
-Menu preserves the current mouse lock state; **F5** switches input between the
-menu and the game while it is open.
+controller. Press the **backtick / tilde** key or the **Windows key** to lock
+mouse look to the right stick; press it again, or **Esc**/**P**, to unlock.
+The Windows key is swallowed while the game has focus. Opening the Buns Menu
+preserves the current mouse lock state; **F5** switches input between the menu
+and the game while it is open. Larp uses its own native mouse and keyboard
+path with the same default key table; its `controls.ini` still overrides it.
 
 ## Detection and updates
 
@@ -119,7 +120,7 @@ Agility SDK from NuGet, builds the pinned forks and Larp, stages them as
 `Victory-Hydra.exe`, `BunsMod.exe` and `Victory-Larp.zip`, and creates or
 updates the GitHub release. Darner is built in the same run with
 `scripts/build-darner.ps1` and included in the release and the universal
-`Buns-Menu-vX.Y.Z.zip`, so the published zip has all six runtimes. The Larp package step downloads larp's official
+`Buns-Menu-vX.Y.Z.zip`, so the published zip has all five runtimes. The Larp package step downloads larp's official
 Windows NVIDIA full package and replaces its `bin\larp.exe` with the Buns
 build; the source stays public at `gamingwithhomie/larp`. It needs only the workflow's normal `GITHUB_TOKEN` with
 `contents: write`; players do not need any token.

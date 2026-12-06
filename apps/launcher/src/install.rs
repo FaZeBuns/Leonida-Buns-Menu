@@ -162,7 +162,7 @@ pub fn install_release(
     Ok(())
 }
 
-/// A runtime shipped beside the launcher (the release zip carries all six).
+/// A runtime shipped beside the launcher (the release zip carries all five).
 /// Copying it keeps a package install offline; without one the asset comes
 /// from the GitHub release as before.
 fn copy_staged(
@@ -221,8 +221,7 @@ fn download_asset(
     stage: &'static str,
     progress: Progress<'_>,
 ) -> Result<()> {
-    let unavailable = !github::has_asset(release, asset_name)
-        && (release.tag != "latest" || asset_name == "Victory-Foxhound.exe");
+    let unavailable = !github::has_asset(release, asset_name) && release.tag != "latest";
     if unavailable {
         bail!(
             "{} is not included in {}; the installed build stays playable",
@@ -757,14 +756,14 @@ mod tests {
     #[test]
     fn a_staged_runtime_is_copied_beside_the_install() {
         let dir = tempfile::tempdir().unwrap();
-        let staged = dir.path().join("Victory-Foxhound.exe");
+        let staged = dir.path().join("Victory-Hydra.exe");
         std::fs::write(&staged, b"MZ").unwrap();
-        let destination = dir.path().join("runtime/builds/foxhound/victory.exe");
+        let destination = dir.path().join("runtime/builds/hydra/victory.exe");
         let mut progress = |_: &'static str, _: f32| {};
         assert!(
             copy_staged_from(
                 dir.path(),
-                "Victory-Foxhound.exe",
+                "Victory-Hydra.exe",
                 &destination,
                 "Runtime",
                 &mut progress

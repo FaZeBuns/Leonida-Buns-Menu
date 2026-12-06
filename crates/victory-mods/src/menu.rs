@@ -19,7 +19,7 @@ use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
 /// stays `0.4.8`; the panel and the launcher show the release number instead.
-pub const VERSION: &str = "0.5.5.2";
+pub const VERSION: &str = "0.5.5.3";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -1080,17 +1080,25 @@ impl Menu {
     }
 
     /// Writes the settings if anything changed since the last write.
+    ///
+    /// `dirty` is cleared only after a successful write. If the disk is busy
+    /// or the folder is briefly unavailable, the next call tries again instead
+    /// of losing the change until the player makes another edit.
     pub fn autosave(&mut self) {
         if !self.dirty {
             return;
         }
-        self.dirty = false;
         let path = Self::settings_path();
         Self::ensure_config_dirs();
         let text = self.settings_text();
         match std::fs::write(&path, text) {
-            Ok(()) => tracing::debug!(path = %path.display(), "menu settings saved"),
-            Err(e) => tracing::warn!(error = %e, path = %path.display(), "menu settings not saved"),
+            Ok(()) => {
+                self.dirty = false;
+                tracing::debug!(path = %path.display(), "menu settings saved");
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, path = %path.display(), "menu settings not saved; will retry")
+            }
         }
     }
 
@@ -2773,6 +2781,11 @@ mod tests {
             text.contains(&format!("version={VERSION}")),
             "written: {text:?}"
         );
+        // A fresh menu on the next launch reads the same file back.
+        let mut next_launch = Menu::new();
+        next_launch.toggles.insert("one", false);
+        next_launch.load();
+        assert!(next_launch.toggle("one"), "the saved toggle came back");
         crate::banner::export_all().expect("banner export");
         for name in ["export.png", "export.jpg", "export.gif"] {
             assert!(

@@ -65,7 +65,6 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $files = @(
             'dist/Victory-Hydra.exe',
-            'dist/Victory-Foxhound.exe',
             'dist/Victory-NVIDIA.exe',
             'dist/Victory-Drumroll.exe',
             'dist/Victory-Darner.exe',
@@ -85,7 +84,6 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           $assets = @(
             'dist/Victory-Hydra.exe',
-            'dist/Victory-Foxhound.exe',
             'dist/Victory-NVIDIA.exe',
             'dist/Victory-Drumroll.exe',
             'dist/Victory-Darner.exe',
