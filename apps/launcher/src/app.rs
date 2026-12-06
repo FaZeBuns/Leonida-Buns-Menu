@@ -920,7 +920,7 @@ impl LauncherApp {
             painter,
             inner.min,
             if larp {
-                "LARP NATIVE INPUT"
+                "LARP CONTROLS"
             } else {
                 "CONTROLS & KEYBINDS"
             },
@@ -929,7 +929,11 @@ impl LauncherApp {
         painter.text(
             egui::pos2(inner.right(), inner.top() + header_h * 0.5),
             Align2::RIGHT_CENTER,
-            if larp { "NO BUNS HOTKEYS" } else { "KBM + CONTROLLER" },
+            if larp {
+                "F5 / F6 / F12"
+            } else {
+                "KBM + CONTROLLER"
+            },
             semibold_font(10.0),
             TEXT_MUTED,
         );
@@ -986,7 +990,11 @@ impl LauncherApp {
         paint_group_label(
             painter,
             egui::pos2(inner.left(), y),
-            if larp { "NATIVE LARP KEYS" } else { "WORLD HOTKEYS" },
+            if larp {
+                "BUNS + LARP KEYS"
+            } else {
+                "WORLD HOTKEYS"
+            },
         );
         y += 18.0;
 
@@ -998,11 +1006,11 @@ impl LauncherApp {
             ("F12", "Teleport to map waypoint"),
         ];
         const LARP_WORLD_KEYS: &[(&str, &str)] = &[
-            ("F10", "Larp settings (native)"),
-            ("F", "Account picker (native)"),
+            ("F5", "Toggle god mode"),
+            ("F6", "Toggle no-clip fly (WASD)"),
+            ("F12", "Teleport to map waypoint"),
+            ("F10 / F", "Settings / account (native)"),
             ("Space", "Screen narration (native)"),
-            ("Shift", "Player (native)"),
-            ("No Buns F4-F12", "World hotkeys stay off"),
         ];
         for (key, desc) in if larp { LARP_WORLD_KEYS } else { WORLD_KEYS } {
             let row_rect =

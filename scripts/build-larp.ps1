@@ -144,8 +144,11 @@ Menu version: $menuVersion
 Larp source:  https://github.com/$repo @ $commit
 Official runtime package: $officialVersion ($officialAsset)
 
-The Buns panel opens with F8 (LB + RB on a pad); F1 stays Larp's. F5 hands input back to
-the game while the panel is open. Larp's own F10 settings tree is unchanged.
+The Buns panel opens with F8 (LB + RB on a pad); F1 stays Larp's. F5, F6 and F12 are the
+shared world hotkeys (god mode, no-clip, waypoint teleport); F5 also hands input back to
+the game while the panel is open. Larp's own F10 settings tree and the rest of its F-row
+are unchanged. Saves live in data\7952987A; the Buns launcher copies a Darner/VIctory
+profile in once and keeps any fresh Larp profile beside it.
 The launcher starts this package with Larp's native auto keyboard/gamepad path and its
 own shader replacements; do not launch this exe without the rest of this folder.
 "@

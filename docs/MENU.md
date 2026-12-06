@@ -53,8 +53,9 @@ the menu keeps the current mouse-lock state.
 
 ## World hotkeys
 
-These world hotkeys work while the menu is **closed** so the panel can use
-F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
+F5 changes meaning while the menu is open: it becomes the cursor/input
+toggle. F6, F12 and the rest of the world hotkeys work whether the panel is
+open or closed:
 
 | Key | Action |
 | :--- | :--- |
@@ -68,10 +69,12 @@ F5/F6 itself. F5 also becomes the cursor/input toggle while the menu is open:
 | F10 | Health probe |
 | F8 (F1 outside Darner/Larp) | Open the panel |
 
-On **Larp** these world hotkeys are off: F2-F12 stay with Larp's built-in
-keyboard input and its own F10 settings tree. F8 and LB + RB open the Buns
-panel (F1 stays Larp's), and F5 only hands input back while the panel is open.
-No-clip remains available from **Self → No-clip** on Larp.
+On **Larp**, **F5** (god, panel closed), **F6** (no-clip) and **F12**
+(waypoint teleport) work like the other builds. The rest of the F-row
+(F1-F4, F7, F9-F11) stays with Larp's built-in keyboard input and its own F10
+settings tree. F8 and LB + RB open the Buns panel (F1 stays Larp's), and F5
+hands input back while the panel is open. No-clip is also on
+**Self → No-clip**.
 
 ## Pages
 

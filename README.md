@@ -87,7 +87,7 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **Enter** | Toggle, activate, or open a submenu |
 | **Esc**, **Backspace** | Back one page; close at the root |
 | **F5** | God mode (menu closed); switch input (Buns Menu open) |
-| **F6** | No-clip (while the menu is closed) |
+| **F6** | No-clip |
 | **F7** | FPS overlay |
 | **F9** | One memory scan pass |
 | **F10** | Health probe |
@@ -99,11 +99,12 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 | **A / B** (controller) | Accept / back or close |
 | **Backtick / Tilde**, **Windows** | Lock / unlock mouse look (keyboard-to-pad) |
 
-On **Larp**, the world hotkeys above (F2-F12) are left to Larp's own native
-keyboard controls. The Buns panel opens with **F8** or **LB + RB** (not F1,
-which stays Larp's); **F5** only hands input back while the panel is open.
-No-clip is on **Self → No-clip** instead of F6. Larp's **F10** settings tree
-and its keyboard prompts stay untouched.
+On **Larp**, **F5** god mode (with the panel closed), **F6** no-clip and
+**F12** waypoint teleport work like every other build. The rest of the F-row
+(F1-F4, F7, F9-F11) stays with Larp's native keyboard controls, including its
+**F10** settings tree. The Buns panel opens with **F8** or **LB + RB** (not
+F1, which stays Larp's); **F5** hands input back while the panel is open.
+No-clip is also on **Self → No-clip**. Larp's keyboard prompts stay untouched.
 
 The menu's own pages are **Home**, **Self / Player**, **Vehicles**, **Hydra**,
 **Scan**, **Overlay**, **Visual / Panel**, **Render**, **Mods / Hooks**,
@@ -178,19 +179,42 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.2
+
+- **F5, F6 and F12 work on Larp again.** The Larp build shares those three
+  world hotkeys with its native keyboard: **F5** toggles god mode while the
+  panel is closed (in the panel it still hands input back), **F6** toggles
+  no-clip, and **F12** teleports to the map waypoint. The rest of the F-row
+  (F1-F4, F7, F9-F11) stays Larp's, including its F10 settings tree; F8 still
+  opens the Buns panel.
+- **Your Darner/VIctory save comes with you to Larp.** Larp keeps its profile
+  inside its own package, so a fresh Larp install started at a new game even
+  when Darner and Hydra had saves. On the first Larp install or launch,
+  0.5.5.2 copies `saves` and `storage` from
+  `%LOCALAPPDATA%\darner\data\7952987A` (or the older
+  `%LOCALAPPDATA%\victory\data\7952987A`) into
+  `runtime\builds\larp\data\7952987A`. It only does this once, never replaces
+  a Larp profile that already has both a story save and storage, and keeps a
+  fresh Larp profile beside the imported files as
+  `7952987A.before-import-<time>`. Larp's own `settings.ini` is preserved. The
+  result is written to `%LOCALAPPDATA%\LeonidaBuns\larp-saves.txt`, so a
+  failed copy is not silent.
+- **Version 0.5.5.2** in the panel and launcher footer.
+
 ## What's new in 0.5.5.1
 
 - **Larp keeps its built-in keyboard input.** The launcher no longer forces
   `LARP_CONTROLS=mnk`; Larp's own `auto` mode uses the keyboard until a gamepad
   is used, then switches to the pad. This is the path a Steam Deck controller
   would use, though the Windows build itself has not been run on a Steam Deck.
-- **No Buns world hotkeys on Larp.** F2-F12 are Larp's keys: its own F10
-  settings tree, account picker and keyboard prompts handle them. The Buns
-  panel still opens with F8 or LB + RB, and F5 only hands input back while the
-  panel is open. The shared keyboard-to-pad stand-in is not installed on Larp.
-  F6 and the other Buns-only hotkey actions are therefore unbound on this
-  build. No-clip is still reachable from **Self → No-clip**; the menu pages
-  keep the actions they expose.
+- **No Buns world hotkeys on Larp (superseded by 0.5.5.2).** F2-F12 were
+  left to Larp's keys in this release: its own F10 settings tree, account
+  picker and keyboard prompts handle them. The Buns panel still opens with F8
+  or LB + RB, and F5 only hands input back while the panel is open. The shared
+  keyboard-to-pad stand-in is not installed on Larp. F6 and the other
+  Buns-only hotkey actions were therefore unbound on this build. No-clip was
+  still reachable from **Self → No-clip**; the menu pages kept the actions they
+  expose. **0.5.5.2 restores F5, F6 and F12.**
 - **Version 0.5.5.1** in the panel and launcher footer.
 
 ## What's new in 0.5.5

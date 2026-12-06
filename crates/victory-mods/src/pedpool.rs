@@ -3601,9 +3601,11 @@ pub fn hotkeys() {
         return;
     }
     std::thread::spawn(|| {
-        // Larp owns its keyboard (including F10's settings tree), so this
-        // thread may not act on F2-F12 there. It still runs the money file
-        // automation and keeps the no-clip key mask current below.
+        // Larp reads the same keyboard. F5, F6 and F12 are the world
+        // hotkeys it shares with this menu (god, no-clip, waypoint); the rest
+        // of the F-row, including F10's settings tree, stays Larp's. The
+        // thread still runs the money file automation and keeps the no-clip
+        // key mask current below.
         let keyboard = !crate::larp_host();
         let mut session: Option<(Vec<Track>, Vec<usize>)> = None;
         // Unattended money runs: `VICTORY_MONEY_SCAN=90` scans ninety seconds
@@ -3777,7 +3779,8 @@ pub fn hotkeys() {
                     notify("MONEY: see the log for what changed");
                 }
             }
-            if keyboard && f12 && !f12_was {
+            // F12 is shared with Larp: it works in every build.
+            if f12 && !f12_was {
                 PENDING_WAYPOINT_TP.store(true, Ordering::Release);
             }
             if keyboard && f7 && !f7_was && !crate::menu::visible() {
@@ -3792,10 +3795,12 @@ pub fn hotkeys() {
             }
             // While the menu is open F5 belongs to the panel: it toggles
             // whether the menu keeps the mouse and input or hands them back.
-            if keyboard && f5 && !f5_was && !crate::menu::visible() {
+            // On every build, Larp included, F5 is god mode once it closes.
+            if f5 && !f5_was && !crate::menu::visible() {
                 PENDING_GOD_TOGGLE.store(true, Ordering::Release);
             }
-            if keyboard && f6 && !f6_was {
+            // F6 is shared with Larp: it works in every build.
+            if f6 && !f6_was {
                 let on = !NOCLIP.load(Ordering::SeqCst);
                 NOCLIP.store(on, Ordering::SeqCst);
                 crate::menu::global().set_toggle("player.noclip", on);

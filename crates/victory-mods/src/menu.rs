@@ -19,7 +19,7 @@ use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
 /// stays `0.4.8`; the panel and the launcher show the release number instead.
-pub const VERSION: &str = "0.5.5.1";
+pub const VERSION: &str = "0.5.5.2";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -2078,8 +2078,9 @@ pub fn install_default() {
     menu.add_page(
         Page::new("Keys")
             .with(Entry::Note("F8 opens this panel; the FPS box is on Overlay"))
-            .with(Entry::Note("Larp keeps F1-F12 native; only F8 opens this"))
-            .with(Entry::Note("Larp no-clip is Self, then No-clip"))
+            .with(Entry::Note("Larp: F5 god, F6 no-clip, F12 waypoint"))
+            .with(Entry::Note("Larp: F5 in the panel hands input back"))
+            .with(Entry::Note("Larp keeps F1-F4, F7 and F9-F11 native"))
             .with(Entry::Note("controller: LB+RB opens, D-pad moves"))
             .with(Entry::Note("controller: A accepts, B goes back"))
             .with(Entry::Note("up and down move the cursor"))

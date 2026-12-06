@@ -636,8 +636,9 @@ unsafe fn tick(hwnd: HWND) {
     let panel_open = victory_mods::menu::global().open;
     for pressed in victory_mods::keys::poll() {
         key = Some(pressed);
-        // Larp owns its keyboard. Only the panel toggle and the panel's own
-        // navigation reach the menu; F5/F6/F7/F9/F10 stay Larp's keys.
+        // Larp reads the same keyboard. Only the panel toggle and its own
+        // navigation reach the menu; F5/F6/F12 are world hotkeys read by
+        // pedpool, and the rest of the F-row stays Larp's.
         if larp && !larp_menu_key(pressed, panel_open) {
             continue;
         }
@@ -2019,15 +2020,20 @@ mod harness {
 }
 
 /// The keys the shared panel takes on Larp, whose title reads the same
-/// keyboard. F8 toggles the panel; while it is open the arrows/Enter/Escape
-/// navigate it. F5 is the panel's hand-back gesture. The mod hotkeys are not
-/// part of Larp's input; its own F10 settings tree keeps F10.
+/// keyboard. F8 toggles the panel; while it is open the arrows and Enter /
+/// Escape navigate it. F5's hand-back gesture is read by the overlay itself,
+/// and F5/F6/F12 are world hotkeys read by `pedpool`'s thread, so none of
+/// them need to reach the menu. Larp keeps the rest of its F-row, including
+/// its F10 settings tree.
 fn larp_menu_key(key: Key, panel_open: bool) -> bool {
-    if panel_open {
-        !matches!(key, Key::F7 | Key::F9 | Key::F10)
-    } else {
-        key == Key::F8
+    if key == Key::F8 {
+        return true;
     }
+    panel_open
+        && matches!(
+            key,
+            Key::Up | Key::Down | Key::Left | Key::Right | Key::Enter | Key::Esc | Key::Delete
+        )
 }
 
 #[cfg(test)]
@@ -2036,7 +2042,7 @@ mod larp_key_tests {
     use crate::Key;
 
     #[test]
-    fn larp_keeps_its_native_keys() {
+    fn larp_panel_takes_only_its_own_keys() {
         for key in [
             Key::F5,
             Key::F6,
@@ -2046,12 +2052,21 @@ mod larp_key_tests {
             Key::Up,
             Key::Enter,
         ] {
-            assert!(!larp_menu_key(key, false), "closed panel must not take {key:?}");
+            assert!(
+                !larp_menu_key(key, false),
+                "closed panel must not take {key:?}"
+            );
         }
         assert!(larp_menu_key(Key::F8, false));
         assert!(larp_menu_key(Key::F8, true));
         assert!(larp_menu_key(Key::Up, true));
-        assert!(!larp_menu_key(Key::F10, true));
+        assert!(larp_menu_key(Key::Enter, true));
+        for key in [Key::F5, Key::F6, Key::F7, Key::F9, Key::F10] {
+            assert!(
+                !larp_menu_key(key, true),
+                "world and native keys are not the panel's: {key:?}"
+            );
+        }
     }
 }
 

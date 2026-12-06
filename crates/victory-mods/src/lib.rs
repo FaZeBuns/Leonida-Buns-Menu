@@ -52,10 +52,11 @@ pub mod weapons;
 pub mod weather;
 pub mod writewatch;
 
-/// Set by `buns_overlay::install_larp`: Larp owns its keyboard path, so the
-/// shared mod hotkey thread must not act on F2-F12 there. It still runs the
-/// money automation and samples the no-clip movement keys without acting on
-/// the title's F-keys.
+/// Set by `buns_overlay::install_larp`: Larp owns most of its keyboard path,
+/// so the shared mod hotkey thread only acts on the three world hotkeys Larp
+/// shares (F5 god, F6 no-clip, F12 waypoint). It still runs the money
+/// automation and samples the no-clip movement keys, and leaves Larp's own
+/// F-row (including its F10 settings tree) alone.
 static LARP_HOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_larp_host() {

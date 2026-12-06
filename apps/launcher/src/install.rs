@@ -414,6 +414,11 @@ fn install_larp_package(
     if had_root {
         let _ = std::fs::remove_dir_all(&backup);
     }
+    // Larp reads its profile from inside the package. A new install would
+    // otherwise start at a new game even though Darner/VIctory has the
+    // player's saves; the import copies `saves` and `storage` once and keeps
+    // any fresh Larp profile beside them. A failure must not fail the install.
+    let _ = paths.import_larp_saves();
     progress("Installing", 1.0);
     Ok(())
 }
@@ -624,6 +629,9 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
                 "the Larp package is incomplete (missing shader replacements, DLSS, FSR or D3D12); press Setup to reinstall it"
             );
         }
+        // Covers an install that predates the save import, and retries when
+        // the player's Darner/VIctory save appeared after Larp was installed.
+        let _ = paths.import_larp_saves();
         let (frame_rate, stream_budget) = larp_options(&dir);
         let mut command = Command::new(&exe);
         command
@@ -820,7 +828,19 @@ mod tests {
         });
 
         let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::at(dir.path().join("home"));
+        // A Darner profile the new package should pick up on install, not on
+        // the first Larp launch.
+        let save_source = dir.path().join("darner/data/7952987A");
+        let save = save_source.join("saves/0009000000000001/acct/SARC0000~x/v1/0");
+        std::fs::create_dir_all(save.parent().unwrap()).unwrap();
+        std::fs::write(&save, b"story").unwrap();
+        let storage = save_source.join("storage/settings/settings.xml");
+        std::fs::create_dir_all(storage.parent().unwrap()).unwrap();
+        std::fs::write(&storage, b"<settings/>").unwrap();
+        let paths = Paths::at_with_saves(
+            dir.path().join("home"),
+            [("Darner".to_owned(), save_source)],
+        );
         let release = Release {
             tag: "v0.5.5.1".to_owned(),
             assets: [(
@@ -841,6 +861,23 @@ mod tests {
         .expect("the packed Larp runtime downloads and extracts");
         assert!(paths.build_ready(Build::Larp));
         assert_eq!(std::fs::read(paths.build_exe(Build::Larp)).unwrap(), b"MZ");
+        assert_eq!(
+            std::fs::read(
+                paths
+                    .larp_save_root()
+                    .join("saves/0009000000000001/acct/SARC0000~x/v1/0")
+            )
+            .unwrap(),
+            b"story",
+            "the package install imports the Darner profile"
+        );
+        assert!(
+            paths
+                .larp_save_root()
+                .join("storage/settings/settings.xml")
+                .is_file()
+        );
+        assert!(paths.load_config().larp_saves_imported);
     }
 
     #[test]
