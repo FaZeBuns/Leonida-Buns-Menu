@@ -46,6 +46,58 @@ preserves the current mouse lock state; **F5** switches input between the menu
 and the game while it is open. Larp uses its own native mouse and keyboard
 path with the same default key table; its `controls.ini` still overrides it.
 
+## One save for every build
+
+Every runtime reads and writes the same profile, so switching between Hydra,
+NVIDIA, Drumroll, Darner and Larp continues the same story:
+
+```text
+%LOCALAPPDATA%\darner\data\7952987A\
+  saves\                        story and settings save containers
+  storage\                      local storage the title requires
+  settings.ini                  Larp's own settings (only Larp reads it)
+```
+
+Darner chooses that folder itself. The launcher passes it to Hydra, NVIDIA and
+Drumroll as `VICTORY_DATA_DIR` and to Larp as `LARP_DATA_DIR`, so every build
+opens the same profile. The **SAVES** button in the dock opens the save
+library.
+
+Earlier releases kept Larp's profile inside `runtime\builds\larp\data` and
+could leave a separate `%LOCALAPPDATA%\victory` folder. On every launch the
+launcher merges the newest complete profile from those folders into the shared
+one: save containers move as whole units, the replaced profile is kept beside
+it as `7952987A.before-merge-<time>`, and a copy that is older than the shared
+save is skipped. The result is written to
+`%LOCALAPPDATA%\LeonidaBuns\saves.txt`.
+
+### Save library
+
+The **SAVES** window shows the shared save's `Story vN / Player vN` versions
+and its folder, and keeps a list of saves you can load:
+
+- **EXPORT ZIP** writes the current save to
+  `%LOCALAPPDATA%\LeonidaBuns\saves\Buns-Save-<date>-<time>.zip` and selects it
+  in Explorer. The zip holds `saves`, `storage` and Larp's `settings.ini`;
+  `temp` and crash logs are left out. Share that file in Discord.
+- **IMPORT ZIP...** copies a zip you downloaded into the library. You can also
+  drop zips or save folders into the library yourself and press **Refresh**.
+- Each entry lists its kind and version (read from a zip without extracting
+  it). **LOAD** asks once, then merges that save into the shared one: the
+  selected save's containers replace the shared copies, anything it does not
+  hold is kept, and the previous shared profile is kept beside it as
+  `7952987A.before-load-<time>`. Close the game before loading.
+- An entry that is missing a story save, `storage` or a completed `manifest`
+  stays in the list with the reason, so a bad download is visible instead of
+  silently failing. A zip or folder that holds more than one save is refused:
+  keep one save per file. A container the game was still writing is left out
+  of an export.
+- A load is remembered in `%LOCALAPPDATA%\LeonidaBuns\save-load.txt` and wins
+  over the one-time legacy merge, so an older Larp or `victory` copy cannot
+  replace the save you picked on the next launch. If that build is played
+  again afterwards, its newer copy is merged as usual. The game must be
+  closed while a save is loaded.
+
 ## Detection and updates
 
 On startup the launcher reads `launcher.toml` and checks four things:

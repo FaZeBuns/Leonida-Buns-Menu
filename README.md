@@ -184,6 +184,38 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.4
+
+- **Every build shares one save.** Hydra, NVIDIA, Drumroll, Darner and Larp now
+  read and write `%LOCALAPPDATA%\darner\data\7952987A`, so switching builds in
+  the launcher continues the same story instead of starting a new game. Darner
+  already used that folder; the launcher passes it to Hydra, NVIDIA and
+  Drumroll as `VICTORY_DATA_DIR` and to Larp as `LARP_DATA_DIR`.
+- **Existing progress moves over on the first launch.** The newest complete
+  profile from the old Larp package folder and from
+  `%LOCALAPPDATA%\victory` is merged into the shared save once, save
+  containers move as whole units, and the replaced profile is kept beside it as
+  `7952987A.before-merge-<time>`. An older copy never overwrites a newer shared
+  save, a save that was already adopted is not resurrected after you delete it,
+  and a half-written version (no `manifest` yet) is ignored.
+- **The SAVES button opens a save library.** **EXPORT ZIP** writes the current
+  save to `%LOCALAPPDATA%\LeonidaBuns\saves` as a zip you can share in Discord;
+  **IMPORT ZIP...** copies a downloaded zip into the library, and you can also
+  drop zips or save folders into that folder and press **Refresh**. Each entry
+  shows its `Story vN / Player vN` versions, read from the zip without
+  extracting it, and a broken download (or one holding several saves) stays
+  listed with the reason instead of disappearing. A container the game was
+  still writing is left out of an export rather than shared half-finished.
+- **Loading a save merges it into your own.** **LOAD** asks once, then replaces
+  the containers the selected save holds and keeps everything else, so a save
+  from someone else adds their story without wiping your settings or extra
+  containers. Your previous save is kept as
+  `7952987A.before-load-<time>` beside the shared folder. The load also wins
+  over the one-time legacy merge, so an older Larp or Victory profile cannot
+  replace the save you picked on the next launch; the game must be closed while
+  a save is loaded.
+- **Version 0.5.5.4** in the panel and launcher footer.
+
 ## What's new in 0.5.5.3
 
 - **The Windows key locks and unlocks mouse look on NVIDIA and Drumroll.**

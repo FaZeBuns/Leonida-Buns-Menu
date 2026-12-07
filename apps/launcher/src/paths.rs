@@ -1,7 +1,11 @@
-//! Where the launcher keeps itself and the runtime it installs.
+//! Where the launcher keeps itself, the runtime it installs and the game's
+//! saves.
 //!
-//! Everything lives under `%LOCALAPPDATA%\LeonidaBuns`, so a normal user never
-//! needs administrator rights. `LEONIDA_BUNS_HOME` is a test/portable override.
+//! The launcher and runtimes live under `%LOCALAPPDATA%\LeonidaBuns`, so a
+//! normal user never needs administrator rights. The one save folder every
+//! build reads is `%LOCALAPPDATA%\darner\data` (Darner fixes that location and
+//! Larp and the Victory runtimes are pointed at it). `LEONIDA_BUNS_HOME` is a
+//! test/portable override.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -14,15 +18,21 @@ use crate::builds::Build;
 
 pub const GAME_EXE: &str = "game_scarlett_master.exe";
 pub const D3D12_DLL: &str = "D3D12Core.dll";
-/// The title folder Larp uses for its saves and storage.
-pub const LARP_SAVE_TITLE: &str = "7952987A";
+/// The title folder the game writes its saves and storage into.
+pub const SAVE_TITLE: &str = "7952987A";
 
 #[derive(Debug, Clone)]
 pub struct Paths {
     pub root: PathBuf,
-    /// Darner and VIctory profiles Larp may import on its first run. Empty for
-    /// tests and explicit roots, so a test never reads the real %LOCALAPPDATA%.
-    larp_save_sources: Vec<(String, PathBuf)>,
+    /// The one `data` folder the game writes saves into, shared by every
+    /// build. Darner fixes this at `%LOCALAPPDATA%\darner\data`; the Victory
+    /// runtimes and Larp are pointed here explicitly.
+    shared_data: PathBuf,
+    /// Per-build save folders earlier versions kept (Larp inside its package,
+    /// Victory in `%LOCALAPPDATA%\victory`). The newest complete profile among
+    /// them is merged into `shared_data`. Empty for tests and explicit roots,
+    /// so a test never reads the real %LOCALAPPDATA%.
+    save_sources: Vec<(String, PathBuf)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -44,51 +54,58 @@ pub struct LauncherConfig {
     /// existed. New menu choices after this migration are left alone.
     #[serde(default)]
     pub keyboard_pad_migrated: bool,
-    /// Set after Larp has received the player's Darner/VIctory profile, or
-    /// after it was found to have played one of its own. A failed import
-    /// leaves this false so the next launch tries again.
+    /// The last per-build profile merged into the shared save, as
+    /// `<label>|<newest mtime seconds>|<highest version>`. It keeps a deleted
+    /// or reset shared save from being refilled by the same stale copy, while
+    /// a source an older launcher advanced again still gets adopted.
     #[serde(default)]
-    pub larp_saves_imported: bool,
+    pub adopted_save: Option<String>,
 }
 
 impl Paths {
     /// Uses `LEONIDA_BUNS_HOME` when set (tests and portable installs), else
     /// `%LOCALAPPDATA%\LeonidaBuns`.
     pub fn discover() -> Self {
-        if let Some(root) = std::env::var_os("LEONIDA_BUNS_HOME").filter(|v| !v.is_empty()) {
-            return Self {
-                root: PathBuf::from(root),
-                larp_save_sources: Vec::new(),
-            };
-        }
         let base = std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .unwrap_or_else(std::env::temp_dir);
-        // Darner's folder is also what Hydra/VIctory use (the `victory` name
-        // links to it on the installed launcher). Both are offered so a player
-        // who kept the old folder still gets their profile. The import
-        // de-duplicates a symlinked pair.
-        let larp_save_sources = [("Darner", "darner"), ("VIctory", "victory")]
-            .into_iter()
-            .map(|(label, folder)| {
-                (
-                    label.to_owned(),
-                    base.join(folder).join("data").join(LARP_SAVE_TITLE),
-                )
-            })
-            .filter(|(_, path)| path.is_dir())
-            .collect();
-        Self {
-            root: base.join("LeonidaBuns"),
-            larp_save_sources,
+        // Darner always writes `%LOCALAPPDATA%\darner\data` and cannot be
+        // pointed elsewhere, so that folder is the one every build shares,
+        // even for a portable `LEONIDA_BUNS_HOME` install. Hydra used to reach
+        // it through the `victory` junction; the launcher now passes it to the
+        // Victory runtimes and Larp explicitly.
+        let shared_data = base.join("darner").join("data");
+        if let Some(root) = std::env::var_os("LEONIDA_BUNS_HOME").filter(|v| !v.is_empty()) {
+            return Self {
+                shared_data,
+                root: PathBuf::from(root),
+                save_sources: Vec::new(),
+            };
         }
+        let root = base.join("LeonidaBuns");
+        let victory_data = base.join("victory").join("data");
+        let mut paths = Self {
+            shared_data,
+            save_sources: Vec::new(),
+            root,
+        };
+        let larp_data = paths.larp_package_data();
+        paths.save_sources.push(("Larp".to_owned(), larp_data));
+        // Only a real `victory` folder is a separate save; the junction is
+        // the shared one and would count twice otherwise.
+        if !same_path(&victory_data, &paths.shared_data) {
+            paths.save_sources.push(("VIctory".to_owned(), victory_data));
+        }
+        paths
     }
 
     #[cfg(test)]
     pub fn at(root: impl Into<PathBuf>) -> Self {
+        let root = root.into();
         Self {
-            root: root.into(),
-            larp_save_sources: Vec::new(),
+            shared_data: root.join("data"),
+            root,
+            save_sources: Vec::new(),
         }
     }
 
@@ -97,9 +114,11 @@ impl Paths {
         root: impl Into<PathBuf>,
         sources: impl IntoIterator<Item = (String, PathBuf)>,
     ) -> Self {
+        let root = root.into();
         Self {
-            root: root.into(),
-            larp_save_sources: sources.into_iter().collect(),
+            shared_data: root.join("data"),
+            root,
+            save_sources: sources.into_iter().collect(),
         }
     }
 
@@ -230,134 +249,198 @@ impl Paths {
         self.save_config(&config)
     }
 
-    /// Larp keeps its profile inside its own package, unlike Darner and
-    /// VIctory, which share `%LOCALAPPDATA%`. This is the folder it reads.
-    pub fn larp_save_root(&self) -> PathBuf {
-        self.build_dir(Build::Larp)
-            .join("data")
-            .join(LARP_SAVE_TITLE)
+    /// The `data` folder every build is pointed at: Larp's `LARP_DATA_DIR`
+    /// and the Victory runtimes' `VICTORY_DATA_DIR`. Darner already writes it.
+    pub fn save_data_root(&self) -> &Path {
+        &self.shared_data
     }
 
-    /// Gives Larp the player's existing Darner/VIctory profile the first time
-    /// it runs. Larp starts a new game unless both `saves` and `storage` are
-    /// present, so the import copies both. A Larp profile that already has a
-    /// story save is never replaced; a fresh one is kept beside the imported
-    /// files as `7952987A.before-import-<time>`.
-    ///
-    /// Returns the source name when something was imported.
-    pub fn import_larp_saves(&self) -> Result<Option<String>> {
-        if self.larp_save_sources.is_empty() {
-            return Ok(None);
+    /// The game's save folder, `<data>\7952987A`: one folder for every build,
+    /// so switching between Hydra, NVIDIA, Drumroll, Darner and Larp keeps the
+    /// same story save.
+    pub fn save_root(&self) -> PathBuf {
+        self.shared_data.join(SAVE_TITLE)
+    }
+
+    /// The per-package data folder Larp used before the shared save. Its
+    /// profile is merged into [`Self::save_root`] once and then left as a
+    /// fallback copy.
+    pub fn larp_package_data(&self) -> PathBuf {
+        self.build_dir(Build::Larp).join("data")
+    }
+
+    /// The save library: one folder or zip per save the player exported or
+    /// downloaded. It lives beside the launcher config so the SAVES window can
+    /// list it without scanning the whole disk.
+    pub fn library_dir(&self) -> PathBuf {
+        self.root.join("saves")
+    }
+
+    /// Merges one complete profile into the shared save, keeping the previous
+    /// profile beside it as `7952987A.before-<what>-<time>`. Returns the
+    /// backup path when there was a previous save. Transactional: a failed
+    /// copy restores the original.
+    pub(crate) fn merge_into_shared(&self, source: &Path, what: &str) -> Result<Option<PathBuf>> {
+        if !complete_profile(source) {
+            bail!("the {what} save is incomplete");
         }
-        let mut config = self.load_config();
-        if config.larp_saves_imported {
-            return Ok(None);
+        let progress = save_progress(source);
+        let dest = self.save_root();
+        // Two loads in the same second must not collide on the backup name.
+        let seconds = unix_seconds();
+        let mut backup = dest.with_file_name(format!("{SAVE_TITLE}.before-{what}-{seconds}"));
+        let mut serial = 2;
+        while backup.exists() {
+            backup = dest.with_file_name(format!("{SAVE_TITLE}.before-{what}-{seconds}-{serial}"));
+            serial += 1;
         }
-        let dest = self.larp_save_root();
-        if complete_profile(&dest) {
-            // Larp has a played profile of its own: leave it alone for good.
-            config.larp_saves_imported = true;
-            self.save_config(&config)?;
-            self.note_larp_saves(
-                "Larp already has its own played profile; the Darner/VIctory save was left alone.",
-            );
-            return Ok(None);
-        }
-        let Some((label, source)) = self.pick_larp_save_source() else {
-            self.note_larp_saves(
-                "No Darner/VIctory profile with both a story save and storage was found.",
-            );
-            return Ok(None);
-        };
-        let backup = dest.with_file_name(format!(
-            "{LARP_SAVE_TITLE}.before-import-{}",
-            unix_seconds()
-        ));
-        let had_larp_profile = dest.exists();
-        if had_larp_profile {
+        let had_dest = dest.exists();
+        if had_dest {
             if let Err(error) = std::fs::rename(&dest, &backup) {
-                self.note_larp_saves(&format!(
-                    "Could not move the current Larp profile aside: {error:#}"
-                ));
                 return Err(error).with_context(|| {
-                    format!("keeping the current Larp profile at {}", backup.display())
+                    format!("keeping the current save at {}", backup.display())
                 });
             }
         }
-        let newest_before = newest_file(&source.join("saves"));
-        let imported = (|| -> Result<()> {
+        let merged = (|| -> Result<()> {
             std::fs::create_dir_all(&dest)
                 .with_context(|| format!("creating {}", dest.display()))?;
-            // Larp's own settings live beside the profile and are not part of
-            // the Darner/VIctory save; keep the ones this install already had.
-            let settings = backup.join("settings.ini");
-            if had_larp_profile && settings.is_file() {
-                std::fs::copy(&settings, dest.join("settings.ini"))
-                    .with_context(|| format!("preserving {}", settings.display()))?;
+            if had_dest {
+                // Start from the save that was already shared, then let the
+                // selected profile replace the containers it holds.
+                merge_profile(&backup, &dest)?;
             }
-            for name in ["saves", "storage"] {
-                copy_tree(&source.join(name), &dest.join(name))
-                    .with_context(|| format!("importing {name} from {label}"))?;
-            }
+            merge_profile(source, &dest)
+                .with_context(|| format!("merging the {what} save"))?;
             // A save-only folder (or one the game was still writing) must not
-            // be marked as a successful import: Larp would show a new game.
+            // count as a shared save: the title would show a new game.
             if !complete_profile(&dest) {
-                bail!("the imported {label} profile is incomplete");
+                bail!("the merged {what} save is incomplete");
             }
-            if newest_file(&source.join("saves")) != newest_before {
-                bail!("the {label} save changed during the import; close the game and try again");
+            if save_progress(source) != progress {
+                bail!("the {what} save changed during the merge; close the game and try again");
             }
             Ok(())
         })();
-        if let Err(error) = imported {
-            // Put Larp's own folder back rather than leave a half copy.
+        if let Err(error) = merged {
+            // Put the shared profile back rather than leave a half copy.
             let _ = std::fs::remove_dir_all(&dest);
-            if had_larp_profile {
+            if had_dest {
                 let _ = std::fs::rename(&backup, &dest);
             }
-            self.note_larp_saves(&format!(
-                "Could not import the {label} save: {error:#}"
-            ));
             return Err(error);
         }
-        config.larp_saves_imported = true;
-        self.save_config(&config)?;
-        self.note_larp_saves(&format!(
-            "Imported the {label} profile from {}.\n",
-            source.display()
-        ));
+        Ok(had_dest.then_some(backup))
+    }
+
+    /// One save for every build. Larp used to keep its profile inside its
+    /// package and the Victory runtimes could fall back to a separate
+    /// `%LOCALAPPDATA%\victory` folder, so switching builds left progress
+    /// behind. The newest complete profile found there is merged into the
+    /// shared folder, save containers are copied as whole units (never two
+    /// versions of one object), and the replaced save is kept as
+    /// `7952987A.before-merge-<time>`.
+    ///
+    /// Returns the source name when something was adopted. Safe on every
+    /// launch: once the shared save is at least as new as a source, nothing
+    /// is written.
+    pub fn adopt_shared_saves(&self) -> Result<Option<String>> {
+        // An older launcher wrote its import result here; one note is enough.
+        let _ = std::fs::remove_file(self.root.join("larp-saves.txt"));
+        let dest = self.save_root();
+        let config = self.load_config();
+        let loaded_at = self.library_load_seconds();
+        let mut best: Option<(SaveProgress, String, PathBuf, String)> = None;
+        for (label, data) in &self.save_sources {
+            if same_path(data, &self.shared_data) {
+                continue;
+            }
+            let candidate = data.join(SAVE_TITLE);
+            if !complete_profile(&candidate) {
+                continue;
+            }
+            let progress = save_progress(&candidate);
+            // An explicit library load is authoritative. Its copied files keep
+            // the source's old timestamps, so without this an older legacy
+            // profile would merge back over the save the player chose.
+            if progress
+                .newest
+                .duration_since(SystemTime::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs())
+                .unwrap_or(0)
+                < loaded_at
+            {
+                continue;
+            }
+            let fingerprint = save_fingerprint(label, progress);
+            // A source that was already merged is not a reason to refill a
+            // shared save the player deliberately deleted or reset. If an
+            // older launcher advanced it again, the fingerprint changes.
+            if config.adopted_save.as_deref() == Some(fingerprint.as_str()) {
+                continue;
+            }
+            if best
+                .as_ref()
+                .is_none_or(|(newest, _, _, _)| progress > *newest)
+            {
+                best = Some((progress, label.clone(), candidate, fingerprint));
+            }
+        }
+        let Some((progress, label, source, fingerprint)) = best else {
+            return Ok(None);
+        };
+        if complete_profile(&dest) && save_progress(&dest) >= progress {
+            // The shared save was played at least as recently as this copy.
+            return Ok(None);
+        }
+        let backup = match self.merge_into_shared(&source, "merge") {
+            Ok(backup) => backup,
+            Err(error) => {
+                self.note_shared_saves(&format!(
+                    "Could not merge the {label} save: {error:#}"
+                ));
+                return Err(error);
+            }
+        };
+        let mut config = self.load_config();
+        config.adopted_save = Some(fingerprint);
+        let recorded = self.save_config(&config);
+        let detail = backup
+            .as_ref()
+            .map(|backup| format!("The previous save is kept at {}.\n", backup.display()))
+            .unwrap_or_default();
+        self.note_shared_saves(&match recorded {
+            Ok(()) => format!(
+                "All builds now use the {label} save in {}.\n{detail}",
+                dest.display()
+            ),
+            Err(error) => format!(
+                "All builds now use the {label} save in {}, but recording it failed: {error:#}\n{detail}",
+                dest.display()
+            ),
+        });
         Ok(Some(label))
     }
 
-    /// Writes the last import result beside the launcher config, so a failed
-    /// import is not silent. Read by support and by the release notes.
-    fn note_larp_saves(&self, message: &str) {
+    /// Records an explicit library load. Startup adoption skips any legacy
+    /// source older than this, so the save the player picked stays put.
+    pub(crate) fn note_library_load(&self) {
         let _ = std::fs::create_dir_all(&self.root);
-        let _ = std::fs::write(self.root.join("larp-saves.txt"), message);
+        let _ = std::fs::write(self.root.join("save-load.txt"), unix_seconds().to_string());
     }
 
-    /// The newest Darner/VIctory profile that has a story save and storage.
-    /// A `victory` link to `darner` is counted once.
-    fn pick_larp_save_source(&self) -> Option<(String, PathBuf)> {
-        let mut seen: Vec<PathBuf> = Vec::new();
-        let mut best: Option<(SystemTime, String, PathBuf)> = None;
-        for (label, source) in &self.larp_save_sources {
-            if !complete_profile(source) {
-                continue;
-            }
-            let key = std::fs::canonicalize(source).unwrap_or_else(|_| source.clone());
-            if seen.contains(&key) {
-                continue;
-            }
-            seen.push(key);
-            // Only the save containers: a newer crash dump in `temp` must not
-            // make a stale profile look like the one last played.
-            let newest = newest_file(&source.join("saves"));
-            if best.as_ref().is_none_or(|(time, _, _)| newest > *time) {
-                best = Some((newest, label.clone(), source.clone()));
-            }
-        }
-        best.map(|(_, label, source)| (label, source))
+    fn library_load_seconds(&self) -> u64 {
+        std::fs::read_to_string(self.root.join("save-load.txt"))
+            .ok()
+            .and_then(|text| text.trim().parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// Writes the last save result beside the launcher config, so a failed or
+    /// surprising merge is not silent. Read by support and the release notes.
+    pub(crate) fn note_shared_saves(&self, message: &str) {
+        let _ = std::fs::create_dir_all(&self.root);
+        let _ = std::fs::write(self.root.join("saves.txt"), message);
     }
 
     pub fn installed_version_for(&self, build: Build) -> Option<String> {
@@ -448,11 +531,93 @@ impl Paths {
     }
 }
 
-/// Whether a profile is complete enough for Larp to see it: a story save and
-/// a non-empty `storage`. Copying only `saves` is the exact failure Larp's
+/// Whether a profile is complete enough for the title to see it: a story save
+/// and a non-empty `storage`. Copying only `saves` is the exact failure Larp's
 /// docs warn about, so it must stay repairable rather than count as played.
-fn complete_profile(root: &Path) -> bool {
+pub(crate) fn complete_profile(root: &Path) -> bool {
     has_story_save(root) && has_files(&root.join("storage"))
+}
+
+/// The first save container whose newest version was never committed, if any.
+/// A crash during a save leaves `vN` without `manifest`; merging such a
+/// profile would silently drop that container, so an explicit load refuses it
+/// and asks for a fresh export instead.
+/// Whether the newest version of a save container was committed. Folders that
+/// are not save containers count as complete, so this is safe to ask about any
+/// directory.
+pub(crate) fn container_complete(dir: &Path) -> bool {
+    !is_save_container(dir) || save_container_complete(dir)
+}
+
+/// The first save container whose newest version was never committed, if any.
+/// A crash during a save leaves `vN` without `manifest`; merging such a
+/// profile would silently drop that container, so an explicit load refuses it
+/// and asks for a fresh export instead.
+pub(crate) fn uncommitted_container(profile: &Path) -> Option<String> {
+    fn walk(dir: &Path) -> Option<String> {
+        let entries = std::fs::read_dir(dir).ok()?;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            if is_save_container(&path) && !save_container_complete(&path) {
+                return Some(entry.file_name().to_string_lossy().into_owned());
+            }
+            if let Some(found) = walk(&path) {
+                return Some(found);
+            }
+        }
+        None
+    }
+    walk(&profile.join("saves"))
+}
+
+/// A short "Story v12 / Player v242" line for the save library and the SAVES
+/// window. Versions are per container, so each one is reported separately.
+pub(crate) fn save_progress_summary(profile: &Path) -> Option<String> {
+    fn walk(dir: &Path, story: &mut u64, player: &mut u64, other: &mut u64) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Some(version) = name.strip_prefix('v').and_then(|v| v.parse::<u64>().ok()) else {
+                walk(&path, story, player, other);
+                continue;
+            };
+            let container = path
+                .parent()
+                .and_then(|parent| parent.file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if container.starts_with("SARC0000") || container.starts_with("SARC0001") {
+                *story = (*story).max(version);
+            } else if container.starts_with("Player") {
+                *player = (*player).max(version);
+            } else {
+                *other = (*other).max(version);
+            }
+        }
+    }
+    let (mut story, mut player, mut other) = (0, 0, 0);
+    walk(&profile.join("saves"), &mut story, &mut player, &mut other);
+    let mut parts = Vec::new();
+    if story > 0 {
+        parts.push(format!("Story v{story}"));
+    }
+    if player > 0 {
+        parts.push(format!("Player v{player}"));
+    }
+    if parts.is_empty() && other > 0 {
+        parts.push(format!("Data v{other}"));
+    }
+    (!parts.is_empty()).then(|| parts.join("  /  "))
 }
 
 /// Whether a profile has story progress. Larp's fresh profile creates the
@@ -472,7 +637,7 @@ fn has_story_save(root: &Path) -> bool {
             let name = entry.file_name();
             let name = name.to_string_lossy();
             if (name.starts_with("SARC0000~") || name.starts_with("SARC0001~"))
-                && has_files(&path)
+                && save_container_complete(&path)
             {
                 return true;
             }
@@ -526,30 +691,137 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The newest modification time under a profile, so the source the player
-/// used most recently wins when Darner and VIctory are separate folders.
-fn newest_file(root: &Path) -> SystemTime {
-    fn walk(dir: &Path, newest: &mut SystemTime) {
+/// Copies one profile into another: `saves`, `storage` and Larp's
+/// `settings.ini`. Save containers are replaced whole so the title never sees
+/// two versions of the same object after a merge.
+fn merge_profile(from: &Path, to: &Path) -> Result<()> {
+    merge_tree(&from.join("saves"), &to.join("saves"))?;
+    merge_tree(&from.join("storage"), &to.join("storage"))?;
+    let settings = from.join("settings.ini");
+    if settings.is_file() {
+        std::fs::copy(&settings, to.join("settings.ini"))
+            .with_context(|| format!("copying {}", settings.display()))?;
+    }
+    Ok(())
+}
+
+fn merge_tree(from: &Path, to: &Path) -> Result<()> {
+    if !from.is_dir() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(to).with_context(|| format!("creating {}", to.display()))?;
+    for entry in std::fs::read_dir(from).with_context(|| format!("reading {}", from.display()))? {
+        let entry = entry?;
+        let path = entry.path();
+        let target = to.join(entry.file_name());
+        if path.is_dir() {
+            if is_save_container(&path) {
+                // A crash can leave the newest version half written. Never let
+                // it replace a good copy: keep the destination's version.
+                if !save_container_complete(&path) {
+                    continue;
+                }
+                let _ = std::fs::remove_dir_all(&target);
+                copy_tree(&path, &target)?;
+            } else {
+                merge_tree(&path, &target)?;
+            }
+        } else if path.is_file() {
+            std::fs::copy(&path, &target)
+                .with_context(|| format!("copying {}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the newest version of a container was committed. The runtime
+/// writes `manifest` last, so a version without it is a crash leftover.
+fn save_container_complete(dir: &Path) -> bool {
+    let mut newest: Option<(u64, PathBuf)> = None;
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let Some(version) = name.strip_prefix('v').and_then(|value| value.parse().ok()) else {
+            continue;
+        };
+        let path = entry.path();
+        if path.is_dir() && newest.as_ref().is_none_or(|(newest, _)| version > *newest) {
+            newest = Some((version, path));
+        }
+    }
+    newest.is_some_and(|(_, version)| version.join("manifest").is_file())
+}
+
+/// A save container is a folder whose children are `v<number>` save versions.
+fn is_save_container(dir: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        entry.path().is_dir()
+            && name.strip_prefix('v').is_some_and(|version| {
+                !version.is_empty() && version.bytes().all(|byte| byte.is_ascii_digit())
+            })
+    })
+}
+
+/// How recently a profile was played: the newest file under its `saves` tree,
+/// with the highest container version as a tie-break. `temp` and crash dumps
+/// are deliberately excluded, so a stale profile cannot look newest.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct SaveProgress {
+    newest: SystemTime,
+    version: u64,
+}
+
+fn save_progress(profile: &Path) -> SaveProgress {
+    fn walk(dir: &Path, newest: &mut SystemTime, version: &mut u64) {
         let Ok(entries) = std::fs::read_dir(dir) else {
             return;
         };
         for entry in entries.flatten() {
             let path = entry.path();
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
             if path.is_dir() {
-                walk(&path, newest);
-            } else if let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) {
-                if modified > *newest {
-                    *newest = modified;
+                if let Some(found) = name.strip_prefix('v').and_then(|v| v.parse::<u64>().ok()) {
+                    *version = (*version).max(found);
                 }
+                walk(&path, newest, version);
+            } else if let Ok(modified) = entry.metadata().and_then(|meta| meta.modified()) {
+                *newest = (*newest).max(modified);
             }
         }
     }
     let mut newest = SystemTime::UNIX_EPOCH;
-    walk(root, &mut newest);
-    newest
+    let mut version = 0;
+    walk(&profile.join("saves"), &mut newest, &mut version);
+    SaveProgress { newest, version }
 }
 
-fn unix_seconds() -> u64 {
+/// Whether two save folders are the same, following the `victory` junction.
+fn same_path(a: &Path, b: &Path) -> bool {
+    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => a == b,
+    }
+}
+
+fn save_fingerprint(label: &str, progress: SaveProgress) -> String {
+    let seconds = progress
+        .newest
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0);
+    format!("{label}|{seconds}|{}", progress.version)
+}
+
+pub(crate) fn unix_seconds() -> u64 {
     SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
@@ -731,184 +1003,325 @@ mod tests {
         std::fs::write(path, body).unwrap();
     }
 
-    #[test]
-    fn larp_imports_the_darner_profile_once_and_keeps_the_new_game() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("darner/data/7952987A");
-        write_file(
-            &source,
-            "saves/0009000000000001/acct/SARC0000~x/v8/0",
-            b"story",
-        );
-        write_file(
-            &source,
-            "saves/0009000000000001/acct/SARC0015~y/v2/0",
-            b"profile",
-        );
-        write_file(&source, "storage/settings/settings.xml", b"<settings/>");
+    /// Writes one committed save version; the runtime writes `manifest` last.
+    fn write_save(profile: &Path, container: &str, version: u32, body: &[u8]) {
+        let dir = profile.join(format!("saves/acct/{container}"));
+        write_file(&dir, &format!("v{version}/0"), body);
+        write_file(&dir, &format!("v{version}/manifest"), b"manifest");
+    }
 
+    fn larp_source(root: &Path) -> PathBuf {
+        root.join("larp/data")
+    }
+
+    #[test]
+    fn the_newer_larp_profile_becomes_the_shared_save() {
+        let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at_with_saves(
             dir.path().join("home"),
-            [("Darner".to_owned(), source.clone())],
+            [("Larp".to_owned(), larp_source(dir.path()))],
         );
-        let dest = paths.larp_save_root();
-        write_file(&dest, "settings.ini", b"larp settings");
-        write_file(
-            &dest,
-            "saves/0009000000000001/acct/SARC0015~y/v1/0",
-            b"new game",
-        );
+        let shared = paths.save_root();
+        write_save(&shared, "SARC0000~x", 8, b"darner story");
+        // A save object Larp does not have must survive the merge.
+        write_save(&shared, "SARC0001~keep", 2, b"second object");
+        write_file(&shared, "storage/settings/settings.xml", b"<darner/>");
+
+        let source = dir.path().join("larp/data/7952987A");
+        write_save(&source, "SARC0000~x", 9, b"larp story");
+        write_save(&source, "Player~p", 241, b"player");
+        write_file(&source, "storage/settings/settings.xml", b"<larp/>");
+        write_file(&source, "settings.ini", b"larp settings");
 
         assert_eq!(
-            paths.import_larp_saves().unwrap().as_deref(),
-            Some("Darner")
+            paths.adopt_shared_saves().unwrap().as_deref(),
+            Some("Larp")
         );
         assert_eq!(
-            std::fs::read(dest.join("settings.ini")).unwrap(),
-            b"larp settings",
-            "Larp's own settings are kept beside the imported profile"
+            std::fs::read(shared.join("saves/acct/SARC0000~x/v9/0")).unwrap(),
+            b"larp story",
+            "Larp's newer progress is now the shared save"
+        );
+        assert!(
+            !shared.join("saves/acct/SARC0000~x/v8").exists(),
+            "one container keeps one version, not both builds' versions"
         );
         assert_eq!(
-            std::fs::read(dest.join("saves/0009000000000001/acct/SARC0000~x/v8/0")).unwrap(),
-            b"story"
+            std::fs::read(shared.join("saves/acct/SARC0001~keep/v2/0")).unwrap(),
+            b"second object",
+            "a container only the shared save has is kept"
         );
-        assert!(dest.join("storage/settings/settings.xml").is_file());
+        assert_eq!(
+            std::fs::read(shared.join("storage/settings/settings.xml")).unwrap(),
+            b"<larp/>"
+        );
+        assert_eq!(
+            std::fs::read(shared.join("settings.ini")).unwrap(),
+            b"larp settings"
+        );
 
-        // The fresh Larp profile is kept beside the imported one.
-        let backup = std::fs::read_dir(dest.parent().unwrap())
+        // The replaced profile is kept beside the shared one.
+        let backup = std::fs::read_dir(shared.parent().unwrap())
             .unwrap()
             .filter_map(|entry| entry.ok())
             .find(|entry| {
                 entry
                     .file_name()
                     .to_string_lossy()
-                    .starts_with("7952987A.before-import-")
+                    .starts_with("7952987A.before-merge-")
             })
-            .expect("a backup of the new-game profile");
+            .expect("a backup of the replaced save");
+        assert!(backup.path().join("saves/acct/SARC0000~x/v8/0").is_file());
+
+        assert_eq!(paths.adopt_shared_saves().unwrap(), None, "only once");
+    }
+
+    #[test]
+    fn a_newer_shared_save_is_not_replaced_by_an_old_larp_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("larp/data/7952987A");
+        write_save(&source, "SARC0000~x", 3, b"old larp story");
+        write_file(&source, "storage/settings/settings.xml", b"<larp/>");
+
+        let paths = Paths::at_with_saves(
+            dir.path().join("home"),
+            [("Larp".to_owned(), larp_source(dir.path()))],
+        );
+        let shared = paths.save_root();
+        write_save(&shared, "SARC0000~x", 10, b"darner story");
+        write_file(&shared, "storage/settings/settings.xml", b"<darner/>");
+
+        assert_eq!(paths.adopt_shared_saves().unwrap(), None);
+        assert_eq!(
+            std::fs::read(shared.join("saves/acct/SARC0000~x/v10/0")).unwrap(),
+            b"darner story",
+            "the save the player used last is never replaced by an old copy"
+        );
         assert!(
-            backup
-                .path()
-                .join("saves/0009000000000001/acct/SARC0015~y/v1/0")
-                .is_file()
+            std::fs::read_dir(shared.parent().unwrap())
+                .unwrap()
+                .filter_map(|entry| entry.ok())
+                .all(|entry| !entry.file_name().to_string_lossy().contains("before-merge")),
+            "nothing was merged, so no backup was made"
         );
-
-        assert_eq!(paths.import_larp_saves().unwrap(), None, "only once");
-        assert!(paths.load_config().larp_saves_imported);
     }
 
     #[test]
-    fn larp_keeps_a_profile_it_has_played() {
+    fn an_empty_shared_story_container_is_repaired() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("darner/data/7952987A");
-        write_file(
-            &source,
-            "saves/0009000000000001/acct/SARC0000~x/v8/0",
-            b"darner story",
-        );
-        write_file(&source, "storage/settings/settings.xml", b"<darner/>");
-
-        let paths = Paths::at_with_saves(dir.path().join("home"), [("Darner".to_owned(), source)]);
-        let dest = paths.larp_save_root();
-        write_file(
-            &dest,
-            "saves/0009000000000001/acct/SARC0000~x/v3/0",
-            b"larp story",
-        );
-        write_file(&dest, "storage/settings/settings.xml", b"<larp/>");
-
-        assert_eq!(paths.import_larp_saves().unwrap(), None);
-        assert_eq!(
-            std::fs::read(dest.join("saves/0009000000000001/acct/SARC0000~x/v3/0")).unwrap(),
-            b"larp story",
-            "a played Larp profile is never replaced"
-        );
-        assert_eq!(
-            std::fs::read(dest.join("storage/settings/settings.xml")).unwrap(),
-            b"<larp/>"
-        );
-        assert!(paths.load_config().larp_saves_imported);
-    }
-
-    #[test]
-    fn larp_repairs_an_empty_story_container() {
-        let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("darner/data/7952987A");
-        write_file(
-            &source,
-            "saves/0009000000000001/acct/SARC0000~x/v8/0",
-            b"darner story",
-        );
-        write_file(&source, "storage/settings/settings.xml", b"<darner/>");
+        let source = dir.path().join("larp/data/7952987A");
+        write_save(&source, "SARC0000~x", 8, b"larp story");
+        write_file(&source, "storage/settings/settings.xml", b"<larp/>");
 
         let paths = Paths::at_with_saves(
             dir.path().join("home"),
-            [("Darner".to_owned(), source)],
+            [("Larp".to_owned(), larp_source(dir.path()))],
         );
-        let dest = paths.larp_save_root();
-        // A container directory with no file is not a story save; Larp would
-        // still read it as an empty profile.
-        std::fs::create_dir_all(
-            dest.join("saves/0009000000000001/acct/SARC0000~x/v1"),
-        )
-        .unwrap();
-        write_file(&dest, "storage/settings/settings.xml", b"<larp/>");
+        let shared = paths.save_root();
+        // A container directory with no committed version is not a story save;
+        // the title would still read it as an empty profile.
+        std::fs::create_dir_all(shared.join("saves/acct/SARC0000~x/v1")).unwrap();
+        write_file(&shared, "storage/settings/settings.xml", b"<shared/>");
 
-        assert_eq!(paths.import_larp_saves().unwrap().as_deref(), Some("Darner"));
+        assert_eq!(paths.adopt_shared_saves().unwrap().as_deref(), Some("Larp"));
         assert_eq!(
-            std::fs::read(dest.join("saves/0009000000000001/acct/SARC0000~x/v8/0"))
-                .unwrap(),
-            b"darner story"
+            std::fs::read(shared.join("saves/acct/SARC0000~x/v8/0")).unwrap(),
+            b"larp story"
         );
         assert_eq!(
-            std::fs::read(dest.join("storage/settings/settings.xml")).unwrap(),
-            b"<darner/>",
-            "the complete source storage replaces the empty Larp one"
+            std::fs::read(shared.join("storage/settings/settings.xml")).unwrap(),
+            b"<larp/>",
+            "the complete source storage replaces the empty shared one"
         );
     }
 
     #[test]
-    fn larp_repairs_a_profile_that_only_has_saves() {
+    fn a_source_without_storage_is_not_adopted() {
         let dir = tempfile::tempdir().unwrap();
-        let source = dir.path().join("darner/data/7952987A");
-        write_file(
-            &source,
-            "saves/0009000000000001/acct/SARC0000~x/v8/0",
-            b"darner story",
-        );
-        write_file(&source, "storage/settings/settings.xml", b"<darner/>");
-
-        let paths = Paths::at_with_saves(
-            dir.path().join("home"),
-            [("Darner".to_owned(), source)],
-        );
-        let dest = paths.larp_save_root();
+        let source = dir.path().join("larp/data/7952987A");
         // The exact broken state Larp's docs warn about: saves without
         // storage. It must not be treated as a played profile.
-        write_file(
-            &dest,
-            "saves/0009000000000001/acct/SARC0000~x/v1/0",
-            b"half copy",
-        );
+        write_save(&source, "SARC0000~x", 1, b"half copy");
 
-        assert_eq!(paths.import_larp_saves().unwrap().as_deref(), Some("Darner"));
-        assert_eq!(
-            std::fs::read(dest.join("saves/0009000000000001/acct/SARC0000~x/v8/0"))
-                .unwrap(),
-            b"darner story"
+        let paths = Paths::at_with_saves(
+            dir.path().join("home"),
+            [("Larp".to_owned(), larp_source(dir.path()))],
         );
-        assert!(dest.join("storage/settings/settings.xml").is_file());
-        assert!(paths.load_config().larp_saves_imported);
+        assert_eq!(paths.adopt_shared_saves().unwrap(), None);
+        assert!(!paths.save_root().exists());
     }
 
     #[test]
-    fn larp_import_waits_for_a_source_profile() {
+    fn a_half_written_newest_version_cannot_replace_a_good_save() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("larp/data/7952987A");
+        write_save(&source, "SARC0000~x", 9, b"committed");
+        // A crash before the manifest was written leaves a version the runtime
+        // cannot read; it must not make the whole container look newest.
+        write_file(
+            &source,
+            "saves/acct/SARC0000~x/v10/0",
+            b"half written",
+        );
+        write_file(&source, "storage/settings/settings.xml", b"<larp/>");
+
+        let paths = Paths::at_with_saves(
+            dir.path().join("home"),
+            [("Larp".to_owned(), larp_source(dir.path()))],
+        );
+        let shared = paths.save_root();
+        write_save(&shared, "SARC0000~x", 8, b"good shared");
+        write_file(&shared, "storage/settings/settings.xml", b"<shared/>");
+
+        assert_eq!(paths.adopt_shared_saves().unwrap(), None);
+        assert_eq!(
+            std::fs::read(shared.join("saves/acct/SARC0000~x/v8/0")).unwrap(),
+            b"good shared",
+            "a half-written version never hides the good save"
+        );
+        assert!(!shared.join("saves/acct/SARC0000~x/v10").exists());
+    }
+
+    #[test]
+    fn a_deleted_shared_save_is_not_refilled_by_the_same_copy() {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::at_with_saves(
             dir.path().join("home"),
-            [("Darner".to_owned(), dir.path().join("missing"))],
+            [("Larp".to_owned(), larp_source(dir.path()))],
         );
-        assert_eq!(paths.import_larp_saves().unwrap(), None);
-        assert!(!paths.load_config().larp_saves_imported);
-        assert!(!paths.larp_save_root().exists());
+        let source = dir.path().join("larp/data/7952987A");
+        write_save(&source, "SARC0000~x", 9, b"larp story");
+        write_file(&source, "storage/settings/settings.xml", b"<larp/>");
+
+        assert_eq!(paths.adopt_shared_saves().unwrap().as_deref(), Some("Larp"));
+        std::fs::remove_dir_all(paths.save_root()).unwrap();
+        assert_eq!(
+            paths.adopt_shared_saves().unwrap(),
+            None,
+            "deleting the shared save does not resurrect the copy already merged"
+        );
+        assert!(!paths.save_root().exists());
+    }
+
+    #[test]
+    fn an_advanced_source_is_adopted_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at_with_saves(
+            dir.path().join("home"),
+            [("Larp".to_owned(), larp_source(dir.path()))],
+        );
+        let source = dir.path().join("larp/data/7952987A");
+        write_save(&source, "SARC0000~x", 9, b"larp story");
+        write_file(&source, "storage/settings/settings.xml", b"<larp/>");
+        assert_eq!(paths.adopt_shared_saves().unwrap().as_deref(), Some("Larp"));
+
+        std::fs::remove_dir_all(paths.save_root()).unwrap();
+        write_save(&source, "SARC0000~x", 10, b"newer larp story");
+        assert_eq!(paths.adopt_shared_saves().unwrap().as_deref(), Some("Larp"));
+        assert_eq!(
+            std::fs::read(paths.save_root().join("saves/acct/SARC0000~x/v10/0")).unwrap(),
+            b"newer larp story"
+        );
+    }
+
+    #[test]
+    fn a_legacy_victory_folder_is_adopted_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("victory/data/7952987A");
+        write_save(&source, "SARC0001~x", 4, b"hydra story");
+        write_file(&source, "storage/GA411_1", b"blob");
+
+        let paths = Paths::at_with_saves(
+            dir.path().join("home"),
+            [("VIctory".to_owned(), dir.path().join("victory/data"))],
+        );
+        assert_eq!(
+            paths.adopt_shared_saves().unwrap().as_deref(),
+            Some("VIctory")
+        );
+        assert_eq!(
+            std::fs::read(paths.save_root().join("saves/acct/SARC0001~x/v4/0")).unwrap(),
+            b"hydra story"
+        );
+        assert!(paths.save_root().join("storage/GA411_1").is_file());
+    }
+
+    #[test]
+    fn an_explicit_library_load_beats_an_older_legacy_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at_with_saves(
+            dir.path().join("home"),
+            [("Larp".to_owned(), larp_source(dir.path()))],
+        );
+        let source = dir.path().join("larp/data/7952987A");
+        write_save(&source, "SARC0000~x", 9, b"legacy story");
+        write_file(&source, "storage/settings/settings.xml", b"<larp/>");
+        let past = std::time::SystemTime::now() - std::time::Duration::from_secs(120);
+        for relative in ["v9/0", "v9/manifest"] {
+            let file = std::fs::File::options()
+                .write(true)
+                .open(source.join("saves/acct/SARC0000~x").join(relative))
+                .unwrap();
+            file.set_modified(past).unwrap();
+        }
+
+        // A save the player chose in the library, with its copied old mtimes.
+        let shared = paths.save_root();
+        write_save(&shared, "SARC0000~x", 40, b"chosen story");
+        write_file(&shared, "storage/settings/settings.xml", b"<chosen/>");
+        paths.note_library_load();
+
+        assert_eq!(paths.adopt_shared_saves().unwrap(), None);
+        assert_eq!(
+            std::fs::read(shared.join("saves/acct/SARC0000~x/v40/0")).unwrap(),
+            b"chosen story",
+            "the save the player explicitly loaded is not replaced"
+        );
+        assert!(!shared.join("saves/acct/SARC0000~x/v9").exists());
+
+        // Playing that build again makes its copy newer than the load, so it
+        // is merged as usual.
+        std::fs::File::options()
+            .write(true)
+            .open(source.join("saves/acct/SARC0000~x/v9/0"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now())
+            .unwrap();
+        assert_eq!(paths.adopt_shared_saves().unwrap().as_deref(), Some("Larp"));
+        assert_eq!(
+            std::fs::read(shared.join("saves/acct/SARC0000~x/v9/0")).unwrap(),
+            b"legacy story"
+        );
+    }
+
+    #[test]
+    fn two_loads_in_a_row_keep_two_backups() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        let first = dir.path().join("first");
+        write_save(&first, "SARC0000~x", 4, b"first");
+        write_file(&first, "storage/settings/settings.xml", b"<first/>");
+        let second = dir.path().join("second");
+        write_save(&second, "SARC0000~x", 8, b"second");
+        write_file(&second, "storage/settings/settings.xml", b"<second/>");
+
+        paths.merge_into_shared(&first, "load").unwrap();
+        let a = paths.merge_into_shared(&second, "load").unwrap().unwrap();
+        let b = paths.merge_into_shared(&first, "load").unwrap().unwrap();
+        assert_ne!(a, b, "each load keeps its own backup folder");
+        assert!(a.join("saves/acct/SARC0000~x/v4/0").is_file());
+        assert!(b.join("saves/acct/SARC0000~x/v8/0").is_file());
+    }
+
+    #[test]
+    fn the_shared_save_folder_is_the_one_every_build_uses() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        assert_eq!(paths.save_data_root(), paths.root.join("data").as_path());
+        assert_eq!(paths.save_root(), paths.root.join("data/7952987A"));
+        assert_eq!(
+            paths.larp_package_data(),
+            paths.build_dir(Build::Larp).join("data")
+        );
     }
 }

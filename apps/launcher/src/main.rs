@@ -4,6 +4,7 @@ mod app;
 mod builds;
 mod github;
 mod install;
+mod library;
 mod paths;
 mod selfupdate;
 
@@ -13,7 +14,7 @@ use app::LauncherApp;
 use paths::Paths;
 
 /// The build number a person reads; the runtime's menu shows the same one.
-pub const VERSION: &str = "0.5.5.3";
+pub const VERSION: &str = "0.5.5.4";
 
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
@@ -25,10 +26,12 @@ fn main() -> eframe::Result<()> {
         let game = paths.configured_game_dir();
         let build = paths.selected_build();
         let report = format!(
-            "version={}\nbuild={}\nroot={}\nruntime={}\nruntime_ready={}\nd3d12={}\nd3d12_ready={}\ngame_dir={}\ngame_ready={}\ninstalled_version={}\n",
+            "version={}\nbuild={}\nroot={}\nsave_dir={}\nsave_library={}\nruntime={}\nruntime_ready={}\nd3d12={}\nd3d12_ready={}\ngame_dir={}\ngame_ready={}\ninstalled_version={}\n",
             VERSION,
             build.id(),
             paths.root.display(),
+            paths.save_root().display(),
+            paths.library_dir().display(),
             paths.build_exe(build).display(),
             paths.build_ready(build),
             paths.build_d3d12(build).display(),

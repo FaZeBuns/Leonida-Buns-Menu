@@ -19,7 +19,7 @@ use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
 /// stays `0.4.8`; the panel and the launcher show the release number instead.
-pub const VERSION: &str = "0.5.5.3";
+pub const VERSION: &str = "0.5.5.4";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.

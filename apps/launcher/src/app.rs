@@ -17,7 +17,8 @@ use eframe::egui::{
 use crate::builds::Build;
 use crate::github::{self, Release};
 use crate::install;
-use crate::paths::{GAME_EXE, Paths};
+use crate::library::SaveLibrary;
+use crate::paths::{self, GAME_EXE, Paths};
 
 // Palette harmonized with docs/banner.gif (deep Leonida night + Vice sunset).
 const BG_TOP: Color32 = Color32::from_rgb(7, 9, 21);
@@ -87,6 +88,8 @@ pub struct LauncherApp {
     progress: Option<(String, f32)>,
     pending_setup: bool,
     launcher_note: Option<String>,
+    saves_open: bool,
+    library: SaveLibrary,
     banner: Option<Banner>,
     logo: Option<egui::TextureHandle>,
     tx: Sender<Msg>,
@@ -108,6 +111,8 @@ impl LauncherApp {
         let banner = load_banner(cc);
         let logo = load_logo(cc);
         let (tx, rx) = mpsc::channel();
+        let mut library = SaveLibrary::default();
+        library.refresh(&paths);
 
         let mut app = Self {
             paths,
@@ -124,6 +129,8 @@ impl LauncherApp {
             progress: None,
             pending_setup: false,
             launcher_note: None,
+            saves_open: false,
+            library,
             banner,
             logo,
             tx,
@@ -1074,6 +1081,7 @@ impl LauncherApp {
         // Right side: the build selector sits directly above Play.
         let hero_w = 192.0;
         let sec_w = 128.0;
+        let saves_w = 84.0;
         let btn_h = 46.0;
         let btn_y = inner.bottom() - btn_h;
         let combo_h = 26.0;
@@ -1090,8 +1098,12 @@ impl LauncherApp {
             egui::pos2(hero_rect.left() - 10.0 - sec_w, btn_y),
             Vec2::new(sec_w, btn_h),
         );
+        let saves_rect = Rect::from_min_size(
+            egui::pos2(game_dir_rect.left() - 10.0 - saves_w, btn_y),
+            Vec2::new(saves_w, btn_h),
+        );
         let install_dir_rect = Rect::from_min_size(
-            egui::pos2(game_dir_rect.left() - 8.0 - sec_w, btn_y),
+            egui::pos2(saves_rect.left() - 8.0 - sec_w, btn_y),
             Vec2::new(sec_w, btn_h),
         );
 
@@ -1119,7 +1131,7 @@ impl LauncherApp {
             0.55 + 0.45 * pulse,
         );
 
-        let status_text = truncate_right(&self.status, 58);
+        let status_text = truncate_right(&self.status, 46);
         painter.text(
             egui::pos2(inner.left() + 17.0, status_y),
             Align2::LEFT_CENTER,
@@ -1148,7 +1160,7 @@ impl LauncherApp {
                 egui::pos2(inner.left() + 17.0, bottom_y),
                 Align2::LEFT_CENTER,
                 format!(
-                    "Buns Menu v{ver}  /  {}  /  Series X Profile  /  GPL-3.0",
+                    "Buns Menu v{ver}  /  {}  /  Series X  /  GPL-3.0",
                     self.build.label()
                 ),
                 FontId::proportional(11.0),
@@ -1204,6 +1216,18 @@ impl LauncherApp {
             self.choose_game();
         }
 
+        let saves_tip = format!(
+            "Save library: export, import or load a save. Shared folder: {}",
+            self.paths.save_root().display()
+        );
+        if secondary_dock_button(ui, saves_rect, "SAVES")
+            .on_hover_text(saves_tip)
+            .clicked()
+        {
+            self.saves_open = true;
+            self.library.refresh(&self.paths);
+        }
+
         let (label, enabled) = self.primary_label();
         let show_play_icon = self.phase == Phase::Ready;
         let accent_pink = matches!(self.phase, Phase::Setup | Phase::Locate | Phase::Error);
@@ -1219,6 +1243,203 @@ impl LauncherApp {
         .clicked()
         {
             self.on_primary(ctx);
+        }
+    }
+
+    /// The save window: the current save, export/import and the library list.
+    fn draw_saves_window(&mut self, ctx: &egui::Context) {
+        if !self.saves_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("Save Library")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(540.0)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("ONE SAVE FOR EVERY BUILD")
+                        .font(semibold_font(11.0))
+                        .color(CYAN),
+                );
+                let summary = paths::save_progress_summary(&self.paths.save_root())
+                    .unwrap_or_else(|| "No save yet. Play once to create one.".to_owned());
+                ui.label(egui::RichText::new(summary).size(14.0).color(TEXT_PRIMARY));
+                ui.label(
+                    egui::RichText::new(self.paths.save_root().display().to_string())
+                        .font(FontId::monospace(9.5))
+                        .color(TEXT_MUTED),
+                );
+
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .button("EXPORT ZIP")
+                        .on_hover_text("Zip the current save into the library to share it")
+                        .clicked()
+                    {
+                        match self.library.export(&self.paths) {
+                            Ok(zip) => {
+                                if let Err(error) = install::reveal(&zip) {
+                                    self.library.report_error(error);
+                                }
+                            }
+                            Err(error) => self.library.report_error(format!("Export failed: {error}")),
+                        }
+                    }
+                    if ui
+                        .button("IMPORT ZIP...")
+                        .on_hover_text("Copy a save zip you downloaded into the library")
+                        .clicked()
+                        && let Some(file) = rfd::FileDialog::new()
+                            .add_filter("Save zip", &["zip"])
+                            .pick_file()
+                        && let Err(error) = self.library.import(&self.paths, &file)
+                    {
+                        self.library.report_error(format!("Import failed: {error}"));
+                    }
+                    if ui.button("OPEN LIBRARY").clicked() {
+                        let _ = install::open_folder(&self.paths.library_dir());
+                    }
+                    if ui
+                        .button("OPEN SAVE FOLDER")
+                        .on_hover_text("Open the shared folder every build reads and writes")
+                        .clicked()
+                    {
+                        let _ = install::open_folder(&self.paths.save_root());
+                    }
+                });
+
+                ui.separator();
+
+                if let Some(target) = self.library.pending.clone() {
+                    let selected = self
+                        .library
+                        .entries
+                        .iter()
+                        .find(|entry| entry.path == target)
+                        .cloned();
+                    if let Some(entry) = selected {
+                        ui.label(
+                            egui::RichText::new(format!("Load {}?", entry.name))
+                                .font(semibold_font(13.0))
+                                .color(TEXT_PRIMARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}  ({})",
+                                entry.summary,
+                                entry.kind.label()
+                            ))
+                            .color(TEXT_SECONDARY),
+                        );
+                        ui.label(
+                            egui::RichText::new(
+                                "This merges the selected save into your current save. \
+                                 Close the game first. Your current save is kept as a \
+                                 backup folder.",
+                            )
+                            .color(TEXT_MUTED),
+                        );
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("LOAD SAVE").clicked() {
+                                if install::runtime_running() {
+                                    self.library
+                                        .report_error("Close the game before loading a save.");
+                                } else if let Err(error) =
+                                    self.library.load(&self.paths, &target)
+                                {
+                                    self.library
+                                        .report_error(format!("Load failed: {error}"));
+                                }
+                                self.library.pending = None;
+                            }
+                            if ui.button("CANCEL").clicked() {
+                                self.library.pending = None;
+                            }
+                        });
+                    } else {
+                        self.library.pending = None;
+                    }
+                } else {
+                    ui.label(
+                        egui::RichText::new("SAVE LIBRARY")
+                            .font(semibold_font(11.0))
+                            .color(PINK),
+                    );
+                    ui.label(
+                        egui::RichText::new(
+                            "Drop save zips (or folders) into the library and press Refresh. \
+                             Each one is a save you can load.",
+                        )
+                        .small()
+                        .color(TEXT_MUTED),
+                    );
+                    ui.add_space(4.0);
+                    if ui.button("REFRESH").clicked() {
+                        self.library.refresh(&self.paths);
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(210.0)
+                        .show(ui, |ui| {
+                            if self.library.entries.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("No shared saves yet.")
+                                        .color(TEXT_MUTED),
+                                );
+                            }
+                            let mut load = None;
+                            for entry in &self.library.entries {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(&entry.name).color(TEXT_PRIMARY),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(entry.kind.label())
+                                            .small()
+                                            .color(TEXT_MUTED),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(&entry.summary)
+                                            .small()
+                                            .color(TEXT_SECONDARY),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui
+                                                .add_enabled(
+                                                    entry.usable,
+                                                    egui::Button::new("LOAD"),
+                                                )
+                                                .clicked()
+                                            {
+                                                load = Some(entry.path.clone());
+                                            }
+                                        },
+                                    );
+                                });
+                            }
+                            if let Some(path) = load {
+                                self.library.pending = Some(path);
+                            }
+                        });
+                }
+
+                if let Some(status) = &self.library.status {
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new(status)
+                            .small()
+                            .color(if self.library.status_error { RED } else { GREEN }),
+                    );
+                }
+            });
+        if !open {
+            self.saves_open = false;
         }
     }
 }
@@ -1277,6 +1498,8 @@ impl eframe::App for LauncherApp {
             self.draw_keybinds_card(ui, right_rect);
             self.draw_launch_dock(ui, ctx, dock_rect, time);
         });
+
+        self.draw_saves_window(ctx);
     }
 }
 

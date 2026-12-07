@@ -413,11 +413,10 @@ fn install_larp_package(
     if had_root {
         let _ = std::fs::remove_dir_all(&backup);
     }
-    // Larp reads its profile from inside the package. A new install would
-    // otherwise start at a new game even though Darner/VIctory has the
-    // player's saves; the import copies `saves` and `storage` once and keeps
-    // any fresh Larp profile beside them. A failure must not fail the install.
-    let _ = paths.import_larp_saves();
+    // Every build now shares one save folder, so a package install no longer
+    // holds the player's profile. Adopt a newer copy from an older build (or
+    // from this package before the change) without failing the install.
+    let _ = paths.adopt_shared_saves();
     progress("Installing", 1.0);
     Ok(())
 }
@@ -477,7 +476,12 @@ fn recover_larp_package(root: &Path, staging: &Path, backup: &Path) -> Result<()
 }
 
 /// Extracts a zip below `destination`, refusing entries that would escape it.
-fn extract_zip(archive: &Path, destination: &Path, progress: Progress<'_>) -> Result<()> {
+/// Shared with the save library, which extracts downloaded save zips.
+pub(crate) fn extract_zip(
+    archive: &Path,
+    destination: &Path,
+    progress: Progress<'_>,
+) -> Result<()> {
     let file = File::open(archive).with_context(|| format!("opening {}", archive.display()))?;
     let mut zip = ZipArchive::new(file)
         .with_context(|| format!("reading the zip package {}", archive.display()))?;
@@ -564,6 +568,13 @@ pub fn launch(paths: &Paths, game_dir: &Path, build: Build) -> Result<()> {
             })?;
         }
     }
+    // One save for every build: merge a newer profile from an older per-build
+    // folder before the runtime reads the shared save. A failure is written to
+    // saves.txt and must not stop the launch. Never move the profile under a
+    // game that is already running and holding it open.
+    if !runtime_running() {
+        let _ = paths.adopt_shared_saves();
+    }
     let mut command = runtime_command(paths, game_dir, build)?;
     #[cfg(windows)]
     {
@@ -628,9 +639,6 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
                 "the Larp package is incomplete (missing shader replacements, DLSS, FSR or D3D12); press Setup to reinstall it"
             );
         }
-        // Covers an install that predates the save import, and retries when
-        // the player's Darner/VIctory save appeared after Larp was installed.
-        let _ = paths.import_larp_saves();
         let (frame_rate, stream_budget) = larp_options(&dir);
         let mut command = Command::new(&exe);
         command
@@ -646,10 +654,11 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
             .arg("--")
             .arg("-skipToIIS")
             .env("LARP_GAME_DIR", game_dir)
-            // Keep Larp's own cache/data inside the installed package, as its
-            // launch.ps1 does, so switching builds never mixes shader caches.
+            // Keep Larp's shader cache inside its package, as its launch.ps1
+            // does, so switching builds never mixes shader caches. Saves are
+            // the one shared folder every build reads.
             .env("LARP_CACHE_DIR", dir.join("cache"))
-            .env("LARP_DATA_DIR", dir.join("data"))
+            .env("LARP_DATA_DIR", paths.save_data_root())
             .env("LARP_SHADER_REPLACE", shaders)
             .env("LARP_DLSS_PATH", dir.join("bin").join("dlss"))
             .env("LARP_FSR_PATH", dir.join("bin").join("fsr"))
@@ -697,6 +706,10 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
         .arg(&game)
         .args(["--console", "series-x", "--execute"])
         .env("VICTORY_GAME_DIR", game_dir)
+        // One save folder for every build, Darner included. The `victory`
+        // junction usually points here already; passing it explicitly keeps
+        // Hydra, NVIDIA and Drumroll on it even without the junction.
+        .env("VICTORY_DATA_DIR", paths.save_data_root())
         // The shared Hydra keyboard/mouse table is the only keyboard owner on
         // the forks. NVIDIA also switches to its gamepad mode so the already
         // installed build takes that one path; the new builds check the owner
@@ -746,6 +759,33 @@ pub fn open_folder(path: &Path) -> Result<()> {
         .arg(path)
         .spawn()
         .with_context(|| format!("opening {}", path.display()))?;
+    Ok(())
+}
+
+/// Whether a game runtime is running. Loading a save while the game holds the
+/// profile open would leave the game writing into the backup folder.
+pub fn runtime_running() -> bool {
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    use std::os::windows::process::CommandExt;
+    let Ok(output) = Command::new("tasklist")
+        .args(["/NH", "/FO", "CSV"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    else {
+        return false;
+    };
+    let listing = String::from_utf8_lossy(&output.stdout).to_ascii_lowercase();
+    ["victory.exe", "larp.exe", "darner.exe"]
+        .iter()
+        .any(|name| listing.contains(&format!("\"{name}\"")))
+}
+
+/// Opens Explorer with `path` selected, for a file the launcher just made.
+pub fn reveal(path: &Path) -> Result<()> {
+    Command::new("explorer.exe")
+        .arg(format!("/select,\"{}\"", path.display()))
+        .spawn()
+        .with_context(|| format!("showing {}", path.display()))?;
     Ok(())
 }
 
@@ -828,12 +868,14 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         // A Darner profile the new package should pick up on install, not on
-        // the first Larp launch.
-        let save_source = dir.path().join("darner/data/7952987A");
-        let save = save_source.join("saves/0009000000000001/acct/SARC0000~x/v1/0");
+        // the first Larp launch. Sources are data roots, not profile folders.
+        let save_source = dir.path().join("darner/data");
+        let save = save_source.join("7952987A/saves/0009000000000001/acct/SARC0000~x/v1/0");
         std::fs::create_dir_all(save.parent().unwrap()).unwrap();
         std::fs::write(&save, b"story").unwrap();
-        let storage = save_source.join("storage/settings/settings.xml");
+        // The runtime commits a save version by writing its manifest last.
+        std::fs::write(save.parent().unwrap().join("manifest"), b"manifest").unwrap();
+        let storage = save_source.join("7952987A/storage/settings/settings.xml");
         std::fs::create_dir_all(storage.parent().unwrap()).unwrap();
         std::fs::write(&storage, b"<settings/>").unwrap();
         let paths = Paths::at_with_saves(
@@ -863,20 +905,19 @@ mod tests {
         assert_eq!(
             std::fs::read(
                 paths
-                    .larp_save_root()
+                    .save_root()
                     .join("saves/0009000000000001/acct/SARC0000~x/v1/0")
             )
             .unwrap(),
             b"story",
-            "the package install imports the Darner profile"
+            "the package install adopts the Darner profile into the shared save"
         );
         assert!(
             paths
-                .larp_save_root()
+                .save_root()
                 .join("storage/settings/settings.xml")
                 .is_file()
         );
-        assert!(paths.load_config().larp_saves_imported);
     }
 
     #[test]
@@ -997,6 +1038,12 @@ mod tests {
             .copied();
         assert_eq!(budget, Some(std::ffi::OsStr::new("2000")));
         let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("LARP_DATA_DIR"))
+                .and_then(|value| *value),
+            Some(paths.save_data_root().as_os_str()),
+            "Larp reads the one save folder every build uses"
+        );
         assert!(
             !env.contains_key(std::ffi::OsStr::new("LARP_CONTROLS")),
             "Larp picks its native auto keyboard/gamepad mode"
@@ -1145,12 +1192,22 @@ mod tests {
                 .and_then(|value| *value),
             Some(std::ffi::OsStr::new("gamepad"))
         );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_DATA_DIR"))
+                .and_then(|value| *value),
+            Some(paths.save_data_root().as_os_str())
+        );
         let drumroll = runtime_command(&paths, dir.path(), Build::Drumroll).unwrap();
         let env: std::collections::BTreeMap<_, _> = drumroll.get_envs().collect();
         assert_eq!(
             env.get(std::ffi::OsStr::new("VICTORY_INPUT_OWNER"))
                 .and_then(|value| *value),
             Some(std::ffi::OsStr::new("kbm"))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_DATA_DIR"))
+                .and_then(|value| *value),
+            Some(paths.save_data_root().as_os_str())
         );
     }
 
@@ -1189,5 +1246,15 @@ mod tests {
             .find(|(name, _)| *name == "VICTORY_OUTPUT")
             .and_then(|(_, value)| value);
         assert_eq!(output, Some(std::ffi::OsStr::new("3840x2160")));
+
+        let data = command
+            .get_envs()
+            .find(|(name, _)| *name == "VICTORY_DATA_DIR")
+            .and_then(|(_, value)| value);
+        assert_eq!(
+            data,
+            Some(paths.save_data_root().as_os_str()),
+            "Hydra reads the one save folder every build uses"
+        );
     }
 }
