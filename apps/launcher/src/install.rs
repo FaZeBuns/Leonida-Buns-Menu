@@ -615,6 +615,177 @@ fn larp_options(dir: &Path) -> (u16, Option<u64>) {
     (frame_rate, stream_budget)
 }
 
+/// NVIDIA's shader heap for `larp.exe`, as Larp's own read-only
+/// `nv-profile` command reports it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShaderHeap {
+    /// NVIDIA driver present, still at the driver's 512 MiB default. Larp's
+    /// documented cause of `0x887A0005` device removals after a few minutes.
+    Default,
+    /// Set to this many MiB.
+    Set(u32),
+    /// No NVIDIA profile could be read (another GPU, or Larp is missing).
+    Unknown(String),
+}
+
+/// The last entry in the shared profile's `crashes.log`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LarpCrash {
+    pub unix: u64,
+    pub reason: String,
+    pub device_removed: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LarpHealth {
+    pub heap: Option<ShaderHeap>,
+    pub crash: Option<LarpCrash>,
+}
+
+/// Reads the two things that explain a Larp that closes mid-game: the NVIDIA
+/// shader heap (512 MiB is the known cause) and its last recorded crash.
+pub fn larp_health(paths: &Paths) -> LarpHealth {
+    LarpHealth {
+        heap: Some(larp_shader_heap(paths)),
+        crash: last_larp_crash(paths),
+    }
+}
+
+pub fn larp_shader_heap(paths: &Paths) -> ShaderHeap {
+    let exe = paths.build_exe(Build::Larp);
+    if !exe.is_file() {
+        return ShaderHeap::Unknown("Larp is not installed".to_owned());
+    }
+    let mut command = Command::new(&exe);
+    command.arg("nv-profile").stdin(Stdio::null());
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x0800_0000);
+    }
+    match command.output() {
+        Ok(output) => parse_shader_heap(
+            &String::from_utf8_lossy(&output.stdout),
+            &String::from_utf8_lossy(&output.stderr),
+            output.status.success(),
+        ),
+        Err(error) => ShaderHeap::Unknown(format!("could not run nv-profile: {error}")),
+    }
+}
+
+/// `larp.exe nv-profile` prints either
+/// `... in no profile, shader heap not set (the driver's 512 MiB)` or
+/// `... profile "Larp (shader heap)", shader heap 2048 MiB (0x80000000)`.
+fn parse_shader_heap(stdout: &str, stderr: &str, success: bool) -> ShaderHeap {
+    let text = format!("{stdout}\n{stderr}");
+    if text.contains("shader heap not set") || text.contains("in no profile") {
+        return ShaderHeap::Default;
+    }
+    if let Some(rest) = text.split("shader heap ").nth(1) {
+        let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+        if let Ok(mb) = digits.parse::<u32>()
+            && mb > 0
+        {
+            return ShaderHeap::Set(mb);
+        }
+    }
+    let detail = text
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("no output")
+        .chars()
+        .take(180)
+        .collect::<String>();
+    ShaderHeap::Unknown(if success {
+        format!("no shader heap reported ({detail})")
+    } else {
+        detail
+    })
+}
+
+fn last_larp_crash(paths: &Paths) -> Option<LarpCrash> {
+    let shared = paths.save_root().join("crashes.log");
+    let old_package = paths
+        .build_dir(Build::Larp)
+        .join("data/7952987A/crashes.log");
+    let text = std::fs::read_to_string(shared)
+        .or_else(|_| std::fs::read_to_string(old_package))
+        .ok()?;
+    parse_last_crash(&text)
+}
+
+fn parse_last_crash(text: &str) -> Option<LarpCrash> {
+    let mut last = None;
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
+        let Some(stamp) = line.trim().strip_prefix("unix time ") else {
+            continue;
+        };
+        let Some(unix) = stamp
+            .split(',')
+            .next()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let reason = loop {
+            match lines.next() {
+                Some(line) if line.trim().is_empty() => continue,
+                Some(line) => break line.trim().to_owned(),
+                None => break String::new(),
+            }
+        };
+        if reason.is_empty() {
+            continue;
+        }
+        let device_removed =
+            reason.contains("0x887A0005") || reason.to_ascii_lowercase().contains("device removed");
+        last = Some(LarpCrash {
+            unix,
+            reason,
+            device_removed,
+        });
+    }
+    last
+}
+
+/// Starts Larp's own `nv-profile --mb <mb>` as Administrator. Windows shows
+/// the UAC prompt; the driver applies it the next time Larp starts.
+pub fn apply_larp_shader_heap(paths: &Paths, mb: u32) -> Result<()> {
+    let exe = paths.build_exe(Build::Larp);
+    if !exe.is_file() {
+        bail!("Larp is not installed yet");
+    }
+    use std::os::windows::ffi::OsStrExt;
+    let wide = |text: &std::ffi::OsStr| -> Vec<u16> {
+        text.encode_wide().chain(std::iter::once(0)).collect()
+    };
+    let verb: Vec<u16> = "runas".encode_utf16().chain(std::iter::once(0)).collect();
+    let file = wide(exe.as_os_str());
+    let params: Vec<u16> = format!("nv-profile --mb {mb}")
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .collect();
+    let workdir = wide(paths.build_dir(Build::Larp).as_os_str());
+    // SAFETY: zero-terminated strings that live through the call, and a
+    // process this launcher installed.
+    let result = unsafe {
+        windows_sys::Win32::UI::Shell::ShellExecuteW(
+            std::ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            params.as_ptr(),
+            workdir.as_ptr(),
+            0,
+        )
+    };
+    let code = result as isize;
+    if code <= 32 {
+        bail!("Windows did not start the Administrator fix (ShellExecute returned {code})");
+    }
+    Ok(())
+}
+
 /// The command the Play button runs. Series X is required for 1440p and 4K:
 /// the Series S profile's smaller graphics heap trips the title's startup
 /// assertion at those output sizes. `VICTORY_AUTO_A` advances the title's own
@@ -670,6 +841,10 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
             .env("LARP_PROMPTS", "auto")
             .env("LARP_DS_TRIGGERS", "1")
             .env("LARP_TRAINER", "0")
+            // Name the command and faulting address when a GPU device is
+            // removed, instead of Larp's "no breadcrumbs" line. It does not
+            // change rendering; it makes the next crash diagnosable.
+            .env("LARP_D3D12_DRED", "1")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
@@ -1256,5 +1431,39 @@ mod tests {
             Some(paths.save_data_root().as_os_str()),
             "Hydra reads the one save folder every build uses"
         );
+    }
+
+    #[test]
+    fn nv_profile_output_names_the_driver_default_and_a_set_heap() {
+        assert_eq!(
+            parse_shader_heap(
+                "larp.exe: in no profile, shader heap not set (the driver's 512 MiB)\n",
+                "",
+                true
+            ),
+            ShaderHeap::Default
+        );
+        assert_eq!(
+            parse_shader_heap(
+                "larp.exe: profile \"Larp (shader heap)\", shader heap 2048 MiB (0x80000000)\n",
+                "",
+                true
+            ),
+            ShaderHeap::Set(2048)
+        );
+        assert!(matches!(
+            parse_shader_heap("", "no NVIDIA driver found", false),
+            ShaderHeap::Unknown(message) if message.contains("no NVIDIA")
+        ));
+    }
+
+    #[test]
+    fn the_last_crash_entry_is_the_one_reported() {
+        let text = "unix time 100, process 1\nold failure\n\nunix time 200, process 2\nlarp: host GPU failure: host GPU device removed (0x887A0005); suspended\n\n";
+        let crash = parse_last_crash(text).expect("an entry");
+        assert_eq!(crash.unix, 200);
+        assert!(crash.device_removed);
+        assert!(crash.reason.contains("0x887A0005"));
+        assert_eq!(parse_last_crash("nothing here"), None);
     }
 }

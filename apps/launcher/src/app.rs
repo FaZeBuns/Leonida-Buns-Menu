@@ -92,6 +92,11 @@ pub struct LauncherApp {
     library: SaveLibrary,
     banner: Option<Banner>,
     logo: Option<egui::TextureHandle>,
+    larp_fix_open: bool,
+    larp_health: Option<install::LarpHealth>,
+    larp_fix_pending: Option<std::time::Instant>,
+    larp_fix_next: Option<std::time::Instant>,
+    larp_message: Option<(String, bool)>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -133,6 +138,11 @@ impl LauncherApp {
             library,
             banner,
             logo,
+            larp_fix_open: false,
+            larp_health: None,
+            larp_fix_pending: None,
+            larp_fix_next: None,
+            larp_message: None,
             tx,
             rx,
         };
@@ -279,6 +289,30 @@ impl LauncherApp {
                 }
             }
         }
+        // The elevated nv-profile run is a separate process; re-read the
+        // heap every two seconds until it is set (the UAC prompt can stay
+        // open), or for 30 seconds if it was declined.
+        if let Some(started) = self.larp_fix_pending {
+            let now = std::time::Instant::now();
+            if self.larp_fix_next.is_some_and(|next| now >= next) {
+                let health = install::larp_health(&self.paths);
+                let fixed = matches!(health.heap, Some(install::ShaderHeap::Set(_)));
+                self.larp_health = Some(health);
+                if fixed {
+                    self.larp_fix_pending = None;
+                    self.larp_fix_next = None;
+                    self.larp_message = Some((
+                        "Shader heap is set. Restart LARP for the driver to apply it.".to_owned(),
+                        false,
+                    ));
+                } else if now.duration_since(started) >= Duration::from_secs(30) {
+                    self.larp_fix_pending = None;
+                    self.larp_fix_next = None;
+                } else {
+                    self.larp_fix_next = Some(now + Duration::from_secs(2));
+                }
+            }
+        }
         ctx.request_repaint_after(Duration::from_millis(33));
     }
 
@@ -386,6 +420,8 @@ impl LauncherApp {
             return;
         }
         self.build = build;
+        self.larp_health = None;
+        self.larp_message = None;
         let saved = self.paths.save_build(build);
         self.refresh();
         self.phase = self.base_phase();
@@ -1106,6 +1142,13 @@ impl LauncherApp {
             egui::pos2(saves_rect.left() - 8.0 - sec_w, btn_y),
             Vec2::new(sec_w, btn_h),
         );
+        // Larp only: the mid-game close and the NVIDIA shader-heap fix. It
+        // sits above SAVES in the dock's free top band, so the status text
+        // keeps its width.
+        let larp_fix_rect = Rect::from_min_size(
+            egui::pos2(saves_rect.left(), btn_y - 6.0 - 26.0),
+            Vec2::new(saves_w, 26.0),
+        );
 
         // Left side: Status + progress or metadata
         let left_w = (install_dir_rect.left() - inner.left() - 18.0).max(160.0);
@@ -1202,6 +1245,16 @@ impl LauncherApp {
             .clicked()
         {
             let _ = install::open_folder(&self.paths.root);
+        }
+
+        if self.build == Build::Larp
+            && secondary_dock_button(ui, larp_fix_rect, "LARP FIX")
+                .on_hover_text("Why LARP closes mid-game, and the one-click NVIDIA shader-heap fix")
+                .clicked()
+        {
+            self.larp_fix_open = true;
+            self.larp_message = None;
+            self.larp_health = Some(install::larp_health(&self.paths));
         }
 
         let game_tip = self
@@ -1442,6 +1495,164 @@ impl LauncherApp {
             self.saves_open = false;
         }
     }
+
+    /// Larp's mid-game close: the NVIDIA shader heap its own docs name as the
+    /// cause, the last crash it recorded, and the elevated one-click fix.
+    fn draw_larp_fix_window(&mut self, ctx: &egui::Context) {
+        if !self.larp_fix_open {
+            return;
+        }
+        let mut open = true;
+        egui::Window::new("LARP Fix")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(560.0)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("LARP CLOSES MID-GAME?")
+                        .font(semibold_font(11.0))
+                        .color(AMBER),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Larp's crash log records DXGI_ERROR_DEVICE_REMOVED (0x887A0005). \
+                         On NVIDIA cards that is usually the driver's 512 MiB shader heap \
+                         filling up after a few minutes of play -- not the game or the Buns menu.",
+                    )
+                    .color(TEXT_SECONDARY),
+                );
+                ui.add_space(8.0);
+
+                if let Some(health) = &self.larp_health {
+                    match &health.heap {
+                        Some(install::ShaderHeap::Default) => {
+                            ui.label(
+                                egui::RichText::new(
+                                    "NVIDIA shader heap: 512 MiB (driver default) - NOT FIXED",
+                                )
+                                .color(AMBER),
+                            );
+                        }
+                        Some(install::ShaderHeap::Set(mb)) => {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "NVIDIA shader heap: {mb} MiB - FIXED"
+                                ))
+                                .color(GREEN),
+                            );
+                        }
+                        Some(install::ShaderHeap::Unknown(reason)) => {
+                            ui.label(
+                                egui::RichText::new(format!(
+                                    "NVIDIA shader heap: not readable ({reason})"
+                                ))
+                                .color(TEXT_MUTED),
+                            );
+                        }
+                        None => {}
+                    }
+                    if matches!(health.heap, Some(install::ShaderHeap::Default)) {
+                        ui.add_space(6.0);
+                        if ui.button("FIX: SET SHADER HEAP TO 2048 MiB").clicked() {
+                            match install::apply_larp_shader_heap(&self.paths, 2048) {
+                                Ok(()) => {
+                                    self.larp_message = Some((
+                                        "Windows is asking for Administrator approval. \
+                                         Restart LARP after it finishes."
+                                            .to_owned(),
+                                        false,
+                                    ));
+                                    let now = std::time::Instant::now();
+                                    self.larp_fix_pending = Some(now);
+                                    self.larp_fix_next = Some(now + Duration::from_secs(2));
+                                }
+                                Err(error) => {
+                                    self.larp_message =
+                                        Some((format!("Could not start the fix: {error}"), true));
+                                }
+                            }
+                        }
+                        ui.label(
+                            egui::RichText::new(
+                                "Windows asks once (UAC). LARP must be restarted for the \
+                                 driver to apply it.",
+                            )
+                            .small()
+                            .color(TEXT_MUTED),
+                        );
+                    }
+
+                    ui.add_space(10.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.label(
+                        egui::RichText::new("LAST LARP CRASH")
+                            .font(semibold_font(11.0))
+                            .color(PINK),
+                    );
+                    if let Some(crash) = &health.crash {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "{}  /  {}",
+                                crash_age(crash.unix),
+                                if crash.device_removed {
+                                    "GPU device removed (0x887A0005)"
+                                } else {
+                                    "see crashes.log"
+                                }
+                            ))
+                            .color(if crash.device_removed {
+                                AMBER
+                            } else {
+                                TEXT_SECONDARY
+                            }),
+                        );
+                        ui.label(
+                            egui::RichText::new(truncate_text(&crash.reason, 420))
+                                .font(FontId::monospace(9.5))
+                                .color(TEXT_MUTED),
+                        );
+                    } else {
+                        ui.label(
+                            egui::RichText::new("No crash recorded in the shared save folder.")
+                                .color(TEXT_MUTED),
+                        );
+                    }
+                } else {
+                    ui.label(
+                        egui::RichText::new("Reading LARP's NVIDIA profile...").color(TEXT_MUTED),
+                    );
+                }
+
+                if let Some((message, error)) = &self.larp_message {
+                    ui.add_space(6.0);
+                    ui.label(egui::RichText::new(message).color(if *error { RED } else { GREEN }));
+                }
+
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    if ui.button("REFRESH").clicked() {
+                        self.larp_health = Some(install::larp_health(&self.paths));
+                    }
+                    if ui.button("OPEN CRASH LOG").clicked() {
+                        let log = self.paths.save_root().join("crashes.log");
+                        if log.is_file() {
+                            let _ = install::reveal(&log);
+                        } else {
+                            let _ = install::open_folder(&self.paths.save_root());
+                        }
+                    }
+                    if ui.button("OPEN LARP FOLDER").clicked() {
+                        let _ = install::open_folder(&self.paths.build_dir(Build::Larp));
+                    }
+                });
+            });
+        if !open {
+            self.larp_fix_open = false;
+        }
+    }
 }
 
 impl eframe::App for LauncherApp {
@@ -1500,6 +1711,7 @@ impl eframe::App for LauncherApp {
         });
 
         self.draw_saves_window(ctx);
+        self.draw_larp_fix_window(ctx);
     }
 }
 
@@ -2432,6 +2644,32 @@ fn quadratic(a: Pos2, b: Pos2, c: Pos2, t: f32) -> Pos2 {
         u * u * a.x + 2.0 * u * t * b.x + t * t * c.x,
         u * u * a.y + 2.0 * u * t * b.y + t * t * c.y,
     )
+}
+
+/// A character-safe cut for a long log line.
+fn truncate_text(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_owned();
+    }
+    format!("{}...", text.chars().take(max_chars).collect::<String>())
+}
+
+/// "just now", "12 min ago", "3 h ago", "2 days ago" for a crash stamp.
+fn crash_age(unix: u64) -> String {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(unix);
+    let seconds = now.saturating_sub(unix);
+    if seconds < 90 {
+        "just now".to_owned()
+    } else if seconds < 3_600 {
+        format!("{} min ago", seconds / 60)
+    } else if seconds < 86_400 {
+        format!("{} h ago", seconds / 3_600)
+    } else {
+        format!("{} days ago", seconds / 86_400)
+    }
 }
 
 fn truncate_left(text: &str, max_chars: usize) -> String {

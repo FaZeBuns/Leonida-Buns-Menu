@@ -26,12 +26,12 @@ New-Item -ItemType Directory -Force $Dist | Out-Null
 New-Item -ItemType Directory -Force $Work | Out-Null
 
 # Pinned to the revision tested with the Buns menu. Update deliberately.
-$repo = "gamingwithhomie/larp"
-$commit = "81c1e1d800ee49f7be2d2b5cf14c51c6ac38d91a"
+$repo = "larpcity/larp"
+$commit = "00af3db58c7dd218888584cac1f94c7232286f49"
 # The official package that supplies the shader replacements, DLSS/FSR and
 # D3D12 support beside our patched exe. This is larp's current Windows NVIDIA release.
-$officialVersion = "v1.1.2"
-$officialAsset = "larp-v1.1.2-windows-nvidia-FULL.zip"
+$officialVersion = "v1.2.4"
+$officialAsset = "larp-v1.2.4-windows-FULL.zip"
 
 function Write-Text([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
@@ -143,6 +143,9 @@ Buns Menu build for Larp
 Menu version: $menuVersion
 Larp source:  https://github.com/$repo @ $commit
 Official runtime package: $officialVersion ($officialAsset)
+
+The first start after this update rebuilds Larp's shader cache once; on a slow
+CPU that can take 30-60 minutes, and the game looks busy until it finishes.
 
 The Buns panel opens with F8 (LB + RB on a pad); F1 stays Larp's. F5, F6 and F12 are the
 shared world hotkeys (god mode, no-clip, waypoint teleport); F5 also hands input back to

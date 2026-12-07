@@ -71,6 +71,31 @@ it as `7952987A.before-merge-<time>`, and a copy that is older than the shared
 save is skipped. The result is written to
 `%LOCALAPPDATA%\LeonidaBuns\saves.txt`.
 
+### LARP stability
+
+Larp closes mid-game when NVIDIA's shader heap for `bin\larp.exe` is left at
+the driver's **512 MiB** default: its ray-tracing and compute pipelines fill it
+a few minutes into play and DXGI removes the device (`0x887A0005`). This is a
+driver setting, not a save or Buns-menu fault. Larp's `crashes.log` in the
+shared profile records it.
+
+With **LARP** selected, the dock's **LARP FIX** button opens a small panel that
+shows the current shader heap and the last crash. **FIX: SET SHADER HEAP TO
+2048 MiB** runs Larp's own `larp.exe nv-profile --mb 2048`; Windows shows one
+UAC prompt, and LARP must be restarted for the driver to apply it. **REFRESH**
+re-reads the state, **OPEN CRASH LOG** selects `crashes.log`, and **OPEN LARP
+FOLDER** opens the installed package. The launcher also starts LARP with
+`LARP_D3D12_DRED=1`, so the next device removal records the command and faulting
+address instead of `no breadcrumbs`.
+
+LARP itself is rebuilt from `larpcity/larp` `00af3db` (the `v1.2.4` release)
+and packaged with the official `v1.2.4` Windows NVIDIA runtime; an install of
+the previous `v1.1.x` package is replaced automatically when 0.5.5.5 is
+installed. The player's `options.ini`, `controls.ini`, `cache` and `data` are
+kept. LarpCity changed its shader cache in v1.2.4, so the first start after
+the update rebuilds it once: about 7.5 minutes on the maintainers' RTX 3070 Ti,
+and potentially 30–60 minutes on slower CPUs. Later starts use the cache.
+
 ### Save library
 
 The **SAVES** window shows the shared save's `Story vN / Player vN` versions
@@ -174,7 +199,7 @@ updates the GitHub release. Darner is built in the same run with
 `scripts/build-darner.ps1` and included in the release and the universal
 `Buns-Menu-vX.Y.Z.zip`, so the published zip has all five runtimes. The Larp package step downloads larp's official
 Windows NVIDIA full package and replaces its `bin\larp.exe` with the Buns
-build; the source stays public at `gamingwithhomie/larp`. It needs only the workflow's normal `GITHUB_TOKEN` with
+build; the source stays public at `larpcity/larp`. It needs only the workflow's normal `GITHUB_TOKEN` with
 `contents: write`; players do not need any token.
 
 The repository is public so the release assets and source are reachable

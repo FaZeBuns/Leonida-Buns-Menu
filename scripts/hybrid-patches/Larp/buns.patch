@@ -1,8 +1,8 @@
 diff --git a/apps/larp/Cargo.toml b/apps/larp/Cargo.toml
-index 926e5bc..5d2b6fa 100644
+index 14b5157..70e3d79 100644
 --- a/apps/larp/Cargo.toml
 +++ b/apps/larp/Cargo.toml
-@@ -19,6 +19,8 @@ blake3.workspace = true
+@@ -23,6 +23,8 @@ iced-x86.workspace = true
  memchr.workspace = true
  clap.workspace = true
  walkdir.workspace = true
@@ -12,12 +12,12 @@ index 926e5bc..5d2b6fa 100644
  tracing.workspace = true
  windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
 diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
-index 6328a09..a4f078f 100644
+index 8d4e18a..c4b92d1 100644
 --- a/apps/larp/src/run.rs
 +++ b/apps/larp/src/run.rs
-@@ -49,6 +49,9 @@ pub fn run(
+@@ -61,6 +61,9 @@ pub fn run(
+     // physical memory: one run's memory map).
      drop(prepared);
-     drop(original);
      larp_hle::runtime::set_main_image(image.base());
 +    // The Buns panel and the script VM the mod buttons drain through.
 +    buns_overlay::install_larp(image.base());
@@ -26,7 +26,7 @@ index 6328a09..a4f078f 100644
      larp_hle::modules::kernel::set_title_args(exe, title_args);
      println!(
 diff --git a/crates/larp-gpu/Cargo.toml b/crates/larp-gpu/Cargo.toml
-index 4e5c14e..e8dd3f5 100644
+index a5fa043..9f44e98 100644
 --- a/crates/larp-gpu/Cargo.toml
 +++ b/crates/larp-gpu/Cargo.toml
 @@ -8,6 +8,7 @@ license.workspace = true
@@ -38,10 +38,10 @@ index 4e5c14e..e8dd3f5 100644
  zlib-rs.workspace = true
  tracing.workspace = true
 diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
-index e1e5751..82eb2f0 100644
+index 8a3dd98..ce5d4ae 100644
 --- a/crates/larp-gpu/src/host.rs
 +++ b/crates/larp-gpu/src/host.rs
-@@ -12564,6 +12564,7 @@ impl Host {
+@@ -14980,6 +14980,7 @@ impl Host {
                      crate::slfg::before_present(crate::reflex::presenting(), [width, height]);
                  }
                  presented(p.swap_chain.Present(0, present_flags()));
@@ -49,7 +49,7 @@ index e1e5751..82eb2f0 100644
                  if streamline {
                      crate::slfg::after_present();
                  }
-@@ -12710,6 +12711,12 @@ fn title_window() -> Option<HWND> {
+@@ -15163,6 +15164,12 @@ fn title_window() -> Option<HWND> {
              if process == windows::Win32::System::Threading::GetCurrentProcessId()
                  && IsWindowVisible(hwnd).as_bool()
              {
@@ -63,7 +63,7 @@ index e1e5751..82eb2f0 100644
                  return false.into();
              }
 diff --git a/crates/larp-hle/Cargo.toml b/crates/larp-hle/Cargo.toml
-index 23b351f..4dc3ce9 100644
+index 004299d..3fc3bd0 100644
 --- a/crates/larp-hle/Cargo.toml
 +++ b/crates/larp-hle/Cargo.toml
 @@ -8,6 +8,7 @@ license.workspace = true
@@ -75,10 +75,10 @@ index 23b351f..4dc3ce9 100644
  larp-gpu.workspace = true
  larp-loader.workspace = true
 diff --git a/crates/larp-hle/src/modules/gameinput.rs b/crates/larp-hle/src/modules/gameinput.rs
-index a980854..a96438e 100644
+index 1d222b2..3e4b081 100644
 --- a/crates/larp-hle/src/modules/gameinput.rs
 +++ b/crates/larp-hle/src/modules/gameinput.rs
-@@ -1563,8 +1563,9 @@ mod host {
+@@ -1774,8 +1774,9 @@ mod host {
          ps_cache: Vec<(u64, PadState)>,
      }
  
@@ -90,7 +90,7 @@ index a980854..a96438e 100644
              // The slots are asked about once here, so that the first poll
              // sees the pads there are, then by a thread of their own.
              static EMPTY: std::sync::Once = std::sync::Once::new();
-@@ -1615,8 +1616,28 @@ mod host {
+@@ -1826,8 +1827,28 @@ mod host {
              ps_slot(slot, u64::MAX);
              None
          }
@@ -120,19 +120,19 @@ index a980854..a96438e 100644
          }
  
 diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
-index a7baff8..db17807 100644
+index 171409c..f491161 100644
 --- a/crates/larp-hle/src/modules/gameinput/mouse.rs
 +++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
-@@ -12,7 +12,7 @@
- 
+@@ -19,7 +19,7 @@
  use std::collections::HashMap;
- use std::sync::{Mutex, OnceLock};
--use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, Ordering};
-+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicUsize, Ordering};
+ use std::path::{Path, PathBuf};
+ use std::sync::{Arc, Mutex, OnceLock};
+-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
  use std::time::Instant;
  
  use super::{
-@@ -53,6 +53,12 @@ static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
+@@ -66,6 +66,12 @@ static WHEEL_ACCUM: AtomicI32 = AtomicI32::new(0);
  static MOUSE_BUTTONS: AtomicU32 = AtomicU32::new(0);
  static CAPTURED: AtomicBool = AtomicBool::new(false);
  static REGISTERED: AtomicBool = AtomicBool::new(false);
@@ -142,135 +142,96 @@ index a7baff8..db17807 100644
 +static PANEL_ACTIVE: AtomicBool = AtomicBool::new(false);
 +/// Whether the panel temporarily showed the pointer and cleared the clip.
 +static PANEL_SUSPENDED: AtomicBool = AtomicBool::new(false);
- static SENS_BITS: AtomicU32 = AtomicU32::new(0);
- static INVERT_Y: AtomicBool = AtomicBool::new(false);
- static WHEEL_INVERT: AtomicBool = AtomicBool::new(false);
-@@ -288,29 +294,47 @@ fn load_config() -> &'static Bindings {
-                 buttons.push((vk, bit));
-             }
-         };
-+        // Larp's defaults are Hydra's GTA keyboard table, so the gameplay
-+        // keyboard feels the same in every build. A custom controls.ini still
-+        // overrides each named action; the extra keys below are the rest of
-+        // Hydra's table.
-         push_bind(&["menu", "start"], 0x1B, MENU);
-         push_bind(&["pause"], b'P', MENU);
-         push_bind(&["view", "back", "select"], b'V', VIEW);
--        push_bind(&["map"], b'M', MENU);
--        push_bind(&["a", "sprint"], 0x10, A);
-+        // M is View in Hydra, so Larp's map gets its own key.
-+        push_bind(&["map"], 0x2D, MENU);
-+        push_bind(&["a"], 0x0D, A);
-         push_bind(&["confirm"], 0x0D, A);
--        push_bind(&["x", "jump"], 0x20, X);
--        push_bind(&["b", "reload"], b'R', B);
--        push_bind(&["cancel"], 0x08, B);
-+        push_bind(&["jump"], 0x20, A);
-+        push_bind(&["b", "cancel"], 0x08, B);
-+        push_bind(&["x"], b'R', X);
-+        push_bind(&["reload"], b'X', B);
-         push_bind(&["y", "enter_vehicle"], b'F', Y);
--        push_bind(&["interact"], b'E', RIGHT);
-+        push_bind(&["interact"], b'E', RIGHT_SHOULDER);
-         push_bind(&["lb", "weapon_wheel"], 0x09, LEFT_SHOULDER);
--        push_bind(&["rb", "cover"], b'Q', RIGHT_SHOULDER);
--        push_bind(&["ls", "crouch"], 0x11, LEFT_STICK);
--        push_bind(&["rs", "look_behind"], b'C', RIGHT_STICK);
-+        push_bind(&["cover"], b'Q', LEFT_SHOULDER);
-+        push_bind(&["ls", "sprint"], 0xA0, LEFT_STICK);
-+        push_bind(&["rs", "crouch", "look_behind"], 0xA2, RIGHT_STICK);
-         push_bind(&["dpadup", "dpad_up"], 0x26, UP);
-         push_bind(&["dpaddown", "dpad_down"], 0x28, DOWN);
-         push_bind(&["dpadleft", "dpad_left"], 0x25, LEFT);
-         push_bind(&["dpadright", "dpad_right"], 0x27, RIGHT);
--        buttons.push((b'1', UP));
--        buttons.push((b'2', DOWN));
--        buttons.push((b'3', LEFT));
--        buttons.push((b'4', RIGHT));
-+        // The rest of Hydra's table: comma pauses, Q is LB, X is B, R is X,
-+        // V/M are View, B/N/Z/T are the D-pad, and Ctrl/C are R3.
-+        for (vk, bit) in [
-+            (0xBC, MENU),
-+            (b'Q', LEFT_SHOULDER),
-+            (b'R', X),
-+            (b'X', B),
-+            (b'M', VIEW),
-+            (b'B', UP),
-+            (b'N', LEFT),
-+            (b'Z', DOWN),
-+            (b'T', RIGHT),
-+            (b'C', RIGHT_STICK),
-+        ] {
-+            buttons.push((vk, bit));
-+        }
+ static STORE_INIT: AtomicBool = AtomicBool::new(false);
+ static MNK_LIVE_ENABLED: AtomicBool = AtomicBool::new(true);
+ static REBIND_CAPTURING: AtomicBool = AtomicBool::new(false);
+@@ -898,21 +904,27 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+             buttons.push((vk, bit));
+         }
+     };
++    // Larp's defaults are Hydra's GTA keyboard table, so the gameplay
++    // keyboard feels the same in every build. A custom controls.ini still
++    // overrides each named action; the extra keys below are the rest of
++    // Hydra's table.
+     push_bind(&["menu", "start"], 0x1B, MENU);
+     push_bind(&["pause"], b'P', MENU);
+     push_bind(&["view", "back", "select"], b'V', VIEW);
+-    push_bind(&["map"], b'M', MENU);
+-    push_bind(&["a", "sprint"], 0x10, A);
++    // M is View in Hydra, so Larp's map gets its own key.
++    push_bind(&["map"], 0x2D, MENU);
++    push_bind(&["a"], 0x0D, A);
+     push_bind(&["confirm"], 0x0D, A);
+-    push_bind(&["x", "jump"], 0x20, X);
+-    push_bind(&["b", "reload"], b'R', B);
+-    push_bind(&["cancel"], 0x08, B);
++    push_bind(&["jump"], 0x20, A);
++    push_bind(&["b", "cancel"], 0x08, B);
++    push_bind(&["x"], b'R', X);
++    push_bind(&["reload"], b'X', B);
+     push_bind(&["y", "enter_vehicle"], b'F', Y);
+-    push_bind(&["interact"], b'E', RIGHT);
++    push_bind(&["interact"], b'E', RIGHT_SHOULDER);
+     push_bind(&["lb", "weapon_wheel"], 0x09, LEFT_SHOULDER);
+-    push_bind(&["rb", "cover"], b'Q', RIGHT_SHOULDER);
+-    push_bind(&["ls", "crouch"], 0x11, LEFT_STICK);
+-    push_bind(&["rs", "look_behind"], b'C', RIGHT_STICK);
++    push_bind(&["cover"], b'Q', LEFT_SHOULDER);
++    push_bind(&["ls", "sprint"], 0xA0, LEFT_STICK);
++    push_bind(&["rs", "crouch", "look_behind"], 0xA2, RIGHT_STICK);
+     push_bind(&["dpadup", "dpad_up"], 0x26, UP);
+     push_bind(&["dpaddown", "dpad_down"], 0x28, DOWN);
+     push_bind(&["dpadleft", "dpad_left"], 0x25, LEFT);
+@@ -923,10 +935,22 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+             buttons.push((vk, X));
+         }
+     }
+-    buttons.push((b'1', UP));
+-    buttons.push((b'2', DOWN));
+-    buttons.push((b'3', LEFT));
+-    buttons.push((b'4', RIGHT));
++    // The rest of Hydra's table: comma pauses, Q is LB, X is B, R is X,
++    // V/M are View, B/N/Z/T are the D-pad, and Ctrl/C are R3.
++    for (vk, bit) in [
++        (0xBC, MENU),
++        (b'Q', LEFT_SHOULDER),
++        (b'R', X),
++        (b'X', B),
++        (b'M', VIEW),
++        (b'B', UP),
++        (b'N', LEFT),
++        (b'Z', DOWN),
++        (b'T', RIGHT),
++        (b'C', RIGHT_STICK),
++    ] {
++        buttons.push((vk, bit));
++    }
  
-         let single_key = |names: &[&str], default: u8| -> u8 {
-             key_for(names, default).into_iter().next().unwrap_or(default)
-@@ -326,8 +350,10 @@ fn load_config() -> &'static Bindings {
- 
-         Bindings {
-             buttons,
--            left_trigger_vk: single_key(&["lt", "aim_key"], b'Z'),
--            right_trigger_vk: single_key(&["rt", "shoot_key"], b'X'),
-+            // Hydra has no keyboard trigger fallback: the mouse buttons are
-+            // the triggers. A controls.ini can still name aim_key/shoot_key.
-+            left_trigger_vk: single_key(&["lt", "aim_key"], 0),
-+            right_trigger_vk: single_key(&["rt", "shoot_key"], 0),
-             move_up: single_key(&["moveup", "move_up"], b'W'),
-             move_down: single_key(&["movedown", "move_down"], b'S'),
-             move_left: single_key(&["moveleft", "move_left"], b'A'),
-@@ -388,8 +414,20 @@ fn bound_keys_of(cfg: &Bindings) -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
-         (C::LeftStick, keys(LEFT_STICK)),
-         (C::RightStick, then(keys(RIGHT_STICK), &[VK_MBUTTON])),
-         // The mouse buttons are the triggers first (`mnk_pad`): aim and shoot.
--        (C::LeftTrigger, then(vec![VK_RBUTTON], &[cfg.left_trigger_vk])),
--        (C::RightTrigger, then(vec![VK_LBUTTON], &[cfg.right_trigger_vk])),
-+        (
-+            C::LeftTrigger,
-+            then(vec![VK_RBUTTON], &[cfg.left_trigger_vk])
-+                .into_iter()
-+                .filter(|&vk| vk != 0)
-+                .collect(),
-+        ),
-+        (
-+            C::RightTrigger,
-+            then(vec![VK_LBUTTON], &[cfg.right_trigger_vk])
-+                .into_iter()
-+                .filter(|&vk| vk != 0)
-+                .collect(),
-+        ),
-         (C::LeftStickUp, vec![cfg.move_up]),
-         (C::LeftStickDown, vec![cfg.move_down]),
-         (C::LeftStickLeft, vec![cfg.move_left]),
-@@ -464,28 +502,41 @@ pub fn register_raw_mouse(hwnd: windows_sys::Win32::Foundation::HWND) {
+     let single_key = |names: &[&str], default: u8| -> u8 {
+         for &name in names {
+@@ -953,8 +977,10 @@ fn build_bindings(custom: &HashMap<String, String>) -> Bindings {
+     Bindings {
+         buttons,
+         focus_vks: key_for(&["focus"], 0x14),
+-        left_trigger_vk: single_key(&["lt", "aim_key"], b'Z'),
+-        right_trigger_vk: single_key(&["rt", "shoot_key"], b'X'),
++        // Hydra has no keyboard trigger fallback: the mouse buttons are
++        // the triggers. A controls.ini can still name aim_key/shoot_key.
++        left_trigger_vk: single_key(&["lt", "aim_key"], 0),
++        right_trigger_vk: single_key(&["rt", "shoot_key"], 0),
+         move_up: key_list(custom, &["moveup", "move_up"], b'W'),
+         move_down: key_list(custom, &["movedown", "move_down"], b'S'),
+         move_left: key_list(custom, &["moveleft", "move_left"], b'A'),
+@@ -1878,7 +1904,7 @@ pub(crate) fn reset_defaults() -> Result<PathBuf, String> {
+ /// (`larp_game::prompts::use_bound_keys`). The right stick's directions are
+ /// the mouse and are left out, so their prompts keep the stick's picture.
+ pub fn bound_keys() -> Vec<(larp_core::pad::PadControl, Vec<u8>)> {
+-    let cfg = load_config();
++    let cfg = build_bindings(&HashMap::new());
+     bound_keys_of(&cfg)
  }
  
- #[cfg(windows)]
--pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
--    use windows_sys::Win32::Foundation::RECT;
-+unsafe fn clip_to_client(hwnd: windows_sys::Win32::Foundation::HWND) {
-+    use windows_sys::Win32::Foundation::{POINT, RECT};
-     use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
--    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect, ShowCursor};
-+    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, GetClientRect};
-+    let mut rc = RECT::default();
-+    if unsafe { GetClientRect(hwnd, &mut rc) } == 0 {
-+        return;
-+    }
-+    let mut tl = POINT { x: rc.left, y: rc.top };
-+    let mut br = POINT { x: rc.right, y: rc.bottom };
-+    unsafe {
-+        ClientToScreen(hwnd, &mut tl);
-+        ClientToScreen(hwnd, &mut br);
-+        let clip = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
-+        ClipCursor(&clip);
-+    }
-+}
-+
-+#[cfg(windows)]
-+pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
-+    use windows_sys::Win32::UI::WindowsAndMessaging::{ClipCursor, ShowCursor};
-     let prev = CAPTURED.swap(capture, Ordering::Relaxed);
+@@ -2111,12 +2137,16 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
      if prev == capture {
          return;
      }
@@ -279,24 +240,15 @@ index a7baff8..db17807 100644
 +    }
      unsafe {
          if capture {
--            let mut rc = RECT::default();
--            if GetClientRect(hwnd, &mut rc) != 0 {
--                let mut tl = windows_sys::Win32::Foundation::POINT { x: rc.left, y: rc.top };
--                let mut br = windows_sys::Win32::Foundation::POINT { x: rc.right, y: rc.bottom };
--                ClientToScreen(hwnd, &mut tl);
--                ClientToScreen(hwnd, &mut br);
--                let clip = RECT { left: tl.x, top: tl.y, right: br.x, bottom: br.y };
--                ClipCursor(&clip);
--            }
-+            clip_to_client(hwnd);
+             clip_cursor_to_client_center(hwnd);
              while ShowCursor(0) >= 0 {}
-             tracing::debug!("mouse: captured for camera look");
+             tracing::debug!("mouse: captured for camera look (centre-locked)");
          } else {
 +            PANEL_SUSPENDED.store(false, Ordering::Relaxed);
              ClipCursor(std::ptr::null());
              while ShowCursor(1) < 0 {}
              MOUSE_BUTTONS.store(0, Ordering::Relaxed);
-@@ -495,6 +546,72 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
+@@ -2127,6 +2157,73 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) {
      }
  }
  
@@ -331,12 +283,13 @@ index a7baff8..db17807 100644
 +            while ShowCursor(1) < 0 {}
 +        }
 +        MOUSE_BUTTONS.store(0, Ordering::Relaxed);
++        RIGHT_STICK_MOUSE_ACTIVE.store(false, Ordering::Relaxed);
 +        discard_motion();
 +        tracing::debug!("mouse: panel shows the pointer");
 +    } else if PANEL_SUSPENDED.swap(false, Ordering::AcqRel) && CAPTURED.load(Ordering::Relaxed) {
-+        // SAFETY: restore the same clip/hidden cursor the player chose.
++        // SAFETY: restore the same centre lock and hidden cursor the player chose.
 +        unsafe {
-+            clip_to_client(hwnd);
++            clip_cursor_to_client_center(hwnd);
 +            while ShowCursor(0) >= 0 {}
 +        }
 +        tracing::debug!("mouse: panel restored the lock");
@@ -366,11 +319,22 @@ index a7baff8..db17807 100644
 +    }
 +}
 +
- #[cfg(windows)]
- pub fn handle_window_message(
-     hwnd: windows_sys::Win32::Foundation::HWND,
-@@ -510,6 +627,28 @@ pub fn handle_window_message(
+ /// What the open world map does with a window message: whether the mouse is
+ /// let go for it (and taken back once the map closes), and whether the
+ /// message goes to the map (`crate::mapmouse`) instead of the play handling.
+@@ -2183,6 +2280,10 @@ pub fn handle_window_message(
+     };
+     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+ 
++    if message == WM_BUNS_PANEL {
++        apply_panel_capture(hwnd, wparam != 0);
++        return false;
++    }
      if !mnk_enabled() {
+         if CAPTURED.load(Ordering::Relaxed) {
+             set_capture(hwnd, false);
+@@ -2194,6 +2295,25 @@ pub fn handle_window_message(
+         }
          return false;
      }
 +    // Focus loss must always release the capture and clear the panel's
@@ -381,12 +345,9 @@ index a7baff8..db17807 100644
 +        || (message == wm::WM_ACTIVATE && (wparam & 0xFFFF) == 0)
 +    {
 +        MAP_RELEASED.store(false, Ordering::Relaxed);
++        MENU_CAPTURE.store(MENU_CAP_IDLE, Ordering::Relaxed);
 +        crate::mapmouse::on_focus_lost();
 +        set_capture(hwnd, false);
-+        return false;
-+    }
-+    if message == WM_BUNS_PANEL {
-+        apply_panel_capture(hwnd, wparam != 0);
 +        return false;
 +    }
 +    // The Buns panel owns the mouse while it is open. Its pointer state is
@@ -398,31 +359,11 @@ index a7baff8..db17807 100644
      if !REGISTERED.load(Ordering::Relaxed) {
          register_raw_mouse(hwnd);
      }
-@@ -547,20 +686,6 @@ pub fn handle_window_message(
-     }
- 
-     match message {
--        wm::WM_KILLFOCUS => {
--            MAP_RELEASED.store(false, Ordering::Relaxed);
--            crate::mapmouse::on_focus_lost();
--            set_capture(hwnd, false);
--            false
--        }
--        wm::WM_ACTIVATE => {
--            if (wparam & 0xFFFF) == 0 {
--                MAP_RELEASED.store(false, Ordering::Relaxed);
--                crate::mapmouse::on_focus_lost();
--                set_capture(hwnd, false);
--            }
--            false
--        }
-         wm::WM_LBUTTONDOWN => {
-             if !CAPTURED.load(Ordering::Relaxed) && super::maps_keys() {
-                 set_capture(hwnd, true);
-@@ -722,6 +847,14 @@ fn smooth_mouse_stick(dx: f32, dy: f32, sens: f32, invert_y: bool) -> (f32, f32)
+@@ -2769,7 +2889,15 @@ fn stronger(key: f32, mouse: f32) -> f32 {
  
  /// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
  pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
+-    let cfg = load_config();
 +    // The Buns panel owns the pointer while it is up. Return a pad at rest
 +    // rather than the last held buttons or motion, but leave `CAPTURED` and
 +    // the clip untouched: opening the panel must not change the lock.
@@ -431,17 +372,18 @@ index a7baff8..db17807 100644
 +        MOUSE_BUTTONS.store(0, Ordering::Relaxed);
 +        return PadState::default();
 +    }
-     let cfg = load_config();
++    let cfg = build_bindings(&HashMap::new());
      let on = |vk: u8| -> f32 {
          if key_held(keys, vk) {
-@@ -943,4 +1076,32 @@ mod tests {
-         assert_eq!(parse_vk("NUM0"), Some(0x60));
-         assert_eq!(parse_vk("0x45"), Some(0x45));
+             1.0
+@@ -4026,4 +4154,33 @@ mod tests {
+         assert!(!handle_window_message(hwnd, wm::WM_MOUSEMOVE, 0, 0));
+         assert!(!mouse_captured());
      }
 +
 +    #[test]
 +    fn the_shipped_defaults_are_hydras_key_table() {
-+        let cfg = load_config();
++        let cfg = build_bindings(&HashMap::new());
 +        let has = |vk: u8, bit: u32| cfg.buttons.iter().any(|&(key, bound)| key == vk && bound == bit);
 +        assert_eq!(cfg.left_trigger_vk, 0, "LMB/RMB are the triggers");
 +        assert_eq!(cfg.right_trigger_vk, 0);
@@ -466,4 +408,5 @@ index a7baff8..db17807 100644
 +            "the old number-key D-pad extras are gone"
 +        );
 +    }
++
  }

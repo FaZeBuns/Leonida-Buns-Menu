@@ -17,6 +17,9 @@ image = { version = "0.25", default-features = false, features = ["gif", "jpeg",
 rfd = "0.18"
 ureq = "2.12"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+# The elevated "fix the NVIDIA shader heap" hand-off (Larp's mid-game
+# DXGI_ERROR_DEVICE_REMOVED).
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_UI_Shell"] }
 
 [build-dependencies]
 embed-resource = "3"

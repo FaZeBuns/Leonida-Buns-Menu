@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 /// overlay in place of their own in-game panel. Darner is tyr0nsur's
 /// translator runtime with the same Buns overlay (F8; its own F1 menu and
 /// `%LOCALAPPDATA%\darner` settings stay where they are). Larp is the
-/// `gamingwithhomie/larp` fork of the same Victory layer; it ships as a
+/// `larpcity/larp` fork of the same Victory layer; it ships as a
 /// complete package (its own shader replacements, DLSS and FSR), so its
 /// release asset is a zip rather than a single executable.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,7 +79,7 @@ impl Build {
     pub const fn repo(self) -> &'static str {
         match self {
             Build::Darner => "tyr0nsur/Darner",
-            Build::Larp => "gamingwithhomie/larp",
+            Build::Larp => "larpcity/larp",
             _ => "FaZeBuns/Leonida-Buns-Menu",
         }
     }
@@ -91,7 +91,7 @@ impl Build {
             Build::Nvidia => "VIctory-NVIDIA with the Buns menu.",
             Build::Drumroll => "Drumroll (shared memory) with the Buns menu.",
             Build::Darner => "tyr0nsur's translator runtime, with its own F1 settings.",
-            Build::Larp => "gamingwithhomie/larp with the Buns menu and native F10 settings.",
+            Build::Larp => "larpcity/larp with the Buns menu and native F10 settings.",
         }
     }
 
@@ -171,7 +171,7 @@ mod tests {
     fn larp_installs_its_own_complete_package() {
         assert!(!Build::Larp.is_victory());
         assert!(!Build::Larp.needs_d3d12());
-        assert_eq!(Build::Larp.repo(), "gamingwithhomie/larp");
+        assert_eq!(Build::Larp.repo(), "larpcity/larp");
         assert_eq!(Build::Larp.exe_name(), "bin/larp.exe");
         assert_eq!(Build::Larp.asset(), "Victory-Larp.zip");
     }
