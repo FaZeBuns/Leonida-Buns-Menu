@@ -1065,6 +1065,7 @@ mod tests {
             )]
             .into_iter()
             .collect(),
+            asset_updated: std::collections::BTreeMap::new(),
         };
         let mut progress = |_: &'static str, _: f32| {};
         install_release(

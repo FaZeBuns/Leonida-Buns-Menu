@@ -1211,25 +1211,94 @@ impl LauncherApp {
             );
         }
 
-        // Build selector, directly above the Play button.
+        // Build selector, directly above the Play button. Each row carries
+        // the age of that build's GitHub asset, and the menu opens with a
+        // Build Name / Days Old header.
         let mut chosen_build = None;
+        let combo_width = (combo_rect.width() - 12.0).max(80.0);
+        let row_width = combo_width.max(190.0);
+        let selected_build = self.build;
+        let ages: Vec<(Build, Option<u64>)> = Build::ALL
+            .iter()
+            .map(|build| {
+                let age = self
+                    .release
+                    .as_ref()
+                    .and_then(|release| release.asset_age_days(build.asset()));
+                (*build, age)
+            })
+            .collect();
         ui.scope_builder(UiBuilder::new().max_rect(combo_rect), |ui| {
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                 egui::ComboBox::from_id_salt("build-select")
-                    .width((combo_rect.width() - 12.0).max(80.0))
+                    .width(combo_width)
                     .selected_text(
-                        egui::RichText::new(self.build.label())
+                        egui::RichText::new(selected_build.label())
                             .font(semibold_font(11.0))
                             .color(TEXT_PRIMARY),
                     )
                     .show_ui(ui, |ui| {
-                        for option in Build::ALL {
-                            if ui
-                                .selectable_label(option == self.build, option.label())
-                                .on_hover_text(option.description())
-                                .clicked()
-                            {
-                                chosen_build = Some(option);
+                        ui.set_min_width(row_width);
+                        let (header, _) =
+                            ui.allocate_exact_size(Vec2::new(row_width, 20.0), Sense::hover());
+                        let painter = ui.painter();
+                        painter.rect_filled(
+                            header,
+                            CornerRadius::same(4),
+                            Color32::from_rgba_unmultiplied(10, 15, 28, 190),
+                        );
+                        painter.text(
+                            egui::pos2(header.left() + 7.0, header.center().y),
+                            Align2::LEFT_CENTER,
+                            "Build Name",
+                            semibold_font(10.0),
+                            TEXT_MUTED,
+                        );
+                        painter.text(
+                            egui::pos2(header.right() - 7.0, header.center().y),
+                            Align2::RIGHT_CENTER,
+                            "Days Old",
+                            semibold_font(10.0),
+                            TEXT_MUTED,
+                        );
+                        painter.line_segment(
+                            [
+                                egui::pos2(header.center().x, header.top() + 3.0),
+                                egui::pos2(header.center().x, header.bottom() - 3.0),
+                            ],
+                            Stroke::new(1.0_f32, DIVIDER),
+                        );
+                        ui.add_space(3.0);
+                        for (option, age) in &ages {
+                            let selected = *option == selected_build;
+                            let (row, response) =
+                                ui.allocate_exact_size(Vec2::new(row_width, 24.0), Sense::click());
+                            let fill = if selected {
+                                Color32::from_rgba_unmultiplied(74, 228, 250, 44)
+                            } else if response.hovered() {
+                                TILE_HOVER
+                            } else {
+                                Color32::TRANSPARENT
+                            };
+                            ui.painter().rect_filled(row, CornerRadius::same(4), fill);
+                            ui.painter().text(
+                                egui::pos2(row.left() + 7.0, row.center().y),
+                                Align2::LEFT_CENTER,
+                                option.label(),
+                                semibold_font(11.0),
+                                if selected { CYAN } else { TEXT_PRIMARY },
+                            );
+                            ui.painter().text(
+                                egui::pos2(row.right() - 7.0, row.center().y),
+                                Align2::RIGHT_CENTER,
+                                age_label(*age),
+                                semibold_font(10.5),
+                                if selected { CYAN } else { TEXT_SECONDARY },
+                            );
+                            let response = response.on_hover_text(option.description());
+                            if response.clicked() {
+                                chosen_build = Some(*option);
+                                ui.close_menu();
                             }
                         }
                     });
@@ -1787,6 +1856,15 @@ fn install_fonts(ctx: &egui::Context) {
     }
 
     ctx.set_fonts(fonts);
+}
+
+/// The build menu's right-hand column: GitHub's asset age in whole days.
+fn age_label(age: Option<u64>) -> String {
+    match age {
+        Some(1) => "(1 day)".to_owned(),
+        Some(days) => format!("({days} days)"),
+        None => "(—)".to_owned(),
+    }
 }
 
 fn display_font(size: f32) -> FontId {

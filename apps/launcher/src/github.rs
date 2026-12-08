@@ -3,7 +3,7 @@
 //! Only the GitHub REST API is read. No account, token or PAT is required.
 
 use std::collections::BTreeMap;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
@@ -18,6 +18,23 @@ const LATEST_API: &str = "https://api.github.com/repos/FaZeBuns/Leonida-Buns-Men
 pub struct Release {
     pub tag: String,
     pub assets: BTreeMap<String, String>,
+    /// GitHub's RFC 3339 `updated_at` for each asset. The build menu uses it
+    /// to show how many days ago each build was last published.
+    pub asset_updated: BTreeMap<String, String>,
+}
+
+impl Release {
+    /// Whole UTC days since GitHub last updated this asset.
+    pub fn asset_age_days(&self, name: &str) -> Option<u64> {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs() as i64;
+        self.asset_age_days_at(name, now)
+    }
+
+    /// The clock-injected form, so the age calculation is testable.
+    fn asset_age_days_at(&self, name: &str, now: i64) -> Option<u64> {
+        let updated = parse_rfc3339(self.asset_updated.get(name)?)?;
+        u64::try_from(now.saturating_sub(updated) / 86_400).ok()
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -31,6 +48,8 @@ struct RawRelease {
 struct RawAsset {
     name: String,
     browser_download_url: String,
+    #[serde(default)]
+    updated_at: Option<String>,
 }
 
 /// A blocking agent with a short connect timeout: an offline player should
@@ -49,6 +68,7 @@ pub fn fallback() -> Release {
     Release {
         tag: "latest".to_owned(),
         assets: BTreeMap::new(),
+        asset_updated: BTreeMap::new(),
     }
 }
 
@@ -70,14 +90,18 @@ fn parse_release(body: &str) -> Result<Release> {
     if raw.tag_name.trim().is_empty() {
         bail!("GitHub returned a release without a tag");
     }
-    let assets = raw
-        .assets
-        .into_iter()
-        .map(|asset| (asset.name, asset.browser_download_url))
-        .collect();
+    let mut assets = BTreeMap::new();
+    let mut asset_updated = BTreeMap::new();
+    for asset in raw.assets {
+        if let Some(updated) = asset.updated_at {
+            asset_updated.insert(asset.name.clone(), updated);
+        }
+        assets.insert(asset.name, asset.browser_download_url);
+    }
     Ok(Release {
         tag: raw.tag_name,
         assets,
+        asset_updated,
     })
 }
 
@@ -107,6 +131,46 @@ pub fn is_newer(remote: &str, current: Option<&str>) -> bool {
         Some(current) => remote > current,
         None => true,
     }
+}
+
+/// Parses the `updated_at` timestamps GitHub uses (`2026-12-08T14:04:53Z`).
+fn parse_rfc3339(value: &str) -> Option<i64> {
+    let bytes = value.as_bytes();
+    if bytes.len() < 19
+        || bytes.get(4) != Some(&b'-')
+        || bytes.get(7) != Some(&b'-')
+        || bytes.get(10) != Some(&b'T')
+        || bytes.get(13) != Some(&b':')
+        || bytes.get(16) != Some(&b':')
+    {
+        return None;
+    }
+    let year: i32 = value.get(0..4)?.parse().ok()?;
+    let month: u32 = value.get(5..7)?.parse().ok()?;
+    let day: u32 = value.get(8..10)?.parse().ok()?;
+    let hour: i64 = value.get(11..13)?.parse().ok()?;
+    let minute: i64 = value.get(14..16)?.parse().ok()?;
+    let second: i64 = value.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return None;
+    }
+    Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
+}
+
+/// Days since 1970-01-01 for a civil date (Howard Hinnant's algorithm).
+fn days_from_civil(year: i32, month: u32, day: u32) -> i64 {
+    let year = if month <= 2 { year - 1 } else { year } as i64;
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let year_of_era = year - era * 400;
+    let shifted_month = i64::from((month + 9) % 12);
+    let day_of_year = (153 * shifted_month + 2) / 5 + i64::from(day) - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    era * 146_097 + day_of_era - 719_468
 }
 
 fn version_numbers(tag: &str) -> Option<Vec<u64>> {
@@ -143,6 +207,7 @@ mod tests {
             )]
             .into_iter()
             .collect(),
+            asset_updated: BTreeMap::new(),
         };
         assert_eq!(
             asset_url(&release, "Victory-Hydra.exe"),
@@ -172,8 +237,8 @@ mod tests {
             "tag_name": "v0.1.0",
             "html_url": "https://github.com/FaZeBuns/Leonida-Buns-Menu/releases/tag/v0.1.0",
             "assets": [
-                {"name": "Victory-Hydra.exe", "browser_download_url": "https://example.invalid/Victory-Hydra.exe"},
-                {"name": "D3D12Core.dll", "browser_download_url": "https://example.invalid/D3D12Core.dll"}
+                {"name": "Victory-Hydra.exe", "browser_download_url": "https://example.invalid/Victory-Hydra.exe", "updated_at": "2026-12-08T14:04:53Z"},
+                {"name": "D3D12Core.dll", "browser_download_url": "https://example.invalid/D3D12Core.dll", "updated_at": "2026-12-01T00:00:00Z"}
             ]
         }"#;
         let release = parse_release(body).unwrap();
@@ -183,5 +248,8 @@ mod tests {
             asset_url(&release, "D3D12Core.dll"),
             "https://example.invalid/D3D12Core.dll"
         );
+        let now = parse_rfc3339("2026-12-13T14:04:53Z").unwrap();
+        assert_eq!(release.asset_age_days_at("Victory-Hydra.exe", now), Some(5));
+        assert_eq!(release.asset_age_days_at("Victory-Larp.zip", now), None);
     }
 }

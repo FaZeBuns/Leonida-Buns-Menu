@@ -97,6 +97,7 @@ mod tests {
         Release {
             tag: tag.to_owned(),
             assets,
+            asset_updated: BTreeMap::new(),
         }
     }
 

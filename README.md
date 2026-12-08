@@ -189,6 +189,15 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.8
+
+- **The build menu shows how old each build is.** Every row now ends with the
+  age of that release asset in whole days, and the menu opens with a
+  **Build Name / Days Old** header. The age comes from GitHub's `updated_at`
+  timestamp for the asset, not a hard-coded list, so it changes as releases are
+  published. An offline check shows a dash instead of guessing.
+- **Version 0.5.5.8** in the panel and launcher footer.
+
 ## What's new in 0.5.5.7
 
 - **God mode works from the menu.** Turning **God mode** on under **Self**
