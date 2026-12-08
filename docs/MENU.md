@@ -151,10 +151,11 @@ the factory expects.
   nearest** to run the world lookup; opening the panel or a catalog page itself
   never calls into the world. The shared actions are Bring nearest, Repair &
   wash, Enter nearest and Refresh nearest.
-- **Rainbow paint** keeps respraying the car you are driving: every 2.6 seconds
-  it fits the next primary paint recipe from the title's own catalogue and
-  loops through the palette. Turn the switch off and the last colour stays.
-  This uses GTA VI's recipe tokens because the build has no colour setter.
+- **Rainbow paint** keeps respraying the car you are driving: on every hold
+  tick it writes the next hue into the car's primary paint material, so a full
+  colour loop takes about 14 seconds. Turn the switch off and the last colour
+  stays. This writes the game's colour record directly because the build has no
+  colour setter.
 - **Cars**, **Utility & work**, **Two wheels & tracks**, **Air & sea**, and
   **Emergency & service** group the classes. Each class page has a model choice,
   a Summon action and a Spawn action.

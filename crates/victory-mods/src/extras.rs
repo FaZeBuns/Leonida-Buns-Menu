@@ -43,9 +43,6 @@ const SET_VEHICLE_ON_GROUND_RVA: usize = 0x4A9_4020;
 const SET_VEHICLE_TYRES_CAN_BURST_RVA: usize = 0x4A9_4D40;
 const SET_VEHICLE_DOORS_SHUT_RVA: usize = 0x4A9_3040;
 const REMOVE_VEHICLE_WINDOW_RVA: usize = 0x4A8_D2D0;
-/// `ADD_VEHICLE_RECIPE(Vehicle, Hash)`: fits one paint/mod recipe token. GTA VI
-/// has no vehicle-colour setter; a paint is a recipe the car's mod list holds.
-const ADD_VEHICLE_RECIPE_RVA: usize = 0x4A7_E390;
 
 const ADD_EXPLOSION_RVA: usize = 0x3C0_4930;
 const CLEAR_AREA_RVA: usize = 0x3E8_2F40;
@@ -62,27 +59,17 @@ const RADII: &[&str] = &["20 m", "40 m", "80 m", "150 m"];
 /// can clear invincibility or visibility on respawn or on a cutscene.
 const HOLD_EVERY: Duration = Duration::from_millis(400);
 
-/// How often the rainbow loop fits the next paint recipe. The title's own mod
-/// shop needs about this long between look changes before the car settles.
-const RAINBOW_EVERY: Duration = Duration::from_millis(2600);
+/// Steps in one full hue circle. The hold tick is 400 ms, so a full rainbow
+/// takes about 14 seconds.
+const RAINBOW_STEPS: usize = 36;
 
-/// The primary paint recipe tokens in a rainbow-ish order: the title's own
-/// `Paint:` mod options (recipe hashes), not colour indices.
-const RAINBOW_PAINTS: &[(&str, u32)] = &[
-    ("red", 0x6423_99F6),
-    ("desert red", 0x21F2_181C),
-    ("gold orange", 0x731C_4477),
-    ("race yellow", 0x11C1_FE8F),
-    ("slime green", 0xE52F_64D9),
-    ("steel blue", 0x6635_3FAB),
-    ("maui blue", 0x9458_637F),
-    ("dark blue", 0xAAEE_0F3C),
-    ("blue silver", 0xE864_738C),
-    ("off white", 0x9BC1_0D6C),
-    ("white", 0x3666_1F50),
-    ("lead grey", 0x2827_65CC),
-    ("pure black", 0x33AF_81DE),
-    ("black", 0xA59D_CC59),
+/// The material part id GTA VI stores the primary paint colour in.
+const PAINT_PART: u32 = 21;
+
+/// The hue zones, for the status line.
+const RAINBOW_NAMES: &[&str] = &[
+    "red", "orange", "yellow", "lime", "green", "spring", "cyan", "azure", "blue",
+    "violet", "magenta", "rose",
 ];
 
 #[derive(Debug, Clone, Copy)]
@@ -138,12 +125,12 @@ static REPORTED_RAINBOW: AtomicBool = AtomicBool::new(false);
 
 struct RainbowState {
     vehicle: [u64; 2],
-    index: usize,
-    next_at: Instant,
+    entity: usize,
+    step: usize,
 }
 
-/// Which car the rainbow loop is painting, how far through the palette it is,
-/// and when the next colour is due.
+/// Which car the rainbow loop is painting and how far around the hue circle
+/// it has got.
 static RAINBOW: Mutex<Option<RainbowState>> = Mutex::new(None);
 
 /// `VICTORY_EXTRAS_TEST=<seconds>`: runs heal, clear wanted, clear area and an
@@ -811,49 +798,174 @@ fn hold_vehicle_switches(image: usize) {
     }
 }
 
-/// While the rainbow switch is on, fits the next primary paint recipe every
-/// [`RAINBOW_EVERY`] to the car the player is driving. GTA VI has no colour
-/// setter, so the newest recipe in the paint slot is what resprays the car;
-/// the loop never removes the last one, so switching off leaves that colour.
+/// While the rainbow switch is on, writes the next hue into the car's primary
+/// paint material on every hold tick. GTA VI has no colour setter, so this uses
+/// the same colour record the game itself paints the car from: part 21 holds
+/// three floats (red, green, blue). Switching off leaves the last colour.
 fn hold_rainbow(image: usize) {
     if !menu::global().toggle("extras.vehicle.rainbow") {
-        if let Ok(mut state) = RAINBOW.lock() {
-            *state = None;
-        }
+        reset_rainbow();
         return;
     }
-    let Some(vehicle) = player_vehicle_guid(image) else {
-        if let Ok(mut state) = RAINBOW.lock() {
-            *state = None;
-        }
+    let Some(guid) = player_vehicle_guid(image) else {
+        reset_rainbow();
         return;
     };
     let Ok(mut slot) = RAINBOW.lock() else {
         return;
     };
-    let now = Instant::now();
-    if slot.as_ref().is_none_or(|state| state.vehicle != vehicle) {
+    if slot.as_ref().is_none_or(|state| state.vehicle != guid) {
+        let Some(entity) = crate::pedpool::player_vehicle_entity(image) else {
+            return;
+        };
         *slot = Some(RainbowState {
-            vehicle,
-            index: 0,
-            next_at: now,
+            vehicle: guid,
+            entity,
+            step: 0,
         });
     }
     let Some(state) = slot.as_mut() else {
         return;
     };
-    if now < state.next_at {
-        return;
-    }
-    let (name, token) = RAINBOW_PAINTS[state.index];
-    state.index = (state.index + 1) % RAINBOW_PAINTS.len();
-    // Move the due time before the native call: a slow recipe must not make
-    // the next 400 ms hold tick fit another colour straight away.
-    state.next_at = now + RAINBOW_EVERY;
+    let (red, green, blue) = rainbow_rgb(state.step, RAINBOW_STEPS);
+    let name = RAINBOW_NAMES[state.step * RAINBOW_NAMES.len() / RAINBOW_STEPS];
+    state.step = (state.step + 1) % RAINBOW_STEPS;
+    let entity = state.entity;
     drop(slot);
-    let mut args = [vehicle[0], vehicle[1], u64::from(token)];
-    invoke_slots(image, ADD_VEHICLE_RECIPE_RVA, &mut args, 0);
-    menu::set_readout("extras.vehicle.status", format!("rainbow: {name}"));
+    if set_vehicle_paint(entity, red, green, blue) {
+        menu::set_readout("extras.vehicle.status", format!("rainbow: {name}"));
+    } else {
+        // The pointer may be stale if the game replaced the car under the same
+        // reference; look it up afresh on the next tick instead of writing to
+        // an address that no longer holds the car.
+        reset_rainbow();
+        menu::set_readout(
+            "extras.vehicle.status",
+            "rainbow: this car's paint record was not found".to_owned(),
+        );
+    }
+}
+
+fn reset_rainbow() {
+    if let Ok(mut state) = RAINBOW.lock() {
+        *state = None;
+    }
+}
+
+/// A full-saturation colour for one step of the hue circle: red, yellow,
+/// green, cyan, blue, magenta and back to red.
+fn rainbow_rgb(step: usize, steps: usize) -> (f32, f32, f32) {
+    let hue = (step % steps) as f32 / steps as f32 * 6.0;
+    let x = 1.0 - (hue % 2.0 - 1.0).abs();
+    match hue as u32 {
+        0 => (1.0, x, 0.0),
+        1 => (x, 1.0, 0.0),
+        2 => (0.0, 1.0, x),
+        3 => (0.0, x, 1.0),
+        4 => (x, 0.0, 1.0),
+        _ => (1.0, 0.0, x),
+    }
+}
+
+fn read_u8(at: usize) -> Option<u8> {
+    let mut bytes = [0u8; 1];
+    crate::player::read_raw(at, &mut bytes).then_some(bytes[0])
+}
+
+fn read_u32(at: usize) -> Option<u32> {
+    let mut bytes = [0u8; 4];
+    crate::player::read_raw(at, &mut bytes).then(|| u32::from_le_bytes(bytes))
+}
+
+fn read_u64(at: usize) -> Option<u64> {
+    let mut bytes = [0u8; 8];
+    crate::player::read_raw(at, &mut bytes).then(|| u64::from_le_bytes(bytes))
+}
+
+fn read_f32(at: usize) -> Option<f32> {
+    let mut bytes = [0u8; 4];
+    crate::player::read_raw(at, &mut bytes).then(|| f32::from_le_bytes(bytes))
+}
+
+fn write_u8(at: usize, value: u8) -> bool {
+    crate::player::is_writable(at, 1) && crate::player::write_bytes(at, &[value])
+}
+
+/// Writes a colour into the car's primary paint material. Every pointer and
+/// the three old floats are checked first: when the layout is not the one this
+/// build uses, the function returns false without writing anything.
+fn set_vehicle_paint(vehicle: usize, red: f32, green: f32, blue: f32) -> bool {
+    if vehicle < 0x1_0000 || !crate::player::is_readable(vehicle, 0xA0) {
+        return false;
+    }
+    let Some(look) = read_u64(vehicle + 0x28).map(|at| at as usize) else {
+        return false;
+    };
+    if look < 0x1_0000 || !crate::player::is_readable(look, 0x30) {
+        return false;
+    }
+    let Some(flags) = read_u8(look + 0x2E) else {
+        return false;
+    };
+    if flags & 0x10 == 0 {
+        return false;
+    }
+    let Some(count) = read_u32(look + 0x1C) else {
+        return false;
+    };
+    let Some(list) = read_u64(look + 0x20).map(|at| at as usize) else {
+        return false;
+    };
+    if count == 0
+        || count > 256
+        || list < 0x1_0000
+        || !crate::player::is_readable(list, 8 * count as usize)
+    {
+        return false;
+    }
+    for slot in 0..count as usize {
+        let Some(part) = read_u64(list + slot * 8).map(|at| at as usize) else {
+            continue;
+        };
+        if part < 0x1_0000 || !crate::player::is_readable(part, 0x160) {
+            continue;
+        }
+        if read_u32(part + 0x10) != Some(PAINT_PART) {
+            continue;
+        }
+        let (Some(old_red), Some(old_green), Some(old_blue)) = (
+            read_f32(part + 0x150),
+            read_f32(part + 0x154),
+            read_f32(part + 0x158),
+        ) else {
+            continue;
+        };
+        if ![old_red, old_green, old_blue]
+            .iter()
+            .all(|value| value.is_finite() && *value >= -0.01 && *value <= 1.5)
+        {
+            continue;
+        }
+        if !crate::player::write_f32(part + 0x150, red)
+            || !crate::player::write_f32(part + 0x154, green)
+            || !crate::player::write_f32(part + 0x158, blue)
+        {
+            continue;
+        }
+        if read_u8(part + 0x18).is_some_and(|value| value & 2 == 0) {
+            if let Some(owner) = read_u64(part + 8).map(|at| at as usize)
+                && owner >= 0x1_0000
+                && let Some(owner_flags) = read_u8(owner + 0x17)
+            {
+                write_u8(owner + 0x17, owner_flags | 0x80);
+            }
+            if let Some(part_flags) = read_u8(part + 0x18) {
+                write_u8(part + 0x18, part_flags | 2);
+            }
+        }
+        return true;
+    }
+    false
 }
 
 fn set_vehicle_invincible(image: usize, vehicle: [u64; 2], on: bool) {
@@ -959,4 +1071,102 @@ pub fn describe(entry: &Entry) -> Option<&'static str> {
         Entry::Action("extras.chaos.teleport") => "Warp to the map waypoint",
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_rainbow_covers_the_whole_hue_circle() {
+        let mut seen = std::collections::HashSet::new();
+        for step in 0..RAINBOW_STEPS {
+            let (red, green, blue) = rainbow_rgb(step, RAINBOW_STEPS);
+            for value in [red, green, blue] {
+                assert!((0.0..=1.0).contains(&value), "step {step} has {value}");
+            }
+            let key = (red * 1000.0) as u32 * 1_000_000
+                + (green * 1000.0) as u32 * 1_000
+                + (blue * 1000.0) as u32;
+            assert!(seen.insert(key), "duplicate colour at step {step}");
+        }
+        assert_eq!(seen.len(), RAINBOW_STEPS);
+        assert_eq!(rainbow_rgb(0, RAINBOW_STEPS), (1.0, 0.0, 0.0));
+    }
+
+    /// A mock colour record proves the writer follows the real field layout:
+    /// a valid part 21 gets the new colour and the two dirty bits, and a wrong
+    /// part id is left alone.
+    #[cfg(windows)]
+    #[test]
+    fn a_mock_paint_record_gets_the_new_colour_and_dirty_bits() {
+        let mut vehicle = Box::new([0u8; 0xA0]);
+        let mut look = Box::new([0u8; 0x30]);
+        let mut list = Box::new([0u8; 8]);
+        let mut part = Box::new([0u8; 0x160]);
+        let mut owner = Box::new([0u8; 0x18]);
+
+        part[0x10..0x14].copy_from_slice(&PAINT_PART.to_le_bytes());
+        put_f32(&mut part[..], 0x150, 0.5);
+        put_f32(&mut part[..], 0x154, 0.5);
+        put_f32(&mut part[..], 0x158, 0.5);
+        put_u64(&mut part[..], 8, owner.as_mut_ptr() as u64);
+
+        put_u64(&mut list[..], 0, part.as_mut_ptr() as u64);
+        put_u32(&mut look[..], 0x1C, 1);
+        put_u64(&mut look[..], 0x20, list.as_mut_ptr() as u64);
+        look[0x2E] = 0x10;
+        put_u64(&mut vehicle[..], 0x28, look.as_mut_ptr() as u64);
+
+        assert!(set_vehicle_paint(
+            vehicle.as_mut_ptr() as usize,
+            1.0,
+            0.0,
+            0.0
+        ));
+        assert_eq!(read_f32(part.as_ptr() as usize + 0x150), Some(1.0));
+        assert_eq!(read_f32(part.as_ptr() as usize + 0x154), Some(0.0));
+        assert_eq!(read_f32(part.as_ptr() as usize + 0x158), Some(0.0));
+        assert_eq!(part[0x18] & 2, 2);
+        assert_eq!(owner[0x17] & 0x80, 0x80);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_wrong_paint_part_id_is_not_written() {
+        let mut vehicle = Box::new([0u8; 0xA0]);
+        let mut look = Box::new([0u8; 0x30]);
+        let mut list = Box::new([0u8; 8]);
+        let mut part = Box::new([0u8; 0x160]);
+
+        put_u32(&mut part[..], 0x10, PAINT_PART + 1);
+        put_f32(&mut part[..], 0x150, 0.5);
+        put_f32(&mut part[..], 0x154, 0.5);
+        put_f32(&mut part[..], 0x158, 0.5);
+        put_u64(&mut list[..], 0, part.as_mut_ptr() as u64);
+        put_u32(&mut look[..], 0x1C, 1);
+        put_u64(&mut look[..], 0x20, list.as_mut_ptr() as u64);
+        look[0x2E] = 0x10;
+        put_u64(&mut vehicle[..], 0x28, look.as_mut_ptr() as u64);
+
+        assert!(!set_vehicle_paint(
+            vehicle.as_mut_ptr() as usize,
+            1.0,
+            0.0,
+            0.0
+        ));
+        assert_eq!(read_f32(part.as_ptr() as usize + 0x150), Some(0.5));
+    }
+
+    fn put_u32(bytes: &mut [u8], at: usize, value: u32) {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_u64(bytes: &mut [u8], at: usize, value: u64) {
+        bytes[at..at + 8].copy_from_slice(&value.to_le_bytes());
+    }
+
+    fn put_f32(bytes: &mut [u8], at: usize, value: f32) {
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
 }

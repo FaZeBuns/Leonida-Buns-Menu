@@ -2679,6 +2679,36 @@ fn nearby_vehicle_hits(image: usize) -> Vec<VehicleHit> {
     hits
 }
 
+/// The raw vehicle pointer the player is sitting in. `player_vehicle_guid`
+/// proves the player is in a car; the nearest live vehicle is that car, because
+/// its origin is the player's own position. Reading the pool directly avoids
+/// allocating a script-guid slot for every traffic car.
+pub(crate) fn player_vehicle_entity(image: usize) -> Option<usize> {
+    player_vehicle_guid(image)?;
+    let ped = player_ped(image)?;
+    let origin = entity_world_pos_raw(image, ped)?;
+    let mut best: Option<(f32, usize)> = None;
+    for vehicle in live_pool_items(image, VEHICLE_POOL_RVA) {
+        if vehicle == ped {
+            continue;
+        }
+        let Some(pos) = entity_world_pos_raw(image, vehicle) else {
+            continue;
+        };
+        let dx = pos[0] - origin[0];
+        let dy = pos[1] - origin[1];
+        let dz = pos[2] - origin[2];
+        let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+        if distance.is_finite()
+            && distance <= 8.0
+            && best.is_none_or(|(nearest, _)| distance < nearest)
+        {
+            best = Some((distance, vehicle));
+        }
+    }
+    best.map(|(_, entity)| entity)
+}
+
 fn nearest_hit(image: usize, max_distance: f32) -> Option<VehicleHit> {
     nearby_vehicle_hits(image)
         .into_iter()
