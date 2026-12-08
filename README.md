@@ -104,8 +104,9 @@ On **Larp**, **F5** god mode (with the panel closed), **F6** no-clip and
 (F1-F4, F7, F9-F11) stays with Larp's native keyboard controls, including its
 **F10** settings tree. The Buns panel opens with **F8** or **LB + RB** (not
 F1, which stays Larp's); **F5** hands input back while the panel is open.
-No-clip is also on **Self → No-clip**. Larp's `controls.ini` still overrides
-any default row.
+No-clip is also on **Self → No-clip**, and god mode is on
+**Self → God mode**, the same switch as **F5**. Larp's `controls.ini` still
+overrides any default row.
 
 The menu's own pages are **Home**, **Self / Player**, **Vehicles**, **Hydra**,
 **Scan**, **Overlay**, **Visual / Panel**, **Render**, **Mods / Hooks**,
@@ -187,6 +188,15 @@ For how the launcher works and how releases are published, see
 **[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
+
+## What's new in 0.5.5.7
+
+- **God mode works from the menu.** Turning **God mode** on under **Self**
+  now arms the same invincibility the **F5** key does, instead of only
+  flipping a row that nothing read. **F5** and the menu row share one switch,
+  so the panel shows the real state whichever one was used, and a switch
+  flipped on before the player body exists takes effect as soon as it does.
+- **Version 0.5.5.7** in the panel and launcher footer.
 
 ## What's new in 0.5.5.6
 

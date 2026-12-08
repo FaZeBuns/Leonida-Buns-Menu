@@ -1988,6 +1988,9 @@ const KEY_BIT_SHIFT: u32 = 1 << 5;
 static NOCLIP_KEYS: AtomicU32 = AtomicU32::new(0);
 /// Queued F5 god-mode toggle for the script thread.
 static PENDING_GOD_TOGGLE: AtomicBool = AtomicBool::new(false);
+/// Set while god mode is switched on but there is no body to put it on, so
+/// the "no player ped yet" note is not repeated every script tick.
+static GOD_WAITING: AtomicBool = AtomicBool::new(false);
 /// Queued F12 waypoint teleport for the script thread.
 static PENDING_WAYPOINT_TP: AtomicBool = AtomicBool::new(false);
 
@@ -2097,14 +2100,25 @@ pub fn script_player_tick(image: usize) {
         NOCLIP.store(menu_noclip, Ordering::Release);
     }
 
-    // F5: God Mode toggle on the script thread.
+    // F5: God Mode toggle on the script thread. F5 writes the same menu
+    // switch the Self page flips, so whichever one was used the panel shows
+    // the real state and the sync below hands it to the title exactly once.
     if PENDING_GOD_TOGGLE.swap(false, Ordering::AcqRel) {
-        let on = !GOD.load(Ordering::SeqCst);
+        let on = !crate::menu::toggle("player.god");
+        crate::menu::global().set_toggle("player.god", on);
+    }
+
+    // God mode is a menu switch too: Self > God mode reaches it without F5.
+    // A body that does not exist yet is retried every script tick, so a
+    // switch flipped on at spawn takes effect as soon as the ped does.
+    let menu_god = crate::menu::toggle("player.god");
+    if let Some(on) = god_native_change(menu_god, GOD.load(Ordering::Acquire)) {
         if set_invincible(image, on) {
-            GOD.store(on, Ordering::SeqCst);
+            GOD_WAITING.store(false, Ordering::Release);
+            GOD.store(on, Ordering::Release);
             notify(format!("GOD: {}", if on { "on" } else { "off" }));
-        } else {
-            notify("GOD: no player ped yet");
+        } else if on && !GOD_WAITING.swap(true, Ordering::AcqRel) {
+            notify("GOD: no player ped yet; it switches on when the body appears");
         }
     }
 
@@ -2321,6 +2335,13 @@ pub fn model_valid_key(image: usize, key: u64) -> bool {
     }
     let mut args = [key];
     (invoke_slots(image, IS_MODEL_VALID_RVA, &mut args, 1)[0] & 0xFF) != 0
+}
+
+/// Whether the invincibility native still needs a call: on when the menu
+/// switch and the state last handed to the title disagree. One function for
+/// both F5 and Self > God mode keeps the two paths identical.
+fn god_native_change(menu_god: bool, applied: bool) -> Option<bool> {
+    (menu_god != applied).then_some(menu_god)
 }
 
 fn set_invincible(image: usize, on: bool) -> bool {
@@ -3795,7 +3816,8 @@ pub fn hotkeys() {
             }
             // While the menu is open F5 belongs to the panel: it toggles
             // whether the menu keeps the mouse and input or hands them back.
-            // On every build, Larp included, F5 is god mode once it closes.
+            // On every build, Larp included, F5 is god mode once it closes,
+            // and it writes the same switch as Self > God mode.
             if f5 && !f5_was && !crate::menu::visible() {
                 PENDING_GOD_TOGGLE.store(true, Ordering::Release);
             }
@@ -4188,6 +4210,21 @@ pub fn auto() {
         }
         say("pedpool: gave up after 12 minutes without both structures".to_owned());
     });
+}
+
+#[cfg(test)]
+mod god_tests {
+    use super::*;
+
+    #[test]
+    fn the_menu_switch_and_f5_share_one_native_call() {
+        // Both paths end here: a switch that differs from the state the title
+        // was given is applied, and one that matches is left alone.
+        assert_eq!(god_native_change(true, false), Some(true));
+        assert_eq!(god_native_change(false, true), Some(false));
+        assert_eq!(god_native_change(true, true), None);
+        assert_eq!(god_native_change(false, false), None);
+    }
 }
 
 #[cfg(test)]

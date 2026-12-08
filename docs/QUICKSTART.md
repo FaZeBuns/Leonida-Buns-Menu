@@ -76,8 +76,9 @@ After the first setup, double-click **`Run-Leonida-Buns-Menu.cmd`**.
 
 - **F1** or **F8** opens the menu.
 - **Arrow keys** move; **Enter** activates; **Esc** or **Backspace** goes back.
-- **F5** god mode, **F6** no-clip, **F12** waypoint teleport, **F4** bring
-  nearby vehicle, **F7** FPS overlay, **F9** scan, **F10** health probe.
+- **F5** god mode (also **Self → God mode** in the menu), **F6** no-clip,
+  **F12** waypoint teleport, **F4** bring nearby vehicle, **F7** FPS overlay,
+  **F9** scan, **F10** health probe.
 
 More detail: [MENU.md](MENU.md).
 

@@ -75,7 +75,8 @@ On **Larp**, **F5** (god, panel closed), **F6** (no-clip) and **F12**
 (F1-F4, F7, F9-F11) stays with Larp's built-in keyboard input and its own F10
 settings tree. F8 and LB + RB open the Buns panel (F1 stays Larp's), and F5
 hands input back while the panel is open. No-clip is also on
-**Self → No-clip**.
+**Self → No-clip**, and god mode is on **Self → God mode**, the same
+switch as **F5**.
 
 ## Pages
 
