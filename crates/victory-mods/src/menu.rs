@@ -19,7 +19,7 @@ use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
 /// stays `0.4.8`; the panel and the launcher show the release number instead.
-pub const VERSION: &str = "0.5.5.8";
+pub const VERSION: &str = "0.5.5.9";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -169,6 +169,9 @@ pub struct Menu {
     pub stack: Vec<usize>,
     /// Index of the item under the cursor, over the current page's entries.
     pub cursor: usize,
+    /// First entry drawn when the page is taller than the panel. The renderer
+    /// moves this just enough to keep the cursor in view.
+    pub scroll: usize,
     /// Whether the panel is drawn and the keys are taken.
     pub open: bool,
     toggles: BTreeMap<&'static str, bool>,
@@ -199,6 +202,7 @@ impl Menu {
             pages: Vec::new(),
             stack: vec![0],
             cursor: 0,
+            scroll: 0,
             open: false,
             toggles: BTreeMap::new(),
             choices: BTreeMap::new(),
@@ -1233,17 +1237,44 @@ impl Menu {
     /// the build and the frame rate, and one line about the item under the
     /// cursor.
     pub fn lines(&self) -> Vec<Line> {
+        let total = self.current().map_or(0, |p| p.entries.len());
+        self.lines_window(0, total)
+    }
+
+    /// The first entry and how many entries to draw, keeping the cursor in a
+    /// window of at most `max_entries` rows. The window only moves when the
+    /// cursor leaves it, so walking down a long page advances one row at a
+    /// time and walking back up does not re-centre the list.
+    fn window(&mut self, max_entries: usize) -> (usize, usize) {
+        let total = self.current().map_or(0, |p| p.entries.len());
+        if total == 0 {
+            self.scroll = 0;
+            return (0, 0);
+        }
+        let max = max_entries.max(1).min(total);
+        if self.cursor < self.scroll {
+            self.scroll = self.cursor;
+        } else if self.cursor >= self.scroll.saturating_add(max) {
+            self.scroll = self.cursor + 1 - max;
+        }
+        self.scroll = self.scroll.min(total - max);
+        (self.scroll, max)
+    }
+
+    /// The panel lines for one window of the current page: the breadcrumb, the
+    /// visible entries, the footer, and the hint for the item under the cursor.
+    fn lines_window(&self, first: usize, count: usize) -> Vec<Line> {
         let mut out = Vec::new();
         let page = self.current();
         let total = page.map_or(0, |p| p.entries.len());
-        let count = if total == 0 {
+        let count_text = if total == 0 {
             "0/0".to_owned()
         } else {
             format!("{}/{}", (self.cursor + 1).min(total), total)
         };
-        out.push(Line::both(self.path(), count, Kind::Header));
+        out.push(Line::both(self.path(), count_text, Kind::Header));
         if let Some(page) = page {
-            for (i, entry) in page.entries.iter().enumerate() {
+            for (i, entry) in page.entries.iter().enumerate().skip(first).take(count) {
                 let selected = i == self.cursor;
                 let kind = if selected { Kind::Selected } else { Kind::Item };
                 let line = match entry {
@@ -2425,6 +2456,21 @@ pub fn lines() -> Vec<Line> {
     out
 }
 
+/// The panel lines for a panel that can show `max_entries` rows. The menu
+/// scrolls just enough to keep the cursor in view; the returned range is the
+/// first entry drawn and how many entries are in the window, so a click can be
+/// mapped back to the page's own index.
+pub fn scrolled_lines(max_entries: usize) -> (Vec<Line>, usize, usize) {
+    let mut menu = global();
+    let (first, count) = menu.window(max_entries);
+    let mut out = menu.lines_window(first, count);
+    drop(menu);
+    if let Some(status) = crate::pedpool::status() {
+        out.push(Line::left(status, Kind::Note));
+    }
+    (out, first, count)
+}
+
 /// Whether the panel is being shown.
 pub fn visible() -> bool {
     global().open
@@ -2921,6 +2967,47 @@ choice size=gone
         assert_eq!(lines[lines.len() - 2].kind, Kind::Footer);
         assert_eq!(lines[lines.len() - 2].right, "60.0 fps");
         assert_eq!(lines.last().unwrap().kind, Kind::Note);
+    }
+
+    #[test]
+    fn a_long_page_scrolls_to_keep_the_cursor_in_view() {
+        let mut page = Page::new("Long");
+        for i in 0..20 {
+            let name: &'static str = Box::leak(format!("item.{i}").into_boxed_str());
+            page.entries.push(Entry::Toggle(name));
+        }
+        let mut m = Menu::new();
+        m.add_page(page);
+
+        assert_eq!(m.window(5), (0, 5));
+        m.cursor = 4;
+        assert_eq!(m.window(5), (0, 5), "the last visible row does not scroll");
+        m.cursor = 5;
+        assert_eq!(
+            m.window(5),
+            (1, 5),
+            "one past the window follows the cursor"
+        );
+        m.cursor = 9;
+        assert_eq!(m.window(5), (5, 5));
+        m.cursor = 7;
+        assert_eq!(
+            m.window(5),
+            (5, 5),
+            "moving inside the window leaves it alone"
+        );
+        m.cursor = 5;
+        assert_eq!(m.window(5), (5, 5), "the top row of the window stays");
+        m.cursor = 4;
+        assert_eq!(m.window(5), (4, 5), "moving above the window scrolls up");
+        m.cursor = 19;
+        assert_eq!(m.window(5), (15, 5));
+
+        let lines = m.lines();
+        assert_eq!(lines[0].kind, Kind::Header);
+        assert_eq!(lines[0].right, "20/20");
+        assert_eq!(lines[1 + 19].kind, Kind::Selected);
+        assert_eq!(lines.len(), 1 + 20 + 2, "header, entries, footer, hint");
     }
 
     #[test]

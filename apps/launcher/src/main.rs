@@ -14,7 +14,7 @@ use app::LauncherApp;
 use paths::Paths;
 
 /// The build number a person reads; the runtime's menu shows the same one.
-pub const VERSION: &str = "0.5.5.8";
+pub const VERSION: &str = "0.5.5.9";
 
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {

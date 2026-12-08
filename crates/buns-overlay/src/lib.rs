@@ -1159,13 +1159,12 @@ struct Plan {
     factor: f32,
     layout: Layout,
     lines: Vec<Line>,
+    /// The first page entry in the window and how many entries it holds.
+    first: usize,
+    count: usize,
 }
 
 fn plan() -> Option<Plan> {
-    let lines = victory_mods::menu::lines();
-    if lines.is_empty() {
-        return None;
-    }
     let game = game_window();
     let mut cw = unsafe { GetSystemMetrics(0) };
     let mut ch = unsafe { GetSystemMetrics(1) };
@@ -1189,6 +1188,10 @@ fn plan() -> Option<Plan> {
     let unit = base * scale_factor();
     let width_factor = victory_mods::menu::width_factor().clamp(0.5, 2.0);
     let w = ((PANEL_UNITS * unit * width_factor).round().max(64.0) as i32).min(cw.max(64));
+    let (lines, first, count) = art::fitted_lines(w as u32, ch as u32, unit);
+    if lines.is_empty() {
+        return None;
+    }
     let layout = art::layout(w as u32, ch as u32, &lines, unit);
     let h = layout.panel_h.max(1).min((ch - 24).max(1));
     let (saved_x, saved_y) = with_pointer(|pointer| pointer.origin);
@@ -1220,6 +1223,8 @@ fn plan() -> Option<Plan> {
         factor,
         layout,
         lines,
+        first,
+        count,
     })
 }
 
@@ -1246,7 +1251,8 @@ fn entry_at(plan: &Plan, y: i32) -> Option<usize> {
     }
     let rows = art::wrap(&plan.lines, lay.columns);
     let row = ((y - lay.text_top) / lay.line_h.max(1)) as usize;
-    rows.get(row).and_then(|row| row.line.checked_sub(1))
+    let local = rows.get(row)?.line.checked_sub(1)?;
+    (local < plan.count).then_some(plan.first + local)
 }
 
 /// The banner's GIF frame for now, the way the GPU panel picks it.
@@ -1711,6 +1717,9 @@ mod harness {
         let w = 756;
         let layout = art::layout(w as u32, 1080, &lines, unit);
         let h = layout.panel_h;
+        let count = victory_mods::menu::global()
+            .current()
+            .map_or(0, |page| page.entries.len());
         let origin = POINT { x: 60, y: 60 };
         Plan {
             x: origin.x + pointer.origin.0,
@@ -1724,6 +1733,8 @@ mod harness {
             factor: 1.0,
             layout,
             lines,
+            first: 0,
+            count,
         }
     }
 

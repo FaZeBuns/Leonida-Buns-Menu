@@ -727,10 +727,6 @@ impl ModPanel {
             victory_mods::menu::key(Key::Esc);
             victory_mods::menu::autosave();
         }
-        let lines = victory_mods::menu::lines();
-        if lines.is_empty() {
-            return;
-        }
         // The panel's base size on the same output: 378 units wide at a
         // 540-line screen, times the menu's own
         // "Menu scale" switch (0.25x to 3x). At 1080p and 1x that is 756 px
@@ -749,8 +745,11 @@ impl ModPanel {
         };
         let unit = base * factor;
         let width_factor = victory_mods::menu::width_factor().clamp(0.5, 2.0);
-        let panel_w =
-            ((378.0 * unit * width_factor).round().max(64.0) as u32).min(width.max(64));
+        let panel_w = ((378.0 * unit * width_factor).round().max(64.0) as u32).min(width.max(64));
+        let (lines, first_entry, entry_count) = modart::fitted_lines(panel_w, height, unit);
+        if lines.is_empty() {
+            return;
+        }
         let lay = modart::layout(panel_w, height, &lines, unit);
         let panel_h = (lay.panel_h as u32)
             .max(1)
@@ -800,7 +799,8 @@ impl ModPanel {
                 return None;
             }
             let row = ((cy - lay.text_top) / lay.line_h.max(1)) as usize;
-            rows.get(row).and_then(|row| row.line.checked_sub(1))
+            let local = rows.get(row)?.line.checked_sub(1)?;
+            (local < entry_count).then_some(first_entry + local)
         };
         if let Some((_, cy)) = take_click() {
             if let Some(entry) = entry_at(cy) {

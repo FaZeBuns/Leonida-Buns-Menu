@@ -485,6 +485,33 @@ pub fn layout(width: u32, height: u32, lines: &[Line], unit: f32) -> Layout {
     }
 }
 
+/// The menu lines a panel of this height can draw without cutting a row off.
+///
+/// The panel is allowed to be at most `height - 24` pixels tall (the same cap
+/// both renderers already applied). The menu keeps the cursor inside the
+/// visible window, so moving onto a row near the bottom scrolls the list down
+/// instead of hiding it below the panel edge.
+///
+/// Returns the lines, the first page entry drawn, and how many entries are in
+/// the window. Click and hover mapping adds the first index back.
+pub fn fitted_lines(panel_w: u32, height: u32, unit: f32) -> (Vec<Line>, usize, usize) {
+    let all = crate::menu::lines();
+    let max_height = (height as i32).saturating_sub(24).max(1);
+    let probe = layout(panel_w, height, &all, unit);
+    let available = (max_height - probe.text_top - probe.pad / 2) / probe.line_h.max(1);
+    // The breadcrumb, footer, two-row hint and status line are not page
+    // entries. Leave room for them before deciding how many entries fit.
+    let mut max_entries = (available.max(1) as usize).saturating_sub(5).max(1);
+    loop {
+        let (lines, first, count) = crate::menu::scrolled_lines(max_entries);
+        let lay = layout(panel_w, height, &lines, unit);
+        if lay.panel_h <= max_height || max_entries <= 1 {
+            return (lines, first, count);
+        }
+        max_entries -= 1;
+    }
+}
+
 pub fn rasterise(width: u32, height: u32, lines: &[Line], unit: f32) -> Vec<u8> {
     rasterise_with(width, height, lines, unit, true)
 }

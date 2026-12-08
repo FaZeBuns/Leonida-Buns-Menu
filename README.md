@@ -189,6 +189,14 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.9
+
+- **Long pages scroll with the cursor.** When a page has more rows than the
+  panel can show, moving onto a row near the bottom scrolls the list down and
+  moving back up scrolls it up, so the selected option is never cut off at the
+  panel edge. The breadcrumb, footer and hint stay in place.
+- **Version 0.5.5.9** in the panel and launcher footer.
+
 ## What's new in 0.5.5.8
 
 - **The build menu shows how old each build is.** Every row now ends with the
