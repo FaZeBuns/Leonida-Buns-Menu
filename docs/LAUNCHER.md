@@ -92,16 +92,16 @@ address instead of `no breadcrumbs`.
 LARP itself is rebuilt from `larpcity/larp` `cb5d7f63` (the `v1.2.5` release)
 and packaged with the official `v1.2.5` Windows NVIDIA runtime. LarpCity still
 labels v1.2.5 a pre-release while v1.2.4 stays "Latest" until they promote it;
-v1.2.5 is the same source as the soaked v1.2.5-rc.1. An install of
-an older package is replaced automatically when 0.5.5.6 is installed. The
-player's `options.ini`, `controls.ini`, `cache` and `data` are kept. v1.2.5
-reuses the v1.2.4 shader and pipeline cache, so an install that already has
-that cache only re-checks the pipelines on first start (about a minute on the
-maintainers' RTX 3070 Ti). A fresh install, or one still on 0.5.5.4 or older,
-has no v1.2.4 cache and rebuilds it once: about 7.5 minutes on an RTX 3070 Ti,
-and potentially 30–60 minutes on slower CPUs. Later starts use the cache. v1.2.5 also prints the NVIDIA shader heap
-size at the top of `play.log`, so the 512 MiB default is visible in Larp's own
-log as well as in **LARP FIX**.
+v1.2.5 is the same source as the soaked v1.2.5-rc.1. An older package is
+replaced automatically when 0.5.5.6 is installed. The player's `options.ini`,
+`controls.ini`, `cache` and `data` are kept. v1.2.5 reuses the v1.2.4 shader
+and pipeline cache, so an install that already has that cache only re-checks
+the pipelines on first start (about a minute on the maintainers' RTX 3070 Ti).
+A fresh install, or one still on 0.5.5.4 or older, has no v1.2.4 cache and
+rebuilds it once: about 7.5 minutes on an RTX 3070 Ti, and potentially 30–60
+minutes on slower CPUs. Later starts use the cache. v1.2.5 also prints the
+NVIDIA shader heap size at the top of `play.log`, so the 512 MiB default is
+visible in Larp's own log as well as in **LARP FIX**.
 
 ### Save library
 

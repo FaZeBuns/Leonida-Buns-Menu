@@ -230,6 +230,40 @@ For how the launcher works and how releases are published, see
   The Buns menu keys and the panel chord are unchanged.
 - **Version 0.5.5.6** in the panel and launcher footer.
 
+## What's new in 0.5.5.5
+
+- **LARP is rebuilt on LarpCity v1.2.4.** The upstream project moved to
+  `larpcity/larp`; the pinned source is `00af3db` (the v1.2.4 release) and the
+  runtime package is `larp-v1.2.4-windows-FULL.zip`, so the exe and its
+  compiled replacement shaders match. v1.2.4 carries 47 reviewed fixes on top
+  of v1.2.3, including the progressive host-memory leak fix, the 30-second
+  stall/watchdog work, the drawn-pipeline OOM guard, the hook/abort crash log,
+  the first-frame atom-table hang fix and the save-migration fix. The Buns
+  menu, its F8 panel and the shared keyboard table are unchanged.
+- **The first start after 0.5.5.5 is slow, once.** LarpCity v1.2.4 changed its
+  shader cache, so LARP rebuilds the whole cache on the first launch. The
+  maintainers measured about 7.5 minutes on an RTX 3070 Ti and warn it can
+  take 30–60 minutes on slower CPUs; the game looks busy until it finishes.
+  Later starts are normal.
+- **Why LARP was closing mid-game.** Larp's own `crashes.log` recorded
+  `DXGI_ERROR_DEVICE_REMOVED` (`0x887A0005`), and `larp.exe nv-profile` reported
+  the NVIDIA shader heap still at the driver's **512 MiB** default. Larp's
+  troubleshooting guide names that as the almost-always cause of device
+  removals a few minutes into play; it fills once the ray-tracing and compute
+  pipelines load. It is a driver setting, not a save or menu bug.
+- **LARP FIX in the launcher.** Selecting **LARP** now shows a **LARP FIX**
+  button in the dock. It reads the shader heap and the last `crashes.log`
+  entry, then offers the one-click **FIX: SET SHADER HEAP TO 2048 MiB** — Larp's
+  own `nv-profile` command, run elevated after the normal Windows UAC prompt.
+  Restart LARP afterwards; the driver applies the new heap at process start.
+  The panel also opens the crash log and the Larp folder, so a future close is
+  visible instead of silent.
+- **Crash breadcrumbs are on for LARP.** The launcher sets
+  `LARP_D3D12_DRED=1`, so a device removal now records the command and faulting
+  address in `crashes.log` instead of `no breadcrumbs`. It does not change
+  rendering.
+- **Version 0.5.5.5** in the panel and launcher footer.
+
 ## What's new in 0.5.5.4
 
 - **Every build shares one save.** Hydra, NVIDIA, Drumroll, Darner and Larp now
