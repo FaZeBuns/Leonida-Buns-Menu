@@ -189,6 +189,17 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.10
+
+- **Rainbow paint.** **Vehicles → Rainbow paint** keeps respraying the car you
+  are driving: every 2.6 seconds it fits the next primary paint recipe from the
+  title's own catalogue, looping through red, orange, yellow, green, blues,
+  white, grey and black. The switch stays on when you close the menu and keeps
+  going until you turn it off; the last colour stays on the car. GTA VI has no
+  colour-index setter, so this adds the game's own vehicle recipe tokens, the
+  same way the working PS5 menus do it.
+- **Version 0.5.5.10** in the panel and launcher footer.
+
 ## What's new in 0.5.5.9
 
 - **Long pages scroll with the cursor.** When a page has more rows than the

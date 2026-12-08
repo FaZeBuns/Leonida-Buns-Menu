@@ -19,7 +19,7 @@ use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
 /// stays `0.4.8`; the panel and the launcher show the release number instead.
-pub const VERSION: &str = "0.5.5.9";
+pub const VERSION: &str = "0.5.5.10";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -1513,6 +1513,7 @@ fn label(entry: &Entry) -> String {
         "extras.vehicle.flip" => "Flip upright".to_owned(),
         "extras.vehicle.invincible" => "Invincible vehicle".to_owned(),
         "extras.vehicle.tyres" => "Bulletproof tyres".to_owned(),
+        "extras.vehicle.rainbow" => "Rainbow paint".to_owned(),
         "extras.vehicle.doors" => "Close all doors".to_owned(),
         "extras.vehicle.windows" => "Remove windows".to_owned(),
         "extras.world.status" => "Result".to_owned(),

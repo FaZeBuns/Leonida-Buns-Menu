@@ -43,6 +43,9 @@ const SET_VEHICLE_ON_GROUND_RVA: usize = 0x4A9_4020;
 const SET_VEHICLE_TYRES_CAN_BURST_RVA: usize = 0x4A9_4D40;
 const SET_VEHICLE_DOORS_SHUT_RVA: usize = 0x4A9_3040;
 const REMOVE_VEHICLE_WINDOW_RVA: usize = 0x4A8_D2D0;
+/// `ADD_VEHICLE_RECIPE(Vehicle, Hash)`: fits one paint/mod recipe token. GTA VI
+/// has no vehicle-colour setter; a paint is a recipe the car's mod list holds.
+const ADD_VEHICLE_RECIPE_RVA: usize = 0x4A7_E390;
 
 const ADD_EXPLOSION_RVA: usize = 0x3C0_4930;
 const CLEAR_AREA_RVA: usize = 0x3E8_2F40;
@@ -58,6 +61,29 @@ const RADII: &[&str] = &["20 m", "40 m", "80 m", "150 m"];
 /// How often the held switches are re-asserted on the script thread. The game
 /// can clear invincibility or visibility on respawn or on a cutscene.
 const HOLD_EVERY: Duration = Duration::from_millis(400);
+
+/// How often the rainbow loop fits the next paint recipe. The title's own mod
+/// shop needs about this long between look changes before the car settles.
+const RAINBOW_EVERY: Duration = Duration::from_millis(2600);
+
+/// The primary paint recipe tokens in a rainbow-ish order: the title's own
+/// `Paint:` mod options (recipe hashes), not colour indices.
+const RAINBOW_PAINTS: &[(&str, u32)] = &[
+    ("red", 0x6423_99F6),
+    ("desert red", 0x21F2_181C),
+    ("gold orange", 0x731C_4477),
+    ("race yellow", 0x11C1_FE8F),
+    ("slime green", 0xE52F_64D9),
+    ("steel blue", 0x6635_3FAB),
+    ("maui blue", 0x9458_637F),
+    ("dark blue", 0xAAEE_0F3C),
+    ("blue silver", 0xE864_738C),
+    ("off white", 0x9BC1_0D6C),
+    ("white", 0x3666_1F50),
+    ("lead grey", 0x2827_65CC),
+    ("pure black", 0x33AF_81DE),
+    ("black", 0xA59D_CC59),
+];
 
 #[derive(Debug, Clone, Copy)]
 enum Request {
@@ -108,6 +134,17 @@ static VEHICLE_APPLIED: Mutex<Option<([u64; 2], bool, bool)>> = Mutex::new(None)
 static TEST_VEHICLE: Mutex<Option<[u64; 2]>> = Mutex::new(None);
 static REPORTED_VEHICLE_INVINCIBLE: AtomicBool = AtomicBool::new(false);
 static REPORTED_VEHICLE_TYRES: AtomicBool = AtomicBool::new(false);
+static REPORTED_RAINBOW: AtomicBool = AtomicBool::new(false);
+
+struct RainbowState {
+    vehicle: [u64; 2],
+    index: usize,
+    next_at: Instant,
+}
+
+/// Which car the rainbow loop is painting, how far through the palette it is,
+/// and when the next colour is due.
+static RAINBOW: Mutex<Option<RainbowState>> = Mutex::new(None);
 
 /// `VICTORY_EXTRAS_TEST=<seconds>`: runs heal, clear wanted, clear area and an
 /// air strike unattended, a few seconds apart, and logs each readback.
@@ -136,6 +173,7 @@ pub fn install(menu: &mut menu::Menu) {
         Entry::Action("extras.vehicle.flip"),
         Entry::Toggle("extras.vehicle.invincible"),
         Entry::Toggle("extras.vehicle.tyres"),
+        Entry::Toggle("extras.vehicle.rainbow"),
         Entry::Action("extras.vehicle.doors"),
         Entry::Action("extras.vehicle.windows"),
     ];
@@ -274,6 +312,17 @@ pub fn tick() {
                     "bulletproof tyres on — held for the car you drive"
                 } else {
                     "bulletproof tyres off"
+                },
+            );
+        }
+        let rainbow = menu.toggle("extras.vehicle.rainbow");
+        if rainbow != REPORTED_RAINBOW.swap(rainbow, Ordering::AcqRel) {
+            menu.set_readout(
+                "extras.vehicle.status",
+                if rainbow {
+                    "rainbow paint on — the car changes colour every 2.6 s"
+                } else {
+                    "rainbow paint off — colour stays where it is"
                 },
             );
         }
@@ -703,6 +752,7 @@ fn hold_switches(image: usize) {
     }
 
     hold_vehicle_switches(image);
+    hold_rainbow(image);
 }
 
 /// Applies the two held vehicle switches to the car the player is driving and,
@@ -759,6 +809,51 @@ fn hold_vehicle_switches(image: usize) {
         }
         *applied = Some((vehicle, invincible, tyres));
     }
+}
+
+/// While the rainbow switch is on, fits the next primary paint recipe every
+/// [`RAINBOW_EVERY`] to the car the player is driving. GTA VI has no colour
+/// setter, so the newest recipe in the paint slot is what resprays the car;
+/// the loop never removes the last one, so switching off leaves that colour.
+fn hold_rainbow(image: usize) {
+    if !menu::global().toggle("extras.vehicle.rainbow") {
+        if let Ok(mut state) = RAINBOW.lock() {
+            *state = None;
+        }
+        return;
+    }
+    let Some(vehicle) = player_vehicle_guid(image) else {
+        if let Ok(mut state) = RAINBOW.lock() {
+            *state = None;
+        }
+        return;
+    };
+    let Ok(mut slot) = RAINBOW.lock() else {
+        return;
+    };
+    let now = Instant::now();
+    if slot.as_ref().is_none_or(|state| state.vehicle != vehicle) {
+        *slot = Some(RainbowState {
+            vehicle,
+            index: 0,
+            next_at: now,
+        });
+    }
+    let Some(state) = slot.as_mut() else {
+        return;
+    };
+    if now < state.next_at {
+        return;
+    }
+    let (name, token) = RAINBOW_PAINTS[state.index];
+    state.index = (state.index + 1) % RAINBOW_PAINTS.len();
+    // Move the due time before the native call: a slow recipe must not make
+    // the next 400 ms hold tick fit another colour straight away.
+    state.next_at = now + RAINBOW_EVERY;
+    drop(slot);
+    let mut args = [vehicle[0], vehicle[1], u64::from(token)];
+    invoke_slots(image, ADD_VEHICLE_RECIPE_RVA, &mut args, 0);
+    menu::set_readout("extras.vehicle.status", format!("rainbow: {name}"));
 }
 
 fn set_vehicle_invincible(image: usize, vehicle: [u64; 2], on: bool) {
@@ -836,6 +931,9 @@ pub fn describe(entry: &Entry) -> Option<&'static str> {
         Entry::Action("extras.vehicle.flip") => "Puts the vehicle back on its wheels",
         Entry::Toggle("extras.vehicle.invincible") => "The vehicle you are in takes no damage",
         Entry::Toggle("extras.vehicle.tyres") => "Tyres can no longer burst",
+        Entry::Toggle("extras.vehicle.rainbow") => {
+            "Resprays the car you drive in a looping rainbow of paint colours"
+        }
         Entry::Action("extras.vehicle.doors") => "Shuts every door of the vehicle you are in",
         Entry::Action("extras.vehicle.windows") => {
             "Knocks the windows out of the vehicle you are in"

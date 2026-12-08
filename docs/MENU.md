@@ -86,7 +86,7 @@ switch as **F5**.
 | **Self** | First Person, player and scan submenus |
 | **Wardrobe** | Naked/strip toggle, outfit presets, model changer and ped spawner |
 | **Weapons** | Loadouts, refill, fill clip, infinite clip and remove ammo |
-| **Vehicles** | Boost, flip upright, invincible, bulletproof tyres, close doors, remove windows, nearest vehicle, class groups, summon, repair/wash and enter actions |
+| **Vehicles** | Boost, flip upright, invincible, bulletproof tyres, rainbow paint, close doors, remove windows, nearest vehicle, class groups, summon, repair/wash and enter actions |
 | **World** | Slow motion (with hold), clear area, explosion ahead, and a link to Weather |
 | **Hydra** | Hydra Visual / Output / Input / Performance / Debug settings, linked live, plus Low-end / Mid-tier / High-end PC presets |
 | **Player** | Heal, keep health full, clear/never wanted, invisible, fast run, plus the address/position readouts, mark/teleport/lift, hold, fly, no-clip speed, health and god mode |
@@ -151,6 +151,10 @@ the factory expects.
   nearest** to run the world lookup; opening the panel or a catalog page itself
   never calls into the world. The shared actions are Bring nearest, Repair &
   wash, Enter nearest and Refresh nearest.
+- **Rainbow paint** keeps respraying the car you are driving: every 2.6 seconds
+  it fits the next primary paint recipe from the title's own catalogue and
+  loops through the palette. Turn the switch off and the last colour stays.
+  This uses GTA VI's recipe tokens because the build has no colour setter.
 - **Cars**, **Utility & work**, **Two wheels & tracks**, **Air & sea**, and
   **Emergency & service** group the classes. Each class page has a model choice,
   a Summon action and a Spawn action.
