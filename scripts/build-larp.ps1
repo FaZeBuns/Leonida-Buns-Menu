@@ -27,11 +27,11 @@ New-Item -ItemType Directory -Force $Work | Out-Null
 
 # Pinned to the revision tested with the Buns menu. Update deliberately.
 $repo = "larpcity/larp"
-$commit = "00af3db58c7dd218888584cac1f94c7232286f49"
+$commit = "cb5d7f63daea6511946979887c7ffceb70fa6669"
 # The official package that supplies the shader replacements, DLSS/FSR and
 # D3D12 support beside our patched exe. This is larp's current Windows NVIDIA release.
-$officialVersion = "v1.2.4"
-$officialAsset = "larp-v1.2.4-windows-FULL.zip"
+$officialVersion = "v1.2.5"
+$officialAsset = "larp-v1.2.5-windows-FULL.zip"
 
 function Write-Text([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
@@ -144,8 +144,12 @@ Menu version: $menuVersion
 Larp source:  https://github.com/$repo @ $commit
 Official runtime package: $officialVersion ($officialAsset)
 
-The first start after this update rebuilds Larp's shader cache once; on a slow
-CPU that can take 30-60 minutes, and the game looks busy until it finishes.
+An install that already has the v1.2.4 shader cache only re-checks Larp's
+pipelines on first start; v1.2.5 reuses that cache, so it takes about a minute.
+A fresh install, or one older than v1.2.4, rebuilds the cache once instead:
+30-60 minutes on a slow CPU.
+BUILD.txt and the shader hashes in this folder describe LarpCity's official
+package; bin/larp.exe here is the Buns-menu rebuild, so its hash differs.
 
 The Buns panel opens with F8 (LB + RB on a pad); F1 stays Larp's. F5, F6 and F12 are the
 shared world hotkeys (god mode, no-clip, waypoint teleport); F5 also hands input back to

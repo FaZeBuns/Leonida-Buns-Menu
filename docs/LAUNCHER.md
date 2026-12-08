@@ -44,7 +44,8 @@ mouse look to the right stick; press it again, or **Esc**/**P**, to unlock.
 The Windows key is swallowed while the game has focus. Opening the Buns Menu
 preserves the current mouse lock state; **F5** switches input between the menu
 and the game while it is open. Larp uses its own native mouse and keyboard
-path with the same default key table; its `controls.ini` still overrides it.
+path and its own layout: its Classic preset and `controls.ini` name the keys,
+and the settings screen shows the same bindings.
 
 ## One save for every build
 
@@ -88,13 +89,19 @@ FOLDER** opens the installed package. The launcher also starts LARP with
 `LARP_D3D12_DRED=1`, so the next device removal records the command and faulting
 address instead of `no breadcrumbs`.
 
-LARP itself is rebuilt from `larpcity/larp` `00af3db` (the `v1.2.4` release)
-and packaged with the official `v1.2.4` Windows NVIDIA runtime; an install of
-the previous `v1.1.x` package is replaced automatically when 0.5.5.5 is
-installed. The player's `options.ini`, `controls.ini`, `cache` and `data` are
-kept. LarpCity changed its shader cache in v1.2.4, so the first start after
-the update rebuilds it once: about 7.5 minutes on the maintainers' RTX 3070 Ti,
-and potentially 30–60 minutes on slower CPUs. Later starts use the cache.
+LARP itself is rebuilt from `larpcity/larp` `cb5d7f63` (the `v1.2.5` release)
+and packaged with the official `v1.2.5` Windows NVIDIA runtime. LarpCity still
+labels v1.2.5 a pre-release while v1.2.4 stays "Latest" until they promote it;
+v1.2.5 is the same source as the soaked v1.2.5-rc.1. An install of
+an older package is replaced automatically when 0.5.5.6 is installed. The
+player's `options.ini`, `controls.ini`, `cache` and `data` are kept. v1.2.5
+reuses the v1.2.4 shader and pipeline cache, so an install that already has
+that cache only re-checks the pipelines on first start (about a minute on the
+maintainers' RTX 3070 Ti). A fresh install, or one still on 0.5.5.4 or older,
+has no v1.2.4 cache and rebuilds it once: about 7.5 minutes on an RTX 3070 Ti,
+and potentially 30–60 minutes on slower CPUs. Later starts use the cache. v1.2.5 also prints the NVIDIA shader heap
+size at the top of `play.log`, so the 512 MiB default is visible in Larp's own
+log as well as in **LARP FIX**.
 
 ### Save library
 

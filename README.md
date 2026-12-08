@@ -138,16 +138,20 @@ keyboard and mouse drive the same XInput pad as a physical controller:
 | `Ctrl`, `C` | R3 |
 | Left / middle / right mouse | RT / RB / LT |
 
-Larp's native path uses the same keys, but maps middle mouse to **R3** and the
-side buttons to **LB / RB**. Its `controls.ini` can change any of them.
+This is the stand-in table for Hydra, NVIDIA, Drumroll and Darner. Larp keeps
+its own native layout instead: its Classic preset and `controls.ini` map
+Space to sprint and the handbrake (A), B to jump (X), Shift to crouch (L3),
+Ctrl to reload (B), Q to cover (RB), E to enter vehicles (Y), Tab to the
+weapon wheel (LB), and Z / X to the triggers. The Buns menu's own keys and the
+panel chord are the same on every build.
 
 Mouse look is locked with the **backtick / tilde** key or the
 **Windows key**; press the same key again to unlock. **Esc** or **P** also unlocks. (**F2**
 used to lock mouse look; it now runs TEST ALL.) These binds are the same on
 Hydra, Darner, NVIDIA and Drumroll. Larp keeps its own native mouse and
-keyboard path, but its default keys are this same table; a `controls.ini` in
-the package root or `bin` overrides any row. It therefore never receives this
-table twice. The
+keyboard path and its own documented layout; a `controls.ini` in the package
+root or `bin` overrides any row, and its Classic preset still writes the same
+keys Larp's settings screen shows. The
 Windows key is swallowed while the game is focused, so it will not open Start.
 Opening the Buns Menu preserves the current mouse lock state: if it was locked,
 it stays locked; if it was unlocked, it stays unlocked. While the menu is open,
@@ -184,39 +188,47 @@ For how the launcher works and how releases are published, see
 
 ---
 
-## What's new in 0.5.5.5
+## What's new in 0.5.5.6
 
-- **LARP is rebuilt on LarpCity v1.2.4.** The upstream project moved to
-  `larpcity/larp`; the pinned source is `00af3db` (the v1.2.4 release) and the
-  runtime package is `larp-v1.2.4-windows-FULL.zip`, so the exe and its
-  compiled replacement shaders match. v1.2.4 carries 47 reviewed fixes on top
-  of v1.2.3, including the progressive host-memory leak fix, the 30-second
-  stall/watchdog work, the drawn-pipeline OOM guard, the hook/abort crash log,
-  the first-frame atom-table hang fix and the save-migration fix. The Buns
-  menu, its F8 panel and the shared keyboard table are unchanged.
-- **The first start after 0.5.5.5 is slow, once.** LarpCity v1.2.4 changed its
-  shader cache, so LARP rebuilds the whole cache on the first launch. The
-  maintainers measured about 7.5 minutes on an RTX 3070 Ti and warn it can
-  take 30–60 minutes on slower CPUs; the game looks busy until it finishes.
-  Later starts are normal.
-- **Why LARP was closing mid-game.** Larp's own `crashes.log` recorded
-  `DXGI_ERROR_DEVICE_REMOVED` (`0x887A0005`), and `larp.exe nv-profile` reported
-  the NVIDIA shader heap still at the driver's **512 MiB** default. Larp's
-  troubleshooting guide names that as the almost-always cause of device
-  removals a few minutes into play; it fills once the ray-tracing and compute
-  pipelines load. It is a driver setting, not a save or menu bug.
-- **LARP FIX in the launcher.** Selecting **LARP** now shows a **LARP FIX**
-  button in the dock. It reads the shader heap and the last `crashes.log`
-  entry, then offers the one-click **FIX: SET SHADER HEAP TO 2048 MiB** — Larp's
-  own `nv-profile` command, run elevated after the normal Windows UAC prompt.
-  Restart LARP afterwards; the driver applies the new heap at process start.
-  The panel also opens the crash log and the Larp folder, so a future close is
-  visible instead of silent.
-- **Crash breadcrumbs are on for LARP.** The launcher sets
-  `LARP_D3D12_DRED=1`, so a device removal now records the command and faulting
-  address in `crashes.log` instead of `no breadcrumbs`. It does not change
-  rendering.
-- **Version 0.5.5.5** in the panel and launcher footer.
+- **LARP is rebuilt on LarpCity v1.2.5.** The pinned source is `cb5d7f63` (the
+  v1.2.5 release) and the runtime package is `larp-v1.2.5-windows-FULL.zip`,
+  so the exe and its compiled replacement shaders match. v1.2.5 carries the
+  reviewed fixes on top of v1.2.4: GPU stability (readback ordering, sparse
+  unmaps, barrier scopes, oversized rectangle draws, the `ResourceDesc1` ABI
+  and allocator realloc), frame-generation reprojection and history resets,
+  DLSS preset fallback, presenter-window and Raw Input handling on capture,
+  vehicle headlights on Xbox X, trimming of `LARP_CACHE_DIR`/`LARP_DATA_DIR`/
+  `LARP_GAME_DIR`, Opus and XMA decode fixes, the watchdog-before-image-unload
+  fix, and faster present and command-list paths.
+- **The panel follows v1.2.5's rewired mouse path.** Upstream now hands pointer
+  capture between the title and presenter windows and tracks the hidden cursor
+  per thread. The Buns overlay's pointer handling is ported onto that code:
+  opening F8 shows the cursor and clears the clip, closing the panel restores
+  the look lock, and the title's mouse messages cannot take the lock back
+  while the panel is up. Losing focus with the panel open releases the capture
+  cleanly. The rest of the menu and the shared save are unchanged.
+- **No shader-cache rebuild from 0.5.5.5.** v1.2.5 reuses the v1.2.4 shader and
+  pipeline cache, so an install that already has that cache only re-checks the
+  pipelines: about a minute on the maintainers' RTX 3070 Ti. A fresh install,
+  or one coming from 0.5.5.4 or earlier, has no v1.2.4 cache and still pays
+  the one-time rebuild (about 7.5 minutes on an RTX 3070 Ti, and potentially
+  30–60 minutes on slower CPUs).
+- **Larp now logs the shader heap at start.** v1.2.5 writes the NVIDIA shader
+  heap size to `play.log`, so the driver's **512 MiB** default is visible in
+  Larp's own log as well as in **LARP FIX**. That heap is the almost-always
+  cause of the mid-game `DXGI_ERROR_DEVICE_REMOVED` (`0x887A0005`) closes.
+  **LARP FIX** still reads `larp.exe nv-profile`, shows the last
+  `crashes.log` entry and offers the elevated one-click **FIX: SET SHADER HEAP
+  TO 2048 MiB**, and the launcher still sets `LARP_D3D12_DRED=1` so a future
+  device removal records crash breadcrumbs.
+- **LARP's keyboard is Larp's own again.** 0.5.5.3 shared Hydra's name table
+  with Larp, but Larp writes its Classic preset as binding names, and those
+  names mean different buttons in Hydra's table: the preset scrambled, with
+  Space sprinting, B on D-pad Up and X on B. LARP now uses Larp's own table,
+  both with no `controls.ini` and for every file, including its Classic preset
+  and settings screen.
+  The Buns menu keys and the panel chord are unchanged.
+- **Version 0.5.5.6** in the panel and launcher footer.
 
 ## What's new in 0.5.5.4
 
