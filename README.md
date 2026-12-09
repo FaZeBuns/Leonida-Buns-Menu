@@ -189,6 +189,17 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.14
+
+- **No-clip keeps your momentum on exit.** Turning off no-clip (F6 or **Self →
+  No-clip**) while moving now hands your current glide velocity straight to the
+  game's physics (clamped at 300 m/s for physics safety) instead of zeroing it.
+- **No more 3-second mid-air hang.** The 3-second post-release unfreeze loop
+  used to re-zero velocity on every tick, which held you frozen in mid-air for
+  3 seconds before letting you fall. It now only keeps collision, gravity and
+  unfreeze active without touching velocity.
+- **Version 0.5.5.14** in the panel and launcher footer.
+
 ## What's new in 0.5.5.13
 
 - **Slower, softer no-clip ramps.** No-clip now takes about a second to build

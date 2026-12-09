@@ -2132,11 +2132,32 @@ pub fn noclip_warp_interval_ms(_speed_mps: f32) -> u64 {
 /// warp's time to 50 ms instead of jumping the whole missed distance.
 const NOCLIP_MAX_WARP_SECS: f32 = 0.05;
 
+/// Highest velocity (m/s) handed off to the physics engine when exiting
+/// no-clip. Keeps fast launches lively (~670 mph) without destabilising RAGE
+/// physics when toggling off at 5000–10000 m/s.
+const NOCLIP_MAX_EXIT_VEL: f32 = 300.0;
+
+/// Clamps the live no-clip glide velocity for a clean physics hand-off on exit.
+pub fn noclip_exit_velocity(vel: [f32; 3]) -> [f32; 3] {
+    if !vel.iter().all(|v| v.is_finite()) {
+        return [0.0; 3];
+    }
+    let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+    if !speed.is_finite() || speed < 0.01 {
+        return [0.0; 3];
+    }
+    if speed > NOCLIP_MAX_EXIT_VEL {
+        let k = NOCLIP_MAX_EXIT_VEL / speed;
+        [vel[0] * k, vel[1] * k, vel[2] * k]
+    } else {
+        vel
+    }
+}
+
 fn release_noclip_entity(image: usize, guid: [u64; 2]) {
     set_entity_collision_ref(image, guid, true, true);
     set_entity_gravity_ref(image, guid, true);
     freeze_entity_ref(image, guid, false);
-    set_entity_velocity_ref(image, guid, [0.0, 0.0, 0.0]);
 }
 
 fn engage_noclip_entity(image: usize, guid: [u64; 2]) {
@@ -2237,27 +2258,41 @@ pub fn script_player_tick(image: usize) {
     if !want_on {
         if st.was_on {
             st.was_on = false;
-            if let Some(prev) = st.active_ref.take() {
-                release_noclip_entity(image, prev);
-                st.releases.push((prev, now + Duration::from_secs(3)));
+            let exit_vel = noclip_exit_velocity(st.vel);
+            let prev = st.active_ref.take();
+            let mut primary = prev;
+            if let Some(g) = prev {
+                release_noclip_entity(image, g);
+                st.releases.push((g, now + Duration::from_secs(3)));
             }
             // Release the live player ped and its vehicle too, in case the
             // active reference changed without a tick seeing it.
             if let Some(ped) = player_ped(image)
                 && let Some(guid) = guid_of(image, ped)
             {
-                release_noclip_entity(image, guid);
-                st.releases.push((guid, now + Duration::from_secs(3)));
-                if let Some(vehicle) = vehicle_ped_is_using(image, guid) {
-                    release_noclip_entity(image, vehicle);
-                    st.releases.push((vehicle, now + Duration::from_secs(3)));
+                let vehicle = vehicle_ped_is_using(image, guid);
+                if prev != Some(guid) {
+                    release_noclip_entity(image, guid);
+                    st.releases.push((guid, now + Duration::from_secs(3)));
                 }
+                if let Some(v) = vehicle
+                    && prev != Some(v)
+                {
+                    release_noclip_entity(image, v);
+                    st.releases.push((v, now + Duration::from_secs(3)));
+                }
+                if primary.is_none() {
+                    primary = Some(vehicle.unwrap_or(guid));
+                }
+            }
+            if let Some(target) = primary {
+                set_entity_velocity_ref(image, target, exit_vel);
             }
             st.pos = None;
             st.cam_axes = None;
             st.vel = [0.0; 3];
             st.accel = [0.0; 3];
-            say("noclip: off — restored collision, gravity and movement".to_owned());
+            say("noclip: off — restored collision, gravity and momentum".to_owned());
         }
         return;
     }
@@ -2277,6 +2312,7 @@ pub fn script_player_tick(image: usize) {
     if st.active_ref != Some(target_guid) {
         if let Some(prev) = st.active_ref.take() {
             release_noclip_entity(image, prev);
+            set_entity_velocity_ref(image, prev, [0.0, 0.0, 0.0]);
             st.releases.push((prev, now + Duration::from_secs(3)));
         }
         engage_noclip_entity(image, target_guid);
@@ -4436,5 +4472,16 @@ mod noclip_tests {
         }
         assert_eq!(vel, [0.0; 3]);
         assert_eq!(acc, [0.0; 3]);
+    }
+
+    #[test]
+    fn noclip_exit_velocity_preserves_momentum_and_clamps_extremes() {
+        assert_eq!(noclip_exit_velocity([10.0, -20.0, 5.0]), [10.0, -20.0, 5.0]);
+        assert_eq!(noclip_exit_velocity([0.0, 0.0, 0.0]), [0.0, 0.0, 0.0]);
+        assert_eq!(noclip_exit_velocity([f32::NAN, 10.0, 0.0]), [0.0, 0.0, 0.0]);
+        let capped = noclip_exit_velocity([3000.0, 4000.0, 0.0]);
+        let mag = (capped[0] * capped[0] + capped[1] * capped[1] + capped[2] * capped[2]).sqrt();
+        assert!((mag - NOCLIP_MAX_EXIT_VEL).abs() < 1e-2, "got {mag}");
+        assert!((capped[0] / capped[1] - 0.75).abs() < 1e-3);
     }
 }
