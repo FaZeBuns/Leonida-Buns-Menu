@@ -2070,9 +2070,15 @@ pub fn compute_noclip_step(
 }
 
 /// Seconds the glide takes to ease up to full speed from a standstill.
-const NOCLIP_EASE_IN_SECS: f32 = 0.45;
+const NOCLIP_EASE_IN_SECS: f32 = 1.1;
 /// Seconds the glide takes to ease back down to a stop once keys are released.
-const NOCLIP_EASE_OUT_SECS: f32 = 0.35;
+const NOCLIP_EASE_OUT_SECS: f32 = 0.9;
+
+/// Ease times grow with speed so very fast glides (1000-10000 m/s) still ramp
+/// gently: x1 up to 100 m/s, about x1.5 at 1000 and x2 at 10000.
+pub fn noclip_ease_scale(speed_mps: f32) -> f32 {
+    1.0 + ((speed_mps.max(1.0) / 100.0).log10().max(0.0) * 0.5).min(1.0)
+}
 
 /// The velocity the keys ask for: a unit direction from WASD/Space/Shift in
 /// camera space, times the chosen speed. Zero when no key is held.
@@ -2090,10 +2096,11 @@ pub fn noclip_wanted_velocity(right: [f32; 3], forward: [f32; 3], keys: u32, spe
 /// rises slowly, then quickly, then settles softly (an S-curve) at both the
 /// start and the end of a glide. `accel` carries the spring state between
 /// ticks. Uses a gentler time when slowing down so stops feel like a glide.
-pub fn smooth_noclip_velocity(vel: &mut [f32; 3], accel: &mut [f32; 3], target: [f32; 3], dt_secs: f32) {
+pub fn smooth_noclip_velocity(vel: &mut [f32; 3], accel: &mut [f32; 3], target: [f32; 3], dt_secs: f32, ease_scale: f32) {
     let dt = dt_secs.clamp(0.001, 0.1);
     let stopping = target.iter().all(|v| *v == 0.0);
-    let smooth = if stopping { NOCLIP_EASE_OUT_SECS } else { NOCLIP_EASE_IN_SECS };
+    let base = if stopping { NOCLIP_EASE_OUT_SECS } else { NOCLIP_EASE_IN_SECS };
+    let smooth = base * ease_scale.clamp(1.0, 3.0);
     // A critically damped spring with this omega settles in about `smooth`.
     let omega = 4.0 / smooth;
     let x = omega * dt;
@@ -2114,15 +2121,16 @@ pub fn smooth_noclip_velocity(vel: &mut [f32; 3], accel: &mut [f32; 3], target: 
     }
 }
 
-/// Minimum milliseconds between no-clip warps so the engine has breathing room
-/// to stream world sectors and compile graphics pipelines at high speeds.
-pub fn noclip_warp_interval_ms(speed_mps: f32) -> u64 {
-    if speed_mps >= 150.0 {
-        40
-    } else {
-        16
-    }
+/// Minimum milliseconds between no-clip warps. One fixed, short interval at
+/// every speed: the old 40 ms pacing above 150 m/s, together with a fixed
+/// 10 m step cap, made fast glides stutter and top out near 250 m/s.
+pub fn noclip_warp_interval_ms(_speed_mps: f32) -> u64 {
+    16
 }
+
+/// Longest single no-clip warp. A frame hitch is absorbed by clamping the
+/// warp's time to 50 ms instead of jumping the whole missed distance.
+const NOCLIP_MAX_WARP_SECS: f32 = 0.05;
 
 fn release_noclip_entity(image: usize, guid: [u64; 2]) {
     set_entity_collision_ref(image, guid, true, true);
@@ -2319,7 +2327,7 @@ pub fn script_player_tick(image: usize) {
     if since_warp < interval {
         return;
     }
-    let dt = since_warp.as_secs_f32().min(0.1);
+    let dt = since_warp.as_secs_f32().min(NOCLIP_MAX_WARP_SECS);
 
     let live_pos = entity_coords_native(image, target_guid);
     let mut cur = match (st.pos, live_pos) {
@@ -2349,17 +2357,14 @@ pub fn script_player_tick(image: usize) {
 
     let wanted = noclip_wanted_velocity(right, forward, keys, speed);
     let (mut vel, mut accel) = (st.vel, st.accel);
-    smooth_noclip_velocity(&mut vel, &mut accel, wanted, dt);
+    smooth_noclip_velocity(&mut vel, &mut accel, wanted, dt, noclip_ease_scale(speed));
     st.vel = vel;
     st.accel = accel;
 
-    let mut delta = [vel[0] * dt, vel[1] * dt, vel[2] * dt];
+    // Distance follows the eased velocity exactly; `dt` is already clamped,
+    // so a hitch never turns into a giant jump.
+    let delta = [vel[0] * dt, vel[1] * dt, vel[2] * dt];
     let step = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
-    // Same 10 m per-warp cap as before so streaming is never starved.
-    if step > 10.0 {
-        let k = 10.0 / step;
-        delta = [delta[0] * k, delta[1] * k, delta[2] * k];
-    }
     if step > 1e-4 {
         // Never leave the map vertically or horizontally. A long diagonal
         // descent used to run under the world, which starved streaming and
@@ -4385,8 +4390,15 @@ mod noclip_tests {
     fn noclip_warp_interval_paces_ultra_high_speeds() {
         assert_eq!(noclip_warp_interval_ms(20.0), 16);
         assert_eq!(noclip_warp_interval_ms(100.0), 16);
-        assert_eq!(noclip_warp_interval_ms(250.0), 40);
-        assert_eq!(noclip_warp_interval_ms(1000.0), 40);
+        assert_eq!(noclip_warp_interval_ms(250.0), 16);
+        assert_eq!(noclip_warp_interval_ms(10000.0), 16);
+    }
+
+    #[test]
+    fn noclip_ease_scale_grows_gently_with_speed() {
+        assert_eq!(noclip_ease_scale(10.0), 1.0);
+        assert!((noclip_ease_scale(1000.0) - 1.5).abs() < 1e-3);
+        assert!((noclip_ease_scale(10000.0) - 2.0).abs() < 1e-3);
     }
 
     #[test]
@@ -4402,8 +4414,8 @@ mod noclip_tests {
         let (mut vel, mut acc) = ([0.0f32; 3], [0.0f32; 3]);
         let target = [0.0, 100.0, 0.0];
         let mut speeds = Vec::new();
-        for _ in 0..120 {
-            smooth_noclip_velocity(&mut vel, &mut acc, target, 1.0 / 60.0);
+        for _ in 0..240 {
+            smooth_noclip_velocity(&mut vel, &mut acc, target, 1.0 / 60.0, 1.0);
             speeds.push(vel[1]);
         }
         // Monotonic, never overshoots.
@@ -4413,14 +4425,14 @@ mod noclip_tests {
         let first = speeds[0];
         let mid = speeds[8] - speeds[7];
         assert!(first < mid, "first {first} mid {mid}");
-        assert!(speeds[119] > 99.0, "ended at {}", speeds[119]);
+        assert!(speeds[239] > 99.0, "ended at {}", speeds[239]);
     }
 
     #[test]
     fn noclip_velocity_eases_out_to_a_full_stop() {
         let (mut vel, mut acc) = ([0.0, 80.0, 0.0f32], [0.0f32; 3]);
-        for _ in 0..120 {
-            smooth_noclip_velocity(&mut vel, &mut acc, [0.0; 3], 1.0 / 60.0);
+        for _ in 0..240 {
+            smooth_noclip_velocity(&mut vel, &mut acc, [0.0; 3], 1.0 / 60.0, 1.0);
         }
         assert_eq!(vel, [0.0; 3]);
         assert_eq!(acc, [0.0; 3]);

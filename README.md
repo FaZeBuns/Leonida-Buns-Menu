@@ -189,6 +189,22 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.13
+
+- **Slower, softer no-clip ramps.** No-clip now takes about a second to build
+  up to speed and about a second to glide to a stop. At very high speeds the
+  ramp stretches further (about 1.5x at 1000 m/s, 2x at 10000 m/s), so the
+  fastest settings start and stop gently too.
+- **Faster no-clip speeds.** **Self → No-clip speed** now goes 5, 10, 20, 35,
+  50, 100, 250, 500, 1000, 2500, 5000, 7500 and 10000 m/s.
+- **Smoother at high speed.** No-clip used to move only every 40 ms above
+  150 m/s and capped each step at 10 m, so fast settings stuttered and topped
+  out around 250 m/s. It now moves every tick at every speed, the chosen speed
+  is the real speed, and a frame hitch is clamped to 50 ms of travel instead of
+  a big jump. Note: at thousands of m/s the world may not load in fast enough
+  to keep up with you.
+- **Version 0.5.5.13** in the panel and launcher footer.
+
 ## What's new in 0.5.5.12
 
 - **Smooth no-clip.** No-clip now glides instead of snapping. Holding a key
