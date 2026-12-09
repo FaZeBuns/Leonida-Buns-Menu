@@ -189,6 +189,18 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.16
+
+- **Real on-foot momentum when exiting no-clip.** Standing ped locomotion
+  overrides `SET_ENTITY_VELOCITY`, which made on-foot exits stop horizontally
+  and drop straight down. Exiting no-clip on foot while moving now carries your
+  horizontal and upward momentum in a smooth ballistic arc with air drag and
+  gravity until you land (`IS_ENTITY_IN_AIR`).
+- **Faster high-speed car exits.** Calls `SET_ENTITY_MAX_SPEED` before
+  `SET_ENTITY_VELOCITY` on exit so the engine's built-in per-entity speed cap
+  does not immediately throttle high-speed car launches.
+- **Version 0.5.5.16** in the panel and launcher footer.
+
 ## What's new in 0.5.5.15
 
 - **Fixed on-foot 3-second mid-air freeze on no-clip exit.** Re-calling

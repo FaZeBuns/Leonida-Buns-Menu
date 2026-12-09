@@ -1808,6 +1808,10 @@ const SET_ENTITY_COLLISION_RVA: usize = 0x3C1_34D0;
 const SET_ENTITY_HAS_GRAVITY_RVA: usize = 0x3C1_3B20;
 /// `SET_ENTITY_VELOCITY(entity, vec3)` -> `[4 cells -> 0]`.
 const SET_ENTITY_VELOCITY_RVA: usize = 0x3C1_4F10;
+/// `SET_ENTITY_MAX_SPEED(entity, float)` -> `[3 cells -> 0]`.
+const SET_ENTITY_MAX_SPEED_RVA: usize = 0x3C1_47F0;
+/// `IS_ENTITY_IN_AIR(entity)` -> `[2 cells -> 1]`.
+const IS_ENTITY_IN_AIR_RVA: usize = 0x3C0_DED0;
 /// `GET_VEHICLE_PED_IS_USING(ped, bool includeEntering)` -> `[3 cells -> 2]`.
 const GET_VEHICLE_PED_IS_USING_RVA: usize = 0x4BF_5050;
 /// `SET_ENTITY_INVINCIBLE(entity, bool)` -> `[3 cells -> 0]`.
@@ -1954,6 +1958,16 @@ fn set_entity_velocity_ref(image: usize, guid: [u64; 2], vel: [f32; 3]) {
     invoke_slots(image, SET_ENTITY_VELOCITY_RVA, &mut args, 0);
 }
 
+fn set_entity_max_speed_ref(image: usize, guid: [u64; 2], speed: f32) {
+    let mut args = [guid[0], guid[1], speed.to_bits() as u64];
+    invoke_slots(image, SET_ENTITY_MAX_SPEED_RVA, &mut args, 0);
+}
+
+fn is_entity_in_air_ref(image: usize, guid: [u64; 2]) -> bool {
+    let mut args = [guid[0], guid[1]];
+    invoke_slots(image, IS_ENTITY_IN_AIR_RVA, &mut args, 1)[0] != 0
+}
+
 fn vehicle_ped_is_using(image: usize, ped_guid: [u64; 2]) -> Option<[u64; 2]> {
     let mut args = [ped_guid[0], ped_guid[1], 0];
     let ret = invoke_slots(image, GET_VEHICLE_PED_IS_USING_RVA, &mut args, 2);
@@ -1994,6 +2008,13 @@ static GOD_WAITING: AtomicBool = AtomicBool::new(false);
 /// Queued F12 waypoint teleport for the script thread.
 static PENDING_WAYPOINT_TP: AtomicBool = AtomicBool::new(false);
 
+struct PedCoast {
+    guid: [u64; 2],
+    vel: [f32; 3],
+    started: std::time::Instant,
+    last_tick: std::time::Instant,
+}
+
 struct NoclipState {
     active_ref: Option<[u64; 2]>,
     pos: Option<[f32; 3]>,
@@ -2007,9 +2028,13 @@ struct NoclipState {
     last_warp: std::time::Instant,
     last_engage: std::time::Instant,
     settle_until: std::time::Instant,
-    /// Brief velocity re-application after exiting no-clip so the engine's
-    /// unfreeze/collider wake-up tick does not swallow the exit momentum.
+    /// Brief velocity re-application after exiting no-clip in a vehicle so the
+    /// engine's unfreeze/collider wake-up ticks do not swallow exit momentum.
     pending_exit_vel: Option<([u64; 2], [f32; 3], u8)>,
+    /// Ballistic momentum coast for a player on foot after exiting no-clip.
+    /// Upright ped locomotion overrides `SET_ENTITY_VELOCITY`, so carrying
+    /// horizontal + upward momentum until landing gives a real parabolic arc.
+    ped_coast: Option<PedCoast>,
     was_on: bool,
 }
 
@@ -2027,6 +2052,7 @@ impl NoclipState {
             last_engage: now,
             settle_until: now,
             pending_exit_vel: None,
+            ped_coast: None,
             was_on: false,
         }
     }
@@ -2153,6 +2179,19 @@ pub fn noclip_exit_velocity(vel: [f32; 3]) -> [f32; 3] {
     }
 }
 
+/// Advances one tick of an on-foot ballistic coast after exiting no-clip.
+/// Applies gentle horizontal air drag and gravity on Z. Returns the position
+/// delta to apply; Z only moves upward so the coast never warps feet through
+/// the ground while the engine's own gravity and collision handle falling.
+pub fn step_ped_coast(vel: &mut [f32; 3], dt_secs: f32) -> [f32; 3] {
+    let dt = dt_secs.clamp(0.001, 0.05);
+    let drag = (-0.35 * dt).exp();
+    vel[0] *= drag;
+    vel[1] *= drag;
+    vel[2] = (vel[2] - 9.81 * dt).max(-65.0);
+    [vel[0] * dt, vel[1] * dt, vel[2].max(0.0) * dt]
+}
+
 fn release_noclip_entity(image: usize, guid: [u64; 2]) {
     freeze_entity_ref(image, guid, false);
     set_entity_gravity_ref(image, guid, true);
@@ -2246,8 +2285,12 @@ pub fn script_player_tick(image: usize) {
         if st.was_on {
             st.was_on = false;
             let exit_vel = noclip_exit_velocity(st.vel);
+            let exit_speed =
+                (exit_vel[0] * exit_vel[0] + exit_vel[1] * exit_vel[1] + exit_vel[2] * exit_vel[2])
+                    .sqrt();
             let prev = st.active_ref.take();
             let mut primary = prev;
+            let mut in_vehicle = false;
             if let Some(g) = prev {
                 release_noclip_entity(image, g);
             }
@@ -2268,13 +2311,24 @@ pub fn script_player_tick(image: usize) {
                 if primary.is_none() {
                     primary = Some(vehicle.unwrap_or(guid));
                 }
+                in_vehicle = vehicle.is_some() && primary == vehicle;
             }
+            st.pending_exit_vel = None;
+            st.ped_coast = None;
             if let Some(target) = primary {
+                if exit_speed > 0.01 {
+                    set_entity_max_speed_ref(image, target, exit_speed.max(500.0));
+                }
                 set_entity_velocity_ref(image, target, exit_vel);
-                if exit_vel.iter().any(|v| *v != 0.0) {
-                    st.pending_exit_vel = Some((target, exit_vel, 2));
-                } else {
-                    st.pending_exit_vel = None;
+                if in_vehicle && exit_speed > 0.01 {
+                    st.pending_exit_vel = Some((target, exit_vel, 3));
+                } else if !in_vehicle && exit_speed > 1.0 {
+                    st.ped_coast = Some(PedCoast {
+                        guid: target,
+                        vel: exit_vel,
+                        started: now,
+                        last_tick: now,
+                    });
                 }
             }
             st.pos = None;
@@ -2282,19 +2336,57 @@ pub fn script_player_tick(image: usize) {
             st.vel = [0.0; 3];
             st.accel = [0.0; 3];
             say("noclip: off — restored collision, gravity and momentum".to_owned());
-        } else if let Some((target, vel, left)) = st.pending_exit_vel {
-            set_entity_velocity_ref(image, target, vel);
-            st.pending_exit_vel = if left > 1 {
-                Some((target, vel, left - 1))
-            } else {
-                None
-            };
+        } else {
+            if let Some((target, vel, left)) = st.pending_exit_vel {
+                let speed = (vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2]).sqrt();
+                set_entity_max_speed_ref(image, target, speed.max(500.0));
+                set_entity_velocity_ref(image, target, vel);
+                st.pending_exit_vel = if left > 1 {
+                    Some((target, vel, left - 1))
+                } else {
+                    None
+                };
+            }
+            if let Some(mut coast) = st.ped_coast.take() {
+                let since = now.duration_since(coast.last_tick);
+                if since < Duration::from_millis(16) {
+                    st.ped_coast = Some(coast);
+                } else {
+                    let elapsed = now.duration_since(coast.started);
+                    let horiz = (coast.vel[0] * coast.vel[0] + coast.vel[1] * coast.vel[1]).sqrt();
+                    let landed = elapsed > Duration::from_millis(120)
+                        && !is_entity_in_air_ref(image, coast.guid);
+                    let in_veh = vehicle_ped_is_using(image, coast.guid).is_some();
+                    if elapsed <= Duration::from_secs(6)
+                        && (horiz >= 1.0 || coast.vel[2] > 0.0)
+                        && !landed
+                        && !in_veh
+                    {
+                        let dt = since.as_secs_f32();
+                        coast.last_tick = now;
+                        let delta = step_ped_coast(&mut coast.vel, dt);
+                        if let Some(cur) = entity_coords_native(image, coast.guid) {
+                            let next = [
+                                (cur[0] + delta[0]).clamp(-12_000.0, 12_000.0),
+                                (cur[1] + delta[1]).clamp(-12_000.0, 12_000.0),
+                                (cur[2] + delta[2]).clamp(-100.0, 8_000.0),
+                            ];
+                            if next.iter().all(|v| v.is_finite()) {
+                                warp_entity_ref_no_offset(image, coast.guid, next);
+                                set_entity_velocity_ref(image, coast.guid, coast.vel);
+                            }
+                        }
+                        st.ped_coast = Some(coast);
+                    }
+                }
+            }
         }
         return;
     }
 
     st.was_on = true;
     st.pending_exit_vel = None;
+    st.ped_coast = None;
 
     let Some(ped) = player_ped(image) else {
         return;
@@ -4480,5 +4572,17 @@ mod noclip_tests {
         let mag = (capped[0] * capped[0] + capped[1] * capped[1] + capped[2] * capped[2]).sqrt();
         assert!((mag - NOCLIP_MAX_EXIT_VEL).abs() < 1e-2, "got {mag}");
         assert!((capped[0] / capped[1] - 0.75).abs() < 1e-3);
+    }
+
+    #[test]
+    fn ped_coast_arcs_upward_then_never_pushes_down_through_ground() {
+        let mut vel = [0.0, 50.0, 10.0f32];
+        let d0 = step_ped_coast(&mut vel, 0.05);
+        assert!(d0[1] > 2.0 && d0[2] > 0.0, "expected forward + upward arc, got {d0:?}");
+        for _ in 0..40 {
+            let d = step_ped_coast(&mut vel, 0.05);
+            assert!(d[2] >= 0.0, "coast must not warp downward through ground: {d:?}");
+        }
+        assert!(vel[2] < 0.0 && vel[1] < 50.0);
     }
 }
