@@ -19,7 +19,7 @@ use crate::keys::Key;
 
 /// The build number a person reads. Cargo needs three numbers, so the package
 /// stays `0.4.8`; the panel and the launcher show the release number instead.
-pub const VERSION: &str = "0.5.5.11";
+pub const VERSION: &str = "0.5.5.12";
 
 /// The header written into every config and profile. Old files without it
 /// still load: every unknown or missing setting is left at its current value.
@@ -1804,7 +1804,7 @@ fn hint(entry: &Entry) -> &'static str {
         Entry::Toggle("player.hold") => "Pins you to the marked spot until switched off",
         Entry::Toggle("player.fly") => "Hovers where you are; no falling, no gravity",
         Entry::Toggle("player.noclip") => {
-            "Fly through the world with WASD (F6 on builds that have it)"
+            "Fly through the world with WASD; eases in and out smoothly (F6 on builds that have it)"
         }
         Entry::Choice("player.noclip.speed") => "Metres per second while no-clip is on",
         Entry::Action("player.fly.up") => "Raises the hover two metres",

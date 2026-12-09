@@ -1998,6 +1998,11 @@ struct NoclipState {
     active_ref: Option<[u64; 2]>,
     pos: Option<[f32; 3]>,
     cam_axes: Option<[[f32; 3]; 2]>,
+    /// Current glide velocity in metres per second. Eases toward the wanted
+    /// velocity so starts, stops and turns ramp smoothly instead of snapping.
+    vel: [f32; 3],
+    /// Rate of change of `vel` (the smoothing spring's internal state).
+    accel: [f32; 3],
     last_tick: std::time::Instant,
     last_warp: std::time::Instant,
     last_engage: std::time::Instant,
@@ -2016,6 +2021,8 @@ impl NoclipState {
             active_ref: None,
             pos: None,
             cam_axes: None,
+            vel: [0.0; 3],
+            accel: [0.0; 3],
             last_tick: now,
             last_warp: now,
             last_engage: now,
@@ -2060,6 +2067,51 @@ pub fn compute_noclip_step(
     // diagonal descents at high speed were the ones that crashed.
     let dist = (speed_mps.max(1.0) * dt).min(10.0);
     Some([(dx / len) * dist, (dy / len) * dist, (dz / len) * dist])
+}
+
+/// Seconds the glide takes to ease up to full speed from a standstill.
+const NOCLIP_EASE_IN_SECS: f32 = 0.45;
+/// Seconds the glide takes to ease back down to a stop once keys are released.
+const NOCLIP_EASE_OUT_SECS: f32 = 0.35;
+
+/// The velocity the keys ask for: a unit direction from WASD/Space/Shift in
+/// camera space, times the chosen speed. Zero when no key is held.
+pub fn noclip_wanted_velocity(right: [f32; 3], forward: [f32; 3], keys: u32, speed_mps: f32) -> [f32; 3] {
+    compute_noclip_step(right, forward, keys, speed_mps, 1.0)
+        .map(|d| {
+            let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-4);
+            let s = speed_mps.max(1.0);
+            [d[0] / len * s, d[1] / len * s, d[2] / len * s]
+        })
+        .unwrap_or([0.0; 3])
+}
+
+/// Eases `vel` toward `target` with a critically damped spring, so speed
+/// rises slowly, then quickly, then settles softly (an S-curve) at both the
+/// start and the end of a glide. `accel` carries the spring state between
+/// ticks. Uses a gentler time when slowing down so stops feel like a glide.
+pub fn smooth_noclip_velocity(vel: &mut [f32; 3], accel: &mut [f32; 3], target: [f32; 3], dt_secs: f32) {
+    let dt = dt_secs.clamp(0.001, 0.1);
+    let stopping = target.iter().all(|v| *v == 0.0);
+    let smooth = if stopping { NOCLIP_EASE_OUT_SECS } else { NOCLIP_EASE_IN_SECS };
+    // A critically damped spring with this omega settles in about `smooth`.
+    let omega = 4.0 / smooth;
+    let x = omega * dt;
+    let decay = 1.0 / (1.0 + x + 0.48 * x * x + 0.235 * x * x * x);
+    for i in 0..3 {
+        let change = vel[i] - target[i];
+        let temp = (accel[i] + omega * change) * dt;
+        accel[i] = (accel[i] - omega * temp) * decay;
+        vel[i] = target[i] + (change + temp) * decay;
+        if !vel[i].is_finite() || !accel[i].is_finite() {
+            vel[i] = 0.0;
+            accel[i] = 0.0;
+        }
+    }
+    if stopping && vel.iter().map(|v| v * v).sum::<f32>() < 0.01 {
+        *vel = [0.0; 3];
+        *accel = [0.0; 3];
+    }
 }
 
 /// Minimum milliseconds between no-clip warps so the engine has breathing room
@@ -2195,6 +2247,8 @@ pub fn script_player_tick(image: usize) {
             }
             st.pos = None;
             st.cam_axes = None;
+            st.vel = [0.0; 3];
+            st.accel = [0.0; 3];
             say("noclip: off — restored collision, gravity and movement".to_owned());
         }
         return;
@@ -2220,6 +2274,8 @@ pub fn script_player_tick(image: usize) {
         engage_noclip_entity(image, target_guid);
         st.active_ref = Some(target_guid);
         st.pos = entity_coords_native(image, target_guid);
+        st.vel = [0.0; 3];
+        st.accel = [0.0; 3];
         st.last_tick = now;
         st.last_warp = now;
         st.last_engage = now;
@@ -2239,25 +2295,31 @@ pub fn script_player_tick(image: usize) {
         st.last_engage = now;
     }
 
-    let dt = now.duration_since(st.last_tick).as_secs_f32();
     st.last_tick = now;
 
     if now < st.settle_until {
+        st.vel = [0.0; 3];
+        st.accel = [0.0; 3];
+        st.last_warp = now;
         return;
     }
 
     // Hovering still: entity is already frozen with collision & gravity off,
-    // so emit ZERO `SET_ENTITY_COORDS` calls!
+    // so emit ZERO `SET_ENTITY_COORDS` calls once the glide has eased to a stop.
     let keys = NOCLIP_KEYS.load(Ordering::Relaxed);
-    if keys == 0 {
+    let gliding = st.vel.iter().any(|v| *v != 0.0);
+    if keys == 0 && !gliding {
+        st.last_warp = now;
         return;
     }
 
     let speed = noclip_speed();
     let interval = Duration::from_millis(noclip_warp_interval_ms(speed));
-    if now.duration_since(st.last_warp) < interval {
+    let since_warp = now.duration_since(st.last_warp);
+    if since_warp < interval {
         return;
     }
+    let dt = since_warp.as_secs_f32().min(0.1);
 
     let live_pos = entity_coords_native(image, target_guid);
     let mut cur = match (st.pos, live_pos) {
@@ -2285,7 +2347,20 @@ pub fn script_player_tick(image: usize) {
         return;
     };
 
-    if let Some(delta) = compute_noclip_step(right, forward, keys, speed, dt.max(interval.as_secs_f32())) {
+    let wanted = noclip_wanted_velocity(right, forward, keys, speed);
+    let (mut vel, mut accel) = (st.vel, st.accel);
+    smooth_noclip_velocity(&mut vel, &mut accel, wanted, dt);
+    st.vel = vel;
+    st.accel = accel;
+
+    let mut delta = [vel[0] * dt, vel[1] * dt, vel[2] * dt];
+    let step = (delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]).sqrt();
+    // Same 10 m per-warp cap as before so streaming is never starved.
+    if step > 10.0 {
+        let k = 10.0 / step;
+        delta = [delta[0] * k, delta[1] * k, delta[2] * k];
+    }
+    if step > 1e-4 {
         // Never leave the map vertically or horizontally. A long diagonal
         // descent used to run under the world, which starved streaming and
         // crashed the game.
@@ -4312,5 +4387,42 @@ mod noclip_tests {
         assert_eq!(noclip_warp_interval_ms(100.0), 16);
         assert_eq!(noclip_warp_interval_ms(250.0), 40);
         assert_eq!(noclip_warp_interval_ms(1000.0), 40);
+    }
+
+    #[test]
+    fn noclip_wanted_velocity_matches_speed() {
+        let v = noclip_wanted_velocity([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], KEY_BIT_W | KEY_BIT_D, 50.0);
+        let mag = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        assert!((mag - 50.0).abs() < 1e-2, "got {mag}");
+        assert_eq!(noclip_wanted_velocity([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0, 50.0), [0.0; 3]);
+    }
+
+    #[test]
+    fn noclip_velocity_eases_in_with_an_s_curve_then_reaches_speed() {
+        let (mut vel, mut acc) = ([0.0f32; 3], [0.0f32; 3]);
+        let target = [0.0, 100.0, 0.0];
+        let mut speeds = Vec::new();
+        for _ in 0..120 {
+            smooth_noclip_velocity(&mut vel, &mut acc, target, 1.0 / 60.0);
+            speeds.push(vel[1]);
+        }
+        // Monotonic, never overshoots.
+        assert!(speeds.windows(2).all(|w| w[1] >= w[0] - 1e-3));
+        assert!(speeds.iter().all(|s| *s <= 100.0 + 1e-2));
+        // Slow start: the first step's gain is smaller than a later one.
+        let first = speeds[0];
+        let mid = speeds[8] - speeds[7];
+        assert!(first < mid, "first {first} mid {mid}");
+        assert!(speeds[119] > 99.0, "ended at {}", speeds[119]);
+    }
+
+    #[test]
+    fn noclip_velocity_eases_out_to_a_full_stop() {
+        let (mut vel, mut acc) = ([0.0, 80.0, 0.0f32], [0.0f32; 3]);
+        for _ in 0..120 {
+            smooth_noclip_velocity(&mut vel, &mut acc, [0.0; 3], 1.0 / 60.0);
+        }
+        assert_eq!(vel, [0.0; 3]);
+        assert_eq!(acc, [0.0; 3]);
     }
 }

@@ -189,6 +189,16 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.12
+
+- **Smooth no-clip.** No-clip now glides instead of snapping. Holding a key
+  starts slow and smoothly builds up to your chosen **No-clip speed** (about
+  half a second), and letting go eases you down to a soft stop instead of
+  halting dead. Turning the camera mid-flight curves the path smoothly too.
+  The same 10 m per-step cap and map bounds still keep high speeds safe for
+  world streaming.
+- **Version 0.5.5.12** in the panel and launcher footer.
+
 ## What's new in 0.5.5.11
 
 - **Rainbow paint now changes the car.** **Vehicles → Rainbow paint** writes the
