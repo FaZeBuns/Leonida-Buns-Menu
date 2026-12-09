@@ -189,6 +189,18 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.5.15
+
+- **Fixed on-foot 3-second mid-air freeze on no-clip exit.** Re-calling
+  `SET_ENTITY_COLLISION` every tick for 3 seconds after exiting no-clip kept
+  resetting the player ped's physics so you hung motionless in mid-air before
+  falling. No-clip now releases collision, gravity and freeze once on exit and
+  hands off momentum cleanly over the unfreeze wake-up ticks.
+- **Full-speed no-clip exits in cars.** Raised the exit velocity limit from
+  300 m/s to 10000 m/s so toggling off no-clip at very high speeds no longer
+  cuts your speed down artificially.
+- **Version 0.5.5.15** in the panel and launcher footer.
+
 ## What's new in 0.5.5.14
 
 - **No-clip keeps your momentum on exit.** Turning off no-clip (F6 or **Self →

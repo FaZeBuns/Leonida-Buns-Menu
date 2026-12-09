@@ -2007,10 +2007,9 @@ struct NoclipState {
     last_warp: std::time::Instant,
     last_engage: std::time::Instant,
     settle_until: std::time::Instant,
-    /// Entities whose collision/gravity/freeze still needs restoring. A single
-    /// release can be undone by a cutscene, respawn or vehicle transition, so
-    /// each one is re-released for a few seconds after no-clip is switched off.
-    releases: Vec<([u64; 2], std::time::Instant)>,
+    /// Brief velocity re-application after exiting no-clip so the engine's
+    /// unfreeze/collider wake-up tick does not swallow the exit momentum.
+    pending_exit_vel: Option<([u64; 2], [f32; 3], u8)>,
     was_on: bool,
 }
 
@@ -2027,7 +2026,7 @@ impl NoclipState {
             last_warp: now,
             last_engage: now,
             settle_until: now,
-            releases: Vec::new(),
+            pending_exit_vel: None,
             was_on: false,
         }
     }
@@ -2133,11 +2132,11 @@ pub fn noclip_warp_interval_ms(_speed_mps: f32) -> u64 {
 const NOCLIP_MAX_WARP_SECS: f32 = 0.05;
 
 /// Highest velocity (m/s) handed off to the physics engine when exiting
-/// no-clip. Keeps fast launches lively (~670 mph) without destabilising RAGE
-/// physics when toggling off at 5000–10000 m/s.
-const NOCLIP_MAX_EXIT_VEL: f32 = 300.0;
+/// no-clip. Matches the top menu speed so fast exits are not cut short by
+/// our own clamp (the game engine still applies its own physics limits).
+const NOCLIP_MAX_EXIT_VEL: f32 = 10_000.0;
 
-/// Clamps the live no-clip glide velocity for a clean physics hand-off on exit.
+/// Sanitises the live no-clip glide velocity for a clean physics hand-off on exit.
 pub fn noclip_exit_velocity(vel: [f32; 3]) -> [f32; 3] {
     if !vel.iter().all(|v| v.is_finite()) {
         return [0.0; 3];
@@ -2155,9 +2154,9 @@ pub fn noclip_exit_velocity(vel: [f32; 3]) -> [f32; 3] {
 }
 
 fn release_noclip_entity(image: usize, guid: [u64; 2]) {
-    set_entity_collision_ref(image, guid, true, true);
-    set_entity_gravity_ref(image, guid, true);
     freeze_entity_ref(image, guid, false);
+    set_entity_gravity_ref(image, guid, true);
+    set_entity_collision_ref(image, guid, true, true);
 }
 
 fn engage_noclip_entity(image: usize, guid: [u64; 2]) {
@@ -2242,18 +2241,6 @@ pub fn script_player_tick(image: usize) {
 
     let now = std::time::Instant::now();
 
-    // Re-release anything no-clip froze recently. The engine can re-apply a
-    // freeze after a cutscene, respawn or vehicle transition; without this the
-    // player stayed frozen once no-clip was switched off.
-    st.releases.retain(|(guid, until)| {
-        if now < *until {
-            release_noclip_entity(image, *guid);
-            true
-        } else {
-            false
-        }
-    });
-
     let want_on = NOCLIP.load(Ordering::Acquire);
     if !want_on {
         if st.was_on {
@@ -2263,7 +2250,6 @@ pub fn script_player_tick(image: usize) {
             let mut primary = prev;
             if let Some(g) = prev {
                 release_noclip_entity(image, g);
-                st.releases.push((g, now + Duration::from_secs(3)));
             }
             // Release the live player ped and its vehicle too, in case the
             // active reference changed without a tick seeing it.
@@ -2273,13 +2259,11 @@ pub fn script_player_tick(image: usize) {
                 let vehicle = vehicle_ped_is_using(image, guid);
                 if prev != Some(guid) {
                     release_noclip_entity(image, guid);
-                    st.releases.push((guid, now + Duration::from_secs(3)));
                 }
                 if let Some(v) = vehicle
                     && prev != Some(v)
                 {
                     release_noclip_entity(image, v);
-                    st.releases.push((v, now + Duration::from_secs(3)));
                 }
                 if primary.is_none() {
                     primary = Some(vehicle.unwrap_or(guid));
@@ -2287,17 +2271,30 @@ pub fn script_player_tick(image: usize) {
             }
             if let Some(target) = primary {
                 set_entity_velocity_ref(image, target, exit_vel);
+                if exit_vel.iter().any(|v| *v != 0.0) {
+                    st.pending_exit_vel = Some((target, exit_vel, 2));
+                } else {
+                    st.pending_exit_vel = None;
+                }
             }
             st.pos = None;
             st.cam_axes = None;
             st.vel = [0.0; 3];
             st.accel = [0.0; 3];
             say("noclip: off — restored collision, gravity and momentum".to_owned());
+        } else if let Some((target, vel, left)) = st.pending_exit_vel {
+            set_entity_velocity_ref(image, target, vel);
+            st.pending_exit_vel = if left > 1 {
+                Some((target, vel, left - 1))
+            } else {
+                None
+            };
         }
         return;
     }
 
     st.was_on = true;
+    st.pending_exit_vel = None;
 
     let Some(ped) = player_ped(image) else {
         return;
@@ -2313,7 +2310,6 @@ pub fn script_player_tick(image: usize) {
         if let Some(prev) = st.active_ref.take() {
             release_noclip_entity(image, prev);
             set_entity_velocity_ref(image, prev, [0.0, 0.0, 0.0]);
-            st.releases.push((prev, now + Duration::from_secs(3)));
         }
         engage_noclip_entity(image, target_guid);
         st.active_ref = Some(target_guid);
@@ -4477,9 +4473,10 @@ mod noclip_tests {
     #[test]
     fn noclip_exit_velocity_preserves_momentum_and_clamps_extremes() {
         assert_eq!(noclip_exit_velocity([10.0, -20.0, 5.0]), [10.0, -20.0, 5.0]);
+        assert_eq!(noclip_exit_velocity([3000.0, 4000.0, 0.0]), [3000.0, 4000.0, 0.0]);
         assert_eq!(noclip_exit_velocity([0.0, 0.0, 0.0]), [0.0, 0.0, 0.0]);
         assert_eq!(noclip_exit_velocity([f32::NAN, 10.0, 0.0]), [0.0, 0.0, 0.0]);
-        let capped = noclip_exit_velocity([3000.0, 4000.0, 0.0]);
+        let capped = noclip_exit_velocity([12_000.0, 16_000.0, 0.0]);
         let mag = (capped[0] * capped[0] + capped[1] * capped[1] + capped[2] * capped[2]).sqrt();
         assert!((mag - NOCLIP_MAX_EXIT_VEL).abs() < 1e-2, "got {mag}");
         assert!((capped[0] / capped[1] - 0.75).abs() < 1e-3);
