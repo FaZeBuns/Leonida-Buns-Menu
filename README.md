@@ -189,6 +189,30 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.6
+
+- **LARP moves to LarpCity v1.3.0 and its new home.** LarpCity now publishes
+  all code and releases at `git.larpcity.xyz`; its old GitHub repository is no
+  longer updated. The Buns LARP build is rebuilt from the v1.3.0 stable source
+  (`f2d29fea`) and packaged with the official `larp-v1.3.0-windows-FULL.zip`,
+  so the exe and its replacement shaders match. The launcher shows the new
+  home and installs this package.
+- **What v1.3.0 brings:** the scoped shader cache (an update re-translates
+  only the shaders it changes), a fix for the crash after about 30 minutes in
+  a descriptor table, archives read about 4x faster, the frame-generation
+  flicker fix on a driven car's bumper and wheels, keyboard/mouse and
+  controller fixes, F10 options that apply at once, and a clearer `play.log`
+  with the version, CPU, RAM, GPU and driver at the top.
+- **The Buns panel is ported to v1.3.0's input code.** Opening F8 still shows
+  the cursor and clears the clip, closing it restores the look lock, and the
+  title's mouse messages cannot take the lock back while the panel is up.
+  The rest of the menu and the shared save are unchanged.
+- **One slow first start.** v1.3.0 changed its shader cache key, so the first
+  launch translates every shader again and builds the pipelines once.
+  LarpCity reports 10–30 minutes, longer on older CPUs. Later starts reuse
+  the cache.
+- **Version 0.5.6** in the panel and launcher footer.
+
 ## What's new in 0.5.5.16
 
 - **Real on-foot momentum when exiting no-clip.** Standing ped locomotion

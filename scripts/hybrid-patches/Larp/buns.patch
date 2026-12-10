@@ -12,7 +12,7 @@ index 14b5157..70e3d79 100644
  tracing.workspace = true
  windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader", "Win32_System_SystemInformation"] }
 diff --git a/apps/larp/src/run.rs b/apps/larp/src/run.rs
-index 275cfcf..c93ebbc 100644
+index 4f9c459..8209ea6 100644
 --- a/apps/larp/src/run.rs
 +++ b/apps/larp/src/run.rs
 @@ -63,6 +63,9 @@ pub fn run(
@@ -38,10 +38,10 @@ index a5fa043..9f44e98 100644
  zlib-rs.workspace = true
  tracing.workspace = true
 diff --git a/crates/larp-gpu/src/host.rs b/crates/larp-gpu/src/host.rs
-index 353af08..c5b4e40 100644
+index b2e423f..d84843f 100644
 --- a/crates/larp-gpu/src/host.rs
 +++ b/crates/larp-gpu/src/host.rs
-@@ -16933,6 +16933,7 @@ impl Host {
+@@ -17418,6 +17418,7 @@ impl Host {
                      crate::slfg::before_present(crate::reflex::presenting(), [width, height]);
                  }
                  presented(p.swap_chain.Present(0, present_flags()));
@@ -49,7 +49,7 @@ index 353af08..c5b4e40 100644
                  if streamline {
                      crate::slfg::after_present();
                  }
-@@ -17116,6 +17117,12 @@ fn title_window() -> Option<HWND> {
+@@ -17617,6 +17618,12 @@ fn title_window() -> Option<HWND> {
              if process == windows::Win32::System::Threading::GetCurrentProcessId()
                  && IsWindowVisible(hwnd).as_bool()
              {
@@ -120,7 +120,7 @@ index 1d222b2..3e4b081 100644
          }
  
 diff --git a/crates/larp-hle/src/modules/gameinput/mouse.rs b/crates/larp-hle/src/modules/gameinput/mouse.rs
-index 14fb478..4c22ad5 100644
+index 019d26e..e101a34 100644
 --- a/crates/larp-hle/src/modules/gameinput/mouse.rs
 +++ b/crates/larp-hle/src/modules/gameinput/mouse.rs
 @@ -71,6 +71,14 @@ static RAW_INPUT_HWND: Mutex<usize> = Mutex::new(0);
@@ -138,7 +138,7 @@ index 14fb478..4c22ad5 100644
  static STORE_INIT: AtomicBool = AtomicBool::new(false);
  static MNK_LIVE_ENABLED: AtomicBool = AtomicBool::new(true);
  static REBIND_CAPTURING: AtomicBool = AtomicBool::new(false);
-@@ -2118,6 +2126,13 @@ fn owns_capture(hwnd: usize) -> bool {
+@@ -2155,6 +2163,13 @@ fn owns_capture(hwnd: usize) -> bool {
      active_capture_matches(is_captured(), capture_hwnd(), hwnd)
  }
  
@@ -152,7 +152,7 @@ index 14fb478..4c22ad5 100644
  #[cfg(windows)]
  fn hide_cursor_on_this_thread(hwnd: usize) {
      if hwnd == 0 {
-@@ -2479,6 +2494,8 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) ->
+@@ -2516,6 +2531,8 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) ->
          let prev_hwnd = CAPTURE_HWND.swap(0, Ordering::AcqRel);
          let prev = CAPTURED.swap(false, Ordering::AcqRel);
          if prev {
@@ -161,7 +161,7 @@ index 14fb478..4c22ad5 100644
              os_unclip();
              if hidden_here != 0 {
                  show_cursor_on_this_thread();
-@@ -2497,6 +2514,89 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) ->
+@@ -2534,6 +2551,89 @@ pub fn set_capture(hwnd: windows_sys::Win32::Foundation::HWND, capture: bool) ->
      }
  }
  
@@ -251,7 +251,7 @@ index 14fb478..4c22ad5 100644
  /// What the open world map does with a window message: whether the mouse is
  /// let go for it (and taken back once the map closes), and whether the
  /// message goes to the map (`crate::mapmouse`) instead of the play handling.
-@@ -2552,6 +2652,11 @@ pub fn handle_window_message(
+@@ -2589,6 +2689,11 @@ pub fn handle_window_message(
  
      reconcile_thread_cursor();
  
@@ -263,7 +263,7 @@ index 14fb478..4c22ad5 100644
      let target = hwnd as usize;
      let cleared_raw_target = if matches!(message, wm::WM_DESTROY | wm::WM_NCDESTROY) {
          clear_raw_input_hwnd(target)
-@@ -2571,6 +2676,30 @@ pub fn handle_window_message(
+@@ -2608,6 +2713,30 @@ pub fn handle_window_message(
          }
          return false;
      }
@@ -294,7 +294,7 @@ index 14fb478..4c22ad5 100644
      if target != 0
          && !matches!(message, wm::WM_INPUT | wm::WM_DESTROY | wm::WM_NCDESTROY)
          && raw_input_hwnd() == 0
-@@ -2628,7 +2757,7 @@ pub fn handle_window_message(
+@@ -2665,7 +2794,7 @@ pub fn handle_window_message(
  
      match message {
          wm::WM_SIZE | wm::WM_MOVE => {
@@ -303,7 +303,7 @@ index 14fb478..4c22ad5 100644
                  os_clip_center(hwnd);
              }
              false
-@@ -2637,7 +2766,7 @@ pub fn handle_window_message(
+@@ -2674,7 +2803,7 @@ pub fn handle_window_message(
              if target != 0 {
                  let _ = register_raw_mouse_for(target);
              }
@@ -312,7 +312,7 @@ index 14fb478..4c22ad5 100644
                  os_clip_center(hwnd);
              }
              false
-@@ -2663,7 +2792,7 @@ pub fn handle_window_message(
+@@ -2700,7 +2829,7 @@ pub fn handle_window_message(
                  if target != 0 {
                      let _ = register_raw_mouse_for(target);
                  }
@@ -321,7 +321,7 @@ index 14fb478..4c22ad5 100644
                      os_clip_center(hwnd);
                  }
              }
-@@ -3190,6 +3319,15 @@ fn stronger(key: f32, mouse: f32) -> f32 {
+@@ -3266,6 +3395,15 @@ fn ijkl_right_stick(keys: &[KeyState], flying: bool, flight: &FlightBinds) -> (f
  
  /// Builds a `PadState` from PC Mouse & Keyboard when `LARP_CONTROLS=mnk` or mouse is captured.
  pub(super) fn mnk_pad(keys: &[KeyState]) -> PadState {
@@ -335,9 +335,9 @@ index 14fb478..4c22ad5 100644
 +        return PadState::default();
 +    }
      let cfg = load_config();
-     let on = |vk: u8| -> f32 {
-         if key_held(keys, vk) {
-@@ -4397,6 +4535,9 @@ mod tests {
+ 
+     let direct_active = crate::mousehook::active();
+@@ -4499,6 +4637,9 @@ mod tests {
          raw_dx: i32,
          raw_dy: i32,
          wheel_accum: i32,
@@ -347,7 +347,7 @@ index 14fb478..4c22ad5 100644
      }
  
      #[cfg(windows)]
-@@ -4425,6 +4566,9 @@ mod tests {
+@@ -4527,6 +4668,9 @@ mod tests {
                  raw_dx: RAW_DX.load(Ordering::Relaxed),
                  raw_dy: RAW_DY.load(Ordering::Relaxed),
                  wheel_accum: WHEEL_ACCUM.load(Ordering::Relaxed),
@@ -357,7 +357,7 @@ index 14fb478..4c22ad5 100644
              };
              MNK_LIVE_ENABLED.store(true, Ordering::Relaxed);
              REBIND_CAPTURING.store(false, Ordering::Relaxed);
-@@ -4440,6 +4584,9 @@ mod tests {
+@@ -4542,6 +4686,9 @@ mod tests {
              RAW_DX.store(0, Ordering::Relaxed);
              RAW_DY.store(0, Ordering::Relaxed);
              WHEEL_ACCUM.store(0, Ordering::Relaxed);
@@ -367,7 +367,7 @@ index 14fb478..4c22ad5 100644
              saved
          }
      }
-@@ -4464,6 +4611,9 @@ mod tests {
+@@ -4566,6 +4713,9 @@ mod tests {
              RAW_DX.store(self.raw_dx, Ordering::Relaxed);
              RAW_DY.store(self.raw_dy, Ordering::Relaxed);
              WHEEL_ACCUM.store(self.wheel_accum, Ordering::Relaxed);
@@ -377,9 +377,9 @@ index 14fb478..4c22ad5 100644
          }
      }
  
-@@ -5259,4 +5409,100 @@ mod tests {
-             vec![MockOsOp::Unclip, MockOsOp::ShowCursor]
-         );
+@@ -5392,4 +5542,100 @@ mod tests {
+         assert_eq!(ijkl_right_stick(&[ks(b'K')], true, &cfg.flight), (0.0, 0.0));
+         assert_eq!(ijkl_right_stick(&[ks(b'L')], true, &cfg.flight), (0.0, 0.0));
      }
 +
 +    #[cfg(windows)]

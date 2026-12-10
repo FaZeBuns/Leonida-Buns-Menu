@@ -75,11 +75,11 @@ impl Build {
         }
     }
 
-    /// The GitHub repository this build comes from.
+    /// The repository this build comes from, as shown while it downloads.
     pub const fn repo(self) -> &'static str {
         match self {
             Build::Darner => "tyr0nsur/Darner",
-            Build::Larp => "larpcity/larp",
+            Build::Larp => "git.larpcity.xyz/larpcity/larp",
             _ => "FaZeBuns/Leonida-Buns-Menu",
         }
     }
@@ -91,7 +91,7 @@ impl Build {
             Build::Nvidia => "VIctory-NVIDIA with the Buns menu.",
             Build::Drumroll => "Drumroll (shared memory) with the Buns menu.",
             Build::Darner => "tyr0nsur's translator runtime, with its own F1 settings.",
-            Build::Larp => "larpcity/larp with the Buns menu and native F10 settings.",
+            Build::Larp => "LarpCity v1.3 with the Buns menu and native F10 settings.",
         }
     }
 
@@ -171,7 +171,7 @@ mod tests {
     fn larp_installs_its_own_complete_package() {
         assert!(!Build::Larp.is_victory());
         assert!(!Build::Larp.needs_d3d12());
-        assert_eq!(Build::Larp.repo(), "larpcity/larp");
+        assert_eq!(Build::Larp.repo(), "git.larpcity.xyz/larpcity/larp");
         assert_eq!(Build::Larp.exe_name(), "bin/larp.exe");
         assert_eq!(Build::Larp.asset(), "Victory-Larp.zip");
     }

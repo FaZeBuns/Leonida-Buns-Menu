@@ -89,20 +89,19 @@ FOLDER** opens the installed package. The launcher also starts LARP with
 `LARP_D3D12_DRED=1`, so the next device removal records the command and faulting
 address instead of `no breadcrumbs`.
 
-LARP itself is rebuilt from `larpcity/larp` `cb5d7f63` (the `v1.2.5` release)
-and packaged with the official `v1.2.5` Windows NVIDIA runtime. LarpCity still
-labels v1.2.5 a pre-release while v1.2.4 stays "Latest" until they promote it;
-v1.2.5 is the same source as the soaked v1.2.5-rc.1. An older package is
-replaced automatically when 0.5.5.6 or a later build is installed. The
-player's `options.ini`, `controls.ini`, `cache` and `data` are kept. v1.2.5
-reuses the v1.2.4 shader and pipeline cache, so an install that already has
-that cache only re-checks the pipelines on first start (about a minute on the
-maintainers' RTX 3070 Ti).
-A fresh install, or one still on 0.5.5.4 or older, has no v1.2.4 cache and
-rebuilds it once: about 7.5 minutes on an RTX 3070 Ti, and potentially 30–60
-minutes on slower CPUs. Later starts use the cache. v1.2.5 also prints the
-NVIDIA shader heap size at the top of `play.log`, so the 512 MiB default is
-visible in Larp's own log as well as in **LARP FIX**.
+LARP itself is rebuilt from `git.larpcity.xyz/larpcity/larp` at `f2d29fea`
+(the `v1.3.0` stable release) and packaged with the official `v1.3.0` Windows
+NVIDIA runtime (`larp-v1.3.0-windows-FULL.zip`). LarpCity moved its code and
+releases off GitHub; the old GitHub copy is no longer updated. An older
+package is replaced automatically when 0.5.6 or a later build is installed.
+The player's `options.ini`, `controls.ini`, `cache` and `data` are kept.
+v1.3.0 changed the shader cache key, so coming from v1.2.x the first start
+translates every shader again and builds the pipelines once: LarpCity reports
+10–30 minutes, longer on older CPUs. Later starts reuse the cache, and later
+Larp updates re-translate only the shaders they change. v1.3.0 also prints the
+version, commit, CPU, RAM, GPU and driver at the top of `play.log`, so the
+512 MiB shader heap default is visible in Larp's own log as well as in
+**LARP FIX**.
 
 ### Save library
 

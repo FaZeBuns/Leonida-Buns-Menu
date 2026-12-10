@@ -26,12 +26,16 @@ New-Item -ItemType Directory -Force $Dist | Out-Null
 New-Item -ItemType Directory -Force $Work | Out-Null
 
 # Pinned to the revision tested with the Buns menu. Update deliberately.
+# LarpCity moved off GitHub: code and releases live on its own server now.
 $repo = "larpcity/larp"
-$commit = "cb5d7f63daea6511946979887c7ffceb70fa6669"
+$tag = "v1.3.0"
+$commit = "f2d29fea48a920b608c2e750d25ebfe06e0288c2"
+$sourceUrl = "https://git.larpcity.xyz/$repo"
 # The official package that supplies the shader replacements, DLSS/FSR and
-# D3D12 support beside our patched exe. This is larp's current Windows NVIDIA release.
-$officialVersion = "v1.2.5"
-$officialAsset = "larp-v1.2.5-windows-FULL.zip"
+# D3D12 support beside our patched exe. This is LarpCity's current stable
+# Windows NVIDIA release.
+$officialVersion = "v1.3.0"
+$officialAsset = "larp-v1.3.0-windows-FULL.zip"
 
 function Write-Text([string]$Path, [string]$Text) {
     [IO.File]::WriteAllText($Path, $Text, (New-Object Text.UTF8Encoding($false)))
@@ -39,10 +43,11 @@ function Write-Text([string]$Path, [string]$Text) {
 
 $dir = Join-Path $Work "Larp"
 if (Test-Path $dir) { Remove-Item -Recurse -Force $dir }
-Write-Host "== Larp: $repo @ $commit"
-git clone --quiet "https://github.com/$repo.git" $dir
-git -C $dir fetch --quiet --depth 1 origin $commit
-git -C $dir checkout --quiet --detach $commit
+Write-Host "== Larp: $sourceUrl @ $commit"
+git clone --quiet --branch $tag --depth 1 "$sourceUrl.git" $dir
+if ($LASTEXITCODE -ne 0) { throw "cloning $sourceUrl failed" }
+$head = (git -C $dir rev-parse HEAD).Trim()
+if ($head -ne $commit) { throw "$tag is $head, not the pinned $commit" }
 
 # The same menu state/actions/hooks and the portable panel as the other
 # builds; Larp's GPU crate is `larp-gpu` and it has no victory-core.
@@ -114,7 +119,7 @@ $zip = $OfficialZip
 if (-not $zip) {
     $zip = Join-Path $Work $officialAsset
     if (-not (Test-Path $zip)) {
-        $url = "https://github.com/$repo/releases/download/$officialVersion/$officialAsset"
+        $url = "$sourceUrl/releases/download/$officialVersion/$officialAsset"
         Write-Host "== Larp package: $url"
         & curl.exe -fL --retry 3 --output $zip $url
         if ($LASTEXITCODE -ne 0) { throw "downloading the official Larp package failed" }
@@ -141,13 +146,15 @@ $readme = @"
 Buns Menu build for Larp
 ========================
 Menu version: $menuVersion
-Larp source:  https://github.com/$repo @ $commit
-Official runtime package: $officialVersion ($officialAsset)
+Larp source:  $sourceUrl @ $commit ($tag)
+Official runtime package: $officialVersion ($officialAsset) from git.larpcity.xyz
 
-An install that already has the v1.2.4 shader cache only re-checks Larp's
-pipelines on first start; v1.2.5 reuses that cache, so it takes about a minute.
-A fresh install, or one older than v1.2.4, rebuilds the cache once instead:
-30-60 minutes on a slow CPU.
+LarpCity's old GitHub copy is no longer updated. Code and releases come only
+from git.larpcity.xyz.
+v1.3.0 changed the shader cache key. The first start after this update
+translates every shader again and builds the pipelines once: LarpCity reports
+10-30 minutes, longer on older CPUs. Later starts reuse the cache, and later
+Larp updates re-translate only the shaders they change.
 BUILD.txt and the shader hashes in this folder describe LarpCity's official
 package; bin/larp.exe here is the Buns-menu rebuild, so its hash differs.
 
