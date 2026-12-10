@@ -18,7 +18,7 @@ use crate::builds::Build;
 use crate::github::{self, Release};
 use crate::install;
 use crate::library::SaveLibrary;
-use crate::paths::{self, GAME_EXE, Paths};
+use crate::paths::{self, GAME_EXE, Hotkeys, Paths};
 
 // Palette harmonized with docs/banner.gif (deep Leonida night + Vice sunset).
 const BG_TOP: Color32 = Color32::from_rgb(7, 9, 21);
@@ -64,6 +64,67 @@ enum Phase {
     Error,
 }
 
+/// One Buns world hotkey that the launcher can remap or switch off.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Hotkey {
+    God,
+    Noclip,
+    Waypoint,
+}
+
+impl Hotkey {
+    const ALL: [Self; 3] = [Self::God, Self::Noclip, Self::Waypoint];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::God => "God mode",
+            Self::Noclip => "No-clip",
+            Self::Waypoint => "Waypoint teleport",
+        }
+    }
+
+    fn description(self) -> &'static str {
+        match self {
+            Self::God => "Invincibility on and off (menu closed)",
+            Self::Noclip => "Fly with WASD, Space and Shift",
+            Self::Waypoint => "Warp to the map marker",
+        }
+    }
+
+    fn key<'a>(self, keys: &'a Hotkeys) -> &'a str {
+        match self {
+            Self::God => &keys.god,
+            Self::Noclip => &keys.noclip,
+            Self::Waypoint => &keys.waypoint,
+        }
+    }
+
+    fn key_mut<'a>(self, keys: &'a mut Hotkeys) -> &'a mut String {
+        match self {
+            Self::God => &mut keys.god,
+            Self::Noclip => &mut keys.noclip,
+            Self::Waypoint => &mut keys.waypoint,
+        }
+    }
+
+    /// The key cap text: `OFF` when the action is disabled.
+    fn display(self, keys: &Hotkeys) -> String {
+        let key = self.key(keys);
+        if key.is_empty() {
+            "OFF".to_owned()
+        } else {
+            key.to_owned()
+        }
+    }
+
+    /// Another action that already uses `key`, so two actions never share one.
+    fn other_uses(self, keys: &Hotkeys, key: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|other| *other != self && other.key(keys).eq_ignore_ascii_case(key))
+    }
+}
+
 enum Msg {
     Checked(Result<Release, String>),
     LauncherUpdating(String),
@@ -97,6 +158,10 @@ pub struct LauncherApp {
     larp_fix_pending: Option<std::time::Instant>,
     larp_fix_next: Option<std::time::Instant>,
     larp_message: Option<(String, bool)>,
+    keybinds_open: bool,
+    keybinds: Hotkeys,
+    keybind_listen: Option<Hotkey>,
+    keybind_note: Option<(String, bool)>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
 }
@@ -118,6 +183,7 @@ impl LauncherApp {
         let (tx, rx) = mpsc::channel();
         let mut library = SaveLibrary::default();
         library.refresh(&paths);
+        let keybinds = paths.hotkeys();
 
         let mut app = Self {
             paths,
@@ -143,6 +209,10 @@ impl LauncherApp {
             larp_fix_pending: None,
             larp_fix_next: None,
             larp_message: None,
+            keybinds_open: false,
+            keybinds,
+            keybind_listen: None,
+            keybind_note: None,
             tx,
             rx,
         };
@@ -949,9 +1019,9 @@ impl LauncherApp {
         }
     }
 
-    fn draw_keybinds_card(&self, ui: &mut egui::Ui, rect: Rect) {
-        let painter = ui.painter();
-        paint_glass_card(painter, rect);
+    fn draw_keybinds_card(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let painter = ui.painter().clone();
+        paint_glass_card(&painter, rect);
 
         let inner = rect.shrink2(Vec2::new(16.0, 14.0));
         let larp = self.build == Build::Larp;
@@ -959,7 +1029,7 @@ impl LauncherApp {
         // Card Header
         let header_h = 22.0;
         paint_section_title(
-            painter,
+            &painter,
             inner.min,
             if larp {
                 "LARP CONTROLS"
@@ -968,17 +1038,37 @@ impl LauncherApp {
             },
             CYAN,
         );
-        painter.text(
-            egui::pos2(inner.right(), inner.top() + header_h * 0.5),
-            Align2::RIGHT_CENTER,
-            if larp {
-                "F5 / F6 / F12"
-            } else {
-                "KBM + CONTROLLER"
+        let mut open_keybinds = false;
+        ui.scope_builder(
+            UiBuilder::new().max_rect(Rect::from_min_size(
+                egui::pos2(inner.right() - 64.0, inner.top()),
+                Vec2::new(64.0, header_h),
+            )),
+            |ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(
+                                egui::RichText::new("REMAP")
+                                    .font(semibold_font(10.0))
+                                    .color(CYAN),
+                            )
+                            .frame(false),
+                        )
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("Change or switch off the Buns world hotkeys")
+                        .clicked()
+                    {
+                        open_keybinds = true;
+                    }
+                });
             },
-            semibold_font(10.0),
-            TEXT_MUTED,
         );
+        if open_keybinds {
+            self.keybinds_open = true;
+            self.keybind_listen = None;
+            self.keybind_note = None;
+        }
 
         let mut y = inner.top() + header_h + 6.0;
         painter.line_segment(
@@ -994,7 +1084,7 @@ impl LauncherApp {
 
         // Section 1: Menu & Input
         paint_group_label(
-            painter,
+            &painter,
             egui::pos2(inner.left(), y),
             if larp { "BUNS MENU" } else { "MENU & INPUT" },
         );
@@ -1017,7 +1107,7 @@ impl LauncherApp {
         for (key, desc) in if larp { LARP_MENU_KEYS } else { MENU_KEYS } {
             let row_rect =
                 Rect::from_min_size(egui::pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
-            paint_keybind_row(painter, row_rect, key, desc);
+            paint_keybind_row(&painter, row_rect, key, desc);
             y += row_h;
         }
 
@@ -1030,7 +1120,7 @@ impl LauncherApp {
 
         // Section 2: World Hotkeys
         paint_group_label(
-            painter,
+            &painter,
             egui::pos2(inner.left(), y),
             if larp {
                 "BUNS + LARP KEYS"
@@ -1040,24 +1130,30 @@ impl LauncherApp {
         );
         y += 18.0;
 
-        const WORLD_KEYS: &[(&str, &str)] = &[
-            ("F4", "Bring nearest vehicle"),
-            ("F5", "Toggle god mode"),
-            ("F6", "Toggle no-clip fly (WASD)"),
-            ("F7", "Toggle FPS overlay"),
-            ("F12", "Teleport to map waypoint"),
-        ];
-        const LARP_WORLD_KEYS: &[(&str, &str)] = &[
-            ("F5", "Toggle god mode"),
-            ("F6", "Toggle no-clip fly (WASD)"),
-            ("F12", "Teleport to map waypoint"),
-            ("F10 / F", "Settings / account (native)"),
-            ("Space", "Screen narration (native)"),
-        ];
-        for (key, desc) in if larp { LARP_WORLD_KEYS } else { WORLD_KEYS } {
+        let god = Hotkey::God.display(&self.keybinds);
+        let noclip = Hotkey::Noclip.display(&self.keybinds);
+        let waypoint = Hotkey::Waypoint.display(&self.keybinds);
+        let world_keys: Vec<(String, &str)> = if larp {
+            vec![
+                (god, "Toggle god mode"),
+                (noclip, "Toggle no-clip fly (WASD)"),
+                (waypoint, "Teleport to map waypoint"),
+                ("F10 / F".to_owned(), "Settings / account (native)"),
+                ("Space".to_owned(), "Screen narration (native)"),
+            ]
+        } else {
+            vec![
+                ("F4".to_owned(), "Bring nearest vehicle"),
+                (god, "Toggle god mode"),
+                (noclip, "Toggle no-clip fly (WASD)"),
+                ("F7".to_owned(), "Toggle FPS overlay"),
+                (waypoint, "Teleport to map waypoint"),
+            ]
+        };
+        for (key, desc) in &world_keys {
             let row_rect =
                 Rect::from_min_size(egui::pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
-            paint_keybind_row(painter, row_rect, key, desc);
+            paint_keybind_row(&painter, row_rect, key, desc);
             y += row_h;
         }
 
@@ -1069,7 +1165,11 @@ impl LauncherApp {
         y += 8.0;
 
         // Section 3: Controller compact strip
-        paint_group_label(painter, egui::pos2(inner.left(), y), "CONTROLLER (XINPUT)");
+        paint_group_label(
+            &painter,
+            egui::pos2(inner.left(), y),
+            "CONTROLLER (XINPUT)",
+        );
         y += 18.0;
 
         let strip_h = (inner.bottom() - y).clamp(24.0, 30.0);
@@ -1084,7 +1184,7 @@ impl LauncherApp {
         for (btn, act, weight) in pad_items {
             let w = (avail * weight).round();
             let cell = Rect::from_min_size(egui::pos2(cx, y), Vec2::new(w, strip_h));
-            paint_controller_pill(painter, cell, btn, act);
+            paint_controller_pill(&painter, cell, btn, act);
             cx += w + gap;
         }
     }
@@ -1565,6 +1665,166 @@ impl LauncherApp {
         }
     }
 
+    /// The keybind remapper: change or switch off the Buns world hotkeys.
+    fn draw_keybinds_window(&mut self, ctx: &egui::Context) {
+        if !self.keybinds_open {
+            return;
+        }
+
+        // Capture before drawing, so the row shows the new key in this frame.
+        if let Some(action) = self.keybind_listen {
+            if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
+                self.keybind_listen = None;
+            } else if let Some(key) = pressed_remap_key(ctx) {
+                if menu_key(key) {
+                    self.keybind_note = Some((
+                        format!("{key} opens the Buns Menu. Pick another key."),
+                        true,
+                    ));
+                } else if let Some(other) = action.other_uses(&self.keybinds, key) {
+                    self.keybind_note = Some((
+                        format!("{key} is already used by {}.", other.label()),
+                        true,
+                    ));
+                } else {
+                    *action.key_mut(&mut self.keybinds) = key.to_owned();
+                    self.keybind_listen = None;
+                    self.persist_keybinds(format!(
+                        "{} is now {key}. It applies the next time you press Play.",
+                        action.label()
+                    ));
+                }
+            }
+        }
+
+        let mut open = true;
+        egui::Window::new("Keybinds")
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_width(540.0)
+            .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
+            .show(ctx, |ui| {
+                ui.label(
+                    egui::RichText::new("BUNS WORLD HOTKEYS")
+                        .font(semibold_font(11.0))
+                        .color(CYAN),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "Click a key, then press the new one. Use OFF to free a key for \
+                         another mod menu. Changes apply the next time you press Play.",
+                    )
+                    .color(TEXT_SECONDARY),
+                );
+                ui.add_space(8.0);
+
+                egui::Grid::new("keybind-grid")
+                    .num_columns(3)
+                    .spacing([12.0, 10.0])
+                    .show(ui, |ui| {
+                        for action in Hotkey::ALL {
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    egui::RichText::new(action.label())
+                                        .font(semibold_font(13.0))
+                                        .color(TEXT_PRIMARY),
+                                );
+                                ui.label(
+                                    egui::RichText::new(action.description())
+                                        .small()
+                                        .color(TEXT_MUTED),
+                                );
+                            });
+
+                            let listening = self.keybind_listen == Some(action);
+                            let key_text = if listening {
+                                "PRESS A KEY...".to_owned()
+                            } else {
+                                action.display(&self.keybinds)
+                            };
+                            let color = if listening {
+                                AMBER
+                            } else if action.key(&self.keybinds).is_empty() {
+                                TEXT_MUTED
+                            } else {
+                                CYAN
+                            };
+                            let key_button = egui::Button::new(
+                                egui::RichText::new(key_text)
+                                    .font(FontId::monospace(12.0))
+                                    .color(color),
+                            )
+                            .min_size(Vec2::new(116.0, 30.0));
+                            if ui
+                                .add(key_button)
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .clicked()
+                            {
+                                self.keybind_listen = Some(action);
+                                self.keybind_note = None;
+                            }
+
+                            let off = egui::Button::new(
+                                egui::RichText::new("OFF").font(semibold_font(10.0)),
+                            )
+                            .min_size(Vec2::new(46.0, 30.0));
+                            if ui
+                                .add_enabled(!action.key(&self.keybinds).is_empty(), off)
+                                .on_hover_text("Switch this hotkey off")
+                                .clicked()
+                            {
+                                action.key_mut(&mut self.keybinds).clear();
+                                self.keybind_listen = None;
+                                self.persist_keybinds(format!("{} is off.", action.label()));
+                            }
+                            ui.end_row();
+                        }
+                    });
+
+                ui.add_space(8.0);
+                if let Some(action) = self.keybind_listen {
+                    ui.label(
+                        egui::RichText::new(format!(
+                            "Press a key for {}. Esc cancels.",
+                            action.label()
+                        ))
+                        .color(AMBER),
+                    );
+                }
+                if let Some((note, error)) = &self.keybind_note {
+                    ui.label(egui::RichText::new(note).color(if *error { RED } else { GREEN }));
+                }
+
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    if ui.button("RESET DEFAULTS").clicked() {
+                        self.keybinds = Hotkeys::default();
+                        self.keybind_listen = None;
+                        self.persist_keybinds("Default keys restored.".to_owned());
+                    }
+                    ui.label(
+                        egui::RichText::new("The Buns Menu key stays F8 (F1 outside Larp).")
+                            .small()
+                            .color(TEXT_MUTED),
+                    );
+                });
+            });
+        if !open {
+            self.keybinds_open = false;
+        }
+    }
+
+    /// Saves the keybinds and shows the result in the keybind window.
+    fn persist_keybinds(&mut self, message: String) {
+        match self.paths.save_hotkeys(&self.keybinds) {
+            Ok(()) => self.keybind_note = Some((message, false)),
+            Err(error) => {
+                self.keybind_note = Some((format!("Could not save the keybinds: {error:#}"), true))
+            }
+        }
+    }
+
     /// Larp's mid-game close: the NVIDIA shader heap its own docs name as the
     /// cause, the last crash it recorded, and the elevated one-click fix.
     fn draw_larp_fix_window(&mut self, ctx: &egui::Context) {
@@ -1780,6 +2040,7 @@ impl eframe::App for LauncherApp {
         });
 
         self.draw_saves_window(ctx);
+        self.draw_keybinds_window(ctx);
         self.draw_larp_fix_window(ctx);
     }
 }
@@ -1856,6 +2117,21 @@ fn install_fonts(ctx: &egui::Context) {
     }
 
     ctx.set_fonts(fonts);
+}
+
+/// Whether a key already belongs to the menu itself and must stay free.
+fn menu_key(key: &str) -> bool {
+    key.eq_ignore_ascii_case("F8") || key.eq_ignore_ascii_case("F1")
+}
+
+/// The first remappable key pressed this frame, by its saved name.
+fn pressed_remap_key(ctx: &egui::Context) -> Option<&'static str> {
+    ctx.input(|input| {
+        paths::REMAP_KEYS.iter().find_map(|(label, _)| {
+            let key = egui::Key::from_name(label)?;
+            input.key_pressed(key).then_some(*label)
+        })
+    })
 }
 
 /// The build menu's right-hand column: GitHub's asset age in whole days.
@@ -2847,8 +3123,49 @@ fn load_logo(cc: &eframe::CreationContext<'_>) -> Option<egui::TextureHandle> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use image::AnimationDecoder as _;
     use image::codecs::gif::GifDecoder;
+
+    #[test]
+    fn every_remappable_key_has_an_egui_name() {
+        for (label, _) in paths::REMAP_KEYS {
+            assert!(
+                egui::Key::from_name(label).is_some(),
+                "{label} must be capturable"
+            );
+        }
+    }
+
+    #[test]
+    fn keybind_rows_hide_or_name_their_key() {
+        let keys = Hotkeys {
+            god: "F5".to_owned(),
+            noclip: String::new(),
+            waypoint: "PageUp".to_owned(),
+        };
+        assert_eq!(Hotkey::God.display(&keys), "F5");
+        assert_eq!(Hotkey::Noclip.display(&keys), "OFF");
+        assert_eq!(Hotkey::Waypoint.display(&keys), "PageUp");
+    }
+
+    #[test]
+    fn a_key_already_in_use_is_named() {
+        let keys = Hotkeys {
+            god: "F5".to_owned(),
+            noclip: String::new(),
+            waypoint: "f5".to_owned(),
+        };
+        assert_eq!(Hotkey::God.other_uses(&keys, "F5"), Some(Hotkey::Waypoint));
+        assert_eq!(Hotkey::Noclip.other_uses(&keys, "F6"), None);
+    }
+
+    #[test]
+    fn the_menu_keys_stay_reserved() {
+        assert!(menu_key("F8"));
+        assert!(menu_key("f1"));
+        assert!(!menu_key("F6"));
+    }
 
     #[test]
     fn the_embedded_buns_banner_decodes() {

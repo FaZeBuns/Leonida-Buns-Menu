@@ -848,6 +848,7 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        apply_hotkeys(&mut command, paths);
         return Ok(command);
     }
     if build == Build::Darner {
@@ -870,6 +871,7 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        apply_hotkeys(&mut command, paths);
         return Ok(command);
     }
     paths.write_victory_toml(game_dir)?;
@@ -925,7 +927,16 @@ fn runtime_command(paths: &Paths, game_dir: &Path, build: Build) -> Result<Comma
                 .join(format!("cache-{}", build.id())),
         );
     }
+    apply_hotkeys(&mut command, paths);
     Ok(command)
+}
+
+/// Hands the saved keybinds to the mod. A `0` value switches that world hotkey
+/// off, which is how a player frees F6 for another mod menu.
+fn apply_hotkeys(command: &mut Command, paths: &Paths) {
+    for (name, value) in paths.hotkeys().env_pairs() {
+        command.env(name, value);
+    }
 }
 
 pub fn open_folder(path: &Path) -> Result<()> {
@@ -1384,6 +1395,38 @@ mod tests {
             env.get(std::ffi::OsStr::new("VICTORY_DATA_DIR"))
                 .and_then(|value| *value),
             Some(paths.save_data_root().as_os_str())
+        );
+    }
+
+    #[test]
+    fn saved_hotkeys_reach_the_runtime() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join(GAME_EXE), b"fixture").unwrap();
+        let paths = Paths::at(dir.path());
+        paths
+            .save_hotkeys(&crate::paths::Hotkeys {
+                god: "F5".to_owned(),
+                noclip: String::new(),
+                waypoint: "F12".to_owned(),
+            })
+            .unwrap();
+        let command = runtime_command(&paths, dir.path(), Build::Hydra).unwrap();
+        let env: std::collections::BTreeMap<_, _> = command.get_envs().collect();
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_KEY_GOD"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("116"))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_KEY_NOCLIP"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("0")),
+            "OFF must reach the mod as 0"
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_KEY_WAYPOINT"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("123"))
         );
     }
 

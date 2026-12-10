@@ -3845,6 +3845,36 @@ fn wild_test(distance: f32) {
     ));
 }
 
+/// Reads a `VICTORY_KEY_*` value from the launcher's keybind window.
+///
+/// A missing variable keeps the built-in key. `0`, an empty value or `off`
+/// switches the action off, and a malformed value is treated as off so a typo
+/// never binds a surprise key.
+fn world_key(name: &str, default: u32) -> Option<i32> {
+    parse_world_key(std::env::var(name).ok().as_deref(), default)
+}
+
+fn parse_world_key(value: Option<&str>, default: u32) -> Option<i32> {
+    let Some(value) = value else {
+        return Some(default as i32);
+    };
+    let value = value.trim();
+    if value.is_empty() || value.eq_ignore_ascii_case("off") {
+        return None;
+    }
+    value
+        .parse::<u32>()
+        .ok()
+        .filter(|code| (1..=0xFF).contains(code))
+        .map(|code| code as i32)
+}
+
+/// Whether a key the launcher mapped, if any, is held right now.
+fn world_key_down(code: Option<i32>) -> bool {
+    // SAFETY: GetAsyncKeyState only reads keyboard state.
+    code.is_some_and(|code| unsafe { GetAsyncKeyState(code) } < 0)
+}
+
 /// HOLD F9 while walking; TAP F10 once you are standing still. The walk window is
 /// exactly the time F9 is held, and the still window is the five seconds after
 /// F10, so the player controls the timing and nothing is inferred from a guess.
@@ -3862,6 +3892,11 @@ pub fn hotkeys() {
         // thread still runs the money file automation and keeps the no-clip
         // key mask current below.
         let keyboard = !crate::larp_host();
+        // The launcher's KEYBINDS window can change or switch off the three
+        // world keys this thread owns. A missing value keeps the built-in key.
+        let god_key = world_key("VICTORY_KEY_GOD", 0x74);
+        let noclip_key = world_key("VICTORY_KEY_NOCLIP", 0x75);
+        let waypoint_key = world_key("VICTORY_KEY_WAYPOINT", 0x7B);
         let mut session: Option<(Vec<Track>, Vec<usize>)> = None;
         // Unattended money runs: `VICTORY_MONEY_SCAN=90` scans ninety seconds
         // after start, reading the amounts from money.txt, and
@@ -3896,9 +3931,9 @@ pub fn hotkeys() {
             let f9 = unsafe { GetAsyncKeyState(0x78) } < 0;
             let f10 = unsafe { GetAsyncKeyState(0x79) } < 0;
             let f11 = unsafe { GetAsyncKeyState(0x7A) } < 0;
-            let f12 = unsafe { GetAsyncKeyState(0x7B) } < 0;
-            let f5 = unsafe { GetAsyncKeyState(0x74) } < 0;
-            let f6 = unsafe { GetAsyncKeyState(0x75) } < 0;
+            let f12 = world_key_down(waypoint_key);
+            let f5 = world_key_down(god_key);
+            let f6 = world_key_down(noclip_key);
             let f7 = unsafe { GetAsyncKeyState(0x76) } < 0;
             let f3 = unsafe { GetAsyncKeyState(0x72) } < 0;
             let f4 = unsafe { GetAsyncKeyState(0x73) } < 0;
@@ -4458,6 +4493,21 @@ mod god_tests {
         assert_eq!(god_native_change(false, true), Some(false));
         assert_eq!(god_native_change(true, true), None);
         assert_eq!(god_native_change(false, false), None);
+    }
+}
+
+#[cfg(test)]
+mod launcher_keybind_tests {
+    use super::*;
+
+    #[test]
+    fn launcher_overrides_keep_their_meaning() {
+        assert_eq!(parse_world_key(None, 0x75), Some(0x75));
+        assert_eq!(parse_world_key(Some("117"), 0x74), Some(117));
+        assert_eq!(parse_world_key(Some(" 0 "), 0x74), None);
+        assert_eq!(parse_world_key(Some("off"), 0x74), None);
+        assert_eq!(parse_world_key(Some("banana"), 0x74), None);
+        assert_eq!(parse_world_key(Some("300"), 0x74), None);
     }
 }
 

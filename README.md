@@ -80,6 +80,10 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 
 ## Keybinds
 
+The launcher's **REMAP** window changes or switches off the three Buns world
+hotkeys: **God mode**, **No-clip** and **Waypoint teleport**. The table shows
+the default keys. A remapped key applies the next time you press **Play**.
+
 | Key | Action |
 | :--- | :--- |
 | **F8** (or **F1** outside Darner/Larp) | Open / close the menu |
@@ -188,6 +192,18 @@ For how the launcher works and how releases are published, see
 **[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
+
+## What's new in 0.5.6.1
+
+- **Keybind remapper in the launcher.** Press **REMAP** on the CONTROLS &
+  KEYBINDS card to open the Keybinds window. It changes or switches off
+  **God mode** (default F5), **No-clip** (default F6) and **Waypoint
+  teleport** (default F12). Click a key and press the new one, or press
+  **OFF** to free it. For example, switch No-clip off to give F6 back to
+  another mod menu. **RESET DEFAULTS** restores the documented keys, and two
+  actions cannot share one key. The choice is saved in `launcher.toml` and
+  applies the next time you press **Play**.
+- **Version 0.5.6.1** in the panel and launcher footer.
 
 ## What's new in 0.5.6
 

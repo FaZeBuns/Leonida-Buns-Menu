@@ -70,6 +70,11 @@ open or closed:
 | F10 | Health probe |
 | F8 (F1 outside Darner/Larp) | Open the panel |
 
+God mode, no-clip and waypoint teleport can be changed or switched off in the
+launcher's **REMAP** window. The keys in the table are the defaults. A changed
+key applies the next time the launcher starts the game; the panel key itself
+stays F8 (F1 outside Darner/Larp).
+
 On **Larp**, **F5** (god, panel closed), **F6** (no-clip) and **F12**
 (waypoint teleport) work like the other builds. The rest of the F-row
 (F1-F4, F7, F9-F11) stays with Larp's built-in keyboard input and its own F10

@@ -47,6 +47,21 @@ and the game while it is open. Larp uses its own native mouse and keyboard
 path and its own layout: its Classic preset and `controls.ini` name the keys,
 and the settings screen shows the same bindings.
 
+## Keybinds
+
+**REMAP** on the launcher's CONTROLS & KEYBINDS card opens the **Keybinds**
+window. It changes or switches off the three Buns world hotkeys: **God mode**
+(default F5), **No-clip** (default F6) and **Waypoint teleport** (default F12).
+Click a key, then press the new one. **OFF** switches that action off, and
+**RESET DEFAULTS** puts the documented keys back. Two actions cannot share a
+key.
+
+The launcher saves the choice in `launcher.toml` and passes it to the runtime
+as `VICTORY_KEY_GOD`, `VICTORY_KEY_NOCLIP` and `VICTORY_KEY_WAYPOINT`. Each
+value is a Windows virtual-key code; `0` means off. A change applies the next
+time **PLAY** starts the game. The Buns Menu key stays F8 on Larp and F8/F1 on
+the other builds, and Larp's own F-row is not touched.
+
 ## One save for every build
 
 Every runtime reads and writes the same profile, so switching between Hydra,

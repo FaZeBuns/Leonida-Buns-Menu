@@ -21,6 +21,126 @@ pub const D3D12_DLL: &str = "D3D12Core.dll";
 /// The title folder the game writes its saves and storage into.
 pub const SAVE_TITLE: &str = "7952987A";
 
+/// The keys the launcher's keybind window offers, with their Windows
+/// virtual-key codes. Only plain keys are listed: no modifier-only keys, so a
+/// binding never swallows Shift, Ctrl or Alt from the title.
+pub const REMAP_KEYS: &[(&str, u32)] = &[
+    ("F1", 0x70),
+    ("F2", 0x71),
+    ("F3", 0x72),
+    ("F4", 0x73),
+    ("F5", 0x74),
+    ("F6", 0x75),
+    ("F7", 0x76),
+    ("F8", 0x77),
+    ("F9", 0x78),
+    ("F10", 0x79),
+    ("F11", 0x7A),
+    ("F12", 0x7B),
+    ("Insert", 0x2D),
+    ("Delete", 0x2E),
+    ("Home", 0x24),
+    ("End", 0x23),
+    ("PageUp", 0x21),
+    ("PageDown", 0x22),
+    ("Space", 0x20),
+    ("Tab", 0x09),
+    ("A", 0x41),
+    ("B", 0x42),
+    ("C", 0x43),
+    ("D", 0x44),
+    ("E", 0x45),
+    ("F", 0x46),
+    ("G", 0x47),
+    ("H", 0x48),
+    ("I", 0x49),
+    ("J", 0x4A),
+    ("K", 0x4B),
+    ("L", 0x4C),
+    ("M", 0x4D),
+    ("N", 0x4E),
+    ("O", 0x4F),
+    ("P", 0x50),
+    ("Q", 0x51),
+    ("R", 0x52),
+    ("S", 0x53),
+    ("T", 0x54),
+    ("U", 0x55),
+    ("V", 0x56),
+    ("W", 0x57),
+    ("X", 0x58),
+    ("Y", 0x59),
+    ("Z", 0x5A),
+    ("0", 0x30),
+    ("1", 0x31),
+    ("2", 0x32),
+    ("3", 0x33),
+    ("4", 0x34),
+    ("5", 0x35),
+    ("6", 0x36),
+    ("7", 0x37),
+    ("8", 0x38),
+    ("9", 0x39),
+];
+
+/// The Windows virtual-key code for a saved key name. `0` means the action is
+/// switched off or the name is not one the remapper offers.
+pub fn windows_key_code(name: &str) -> u32 {
+    REMAP_KEYS
+        .iter()
+        .find(|(label, _)| label.eq_ignore_ascii_case(name))
+        .map_or(0, |(_, code)| *code)
+}
+
+/// The Buns world hotkeys the launcher lets a player change. An empty name
+/// switches that action off. The defaults match the documented keys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hotkeys {
+    #[serde(default = "default_god_key")]
+    pub god: String,
+    #[serde(default = "default_noclip_key")]
+    pub noclip: String,
+    #[serde(default = "default_waypoint_key")]
+    pub waypoint: String,
+}
+
+fn default_god_key() -> String {
+    "F5".to_owned()
+}
+
+fn default_noclip_key() -> String {
+    "F6".to_owned()
+}
+
+fn default_waypoint_key() -> String {
+    "F12".to_owned()
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Self {
+            god: default_god_key(),
+            noclip: default_noclip_key(),
+            waypoint: default_waypoint_key(),
+        }
+    }
+}
+
+impl Hotkeys {
+    /// The `VICTORY_KEY_*` values the mod reads: a virtual-key code, `0` when
+    /// the player switched the action off.
+    pub fn env_pairs(&self) -> [(&'static str, String); 3] {
+        [
+            ("VICTORY_KEY_GOD", windows_key_code(&self.god).to_string()),
+            ("VICTORY_KEY_NOCLIP", windows_key_code(&self.noclip).to_string()),
+            (
+                "VICTORY_KEY_WAYPOINT",
+                windows_key_code(&self.waypoint).to_string(),
+            ),
+        ]
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Paths {
     pub root: PathBuf,
@@ -54,6 +174,9 @@ pub struct LauncherConfig {
     /// existed. New menu choices after this migration are left alone.
     #[serde(default)]
     pub keyboard_pad_migrated: bool,
+    /// The Buns world hotkeys, changed in the launcher's keybind window.
+    #[serde(default)]
+    pub hotkeys: Hotkeys,
     /// The last per-build profile merged into the shared save, as
     /// `<label>|<newest mtime seconds>|<highest version>`. It keeps a deleted
     /// or reset shared save from being refilled by the same stale copy, while
@@ -220,6 +343,20 @@ impl Paths {
             .ok()
             .and_then(|text| toml::from_str(&text).ok())
             .unwrap_or_default()
+    }
+
+    /// The saved keybinds, or the defaults for a config written before the
+    /// remapper existed.
+    pub fn hotkeys(&self) -> Hotkeys {
+        self.load_config().hotkeys
+    }
+
+    /// Saves the keybinds beside the game folder and build choice. The mod
+    /// reads them as `VICTORY_KEY_*` on the next launch.
+    pub fn save_hotkeys(&self, hotkeys: &Hotkeys) -> Result<()> {
+        let mut config = self.load_config();
+        config.hotkeys = hotkeys.clone();
+        self.save_config(&config)
     }
 
     pub fn save_config(&self, config: &LauncherConfig) -> Result<()> {
@@ -870,6 +1007,38 @@ mod tests {
             Some("v0.1.0")
         );
         assert!(!parsed.keyboard_pad_migrated);
+    }
+
+    #[test]
+    fn hotkeys_default_and_round_trip_through_the_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        assert_eq!(paths.hotkeys(), Hotkeys::default());
+
+        let keys = Hotkeys {
+            god: "G".to_owned(),
+            noclip: String::new(),
+            waypoint: "PageUp".to_owned(),
+        };
+        paths.save_hotkeys(&keys).unwrap();
+        assert_eq!(paths.hotkeys(), keys);
+        assert_eq!(
+            paths.load_config().hotkeys.env_pairs(),
+            [
+                ("VICTORY_KEY_GOD", "71".to_owned()),
+                ("VICTORY_KEY_NOCLIP", "0".to_owned()),
+                ("VICTORY_KEY_WAYPOINT", "33".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn key_names_map_to_windows_virtual_keys() {
+        assert_eq!(windows_key_code("F6"), 0x75);
+        assert_eq!(windows_key_code("f6"), 0x75);
+        assert_eq!(windows_key_code("PageUp"), 0x21);
+        assert_eq!(windows_key_code(""), 0);
+        assert_eq!(windows_key_code("F13"), 0);
     }
 
     #[test]
