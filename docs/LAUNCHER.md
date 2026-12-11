@@ -67,13 +67,14 @@ hotkey:
 | Clear wanted level | OFF | Clear the wanted level |
 | FPS overlay | F7 | Show or hide the FPS overlay |
 
-The rows sit under **PLAYER**, **VEHICLE** and **WORLD** headings, each with
-an **ON/OFF** switch. Click an action, then click any key on the full keyboard
-below: letters, numbers, F-keys, punctuation and navigation keys all work. An
-action that starts off gets a free letter key when you click **ON**. F1 and F8
-stay with the Buns Menu. Modifier keys, Esc, Enter, Backspace and the arrow
-keys are shown but cannot be hotkeys. The key is saved at once. **RESET
-DEFAULTS** puts the documented keys back, and two actions cannot share a key.
+The rows sit under **PLAYER** and **VEHICLE / WORLD**, each with an
+**ON/OFF** switch. Click a feature or its key, then press the key you want on
+your keyboard: letters, numbers, F-keys, punctuation and navigation keys all
+work. Press **Esc** to cancel. An action that starts off gets a free letter key
+when you click **ON**. F1 and F8 stay with the Buns Menu. Modifier keys, Esc,
+Enter, Backspace and the arrow keys cannot be hotkeys. The key is saved at
+once. **RESET DEFAULTS** puts the documented keys back, and two actions cannot
+share a key.
 
 The launcher saves the choice in `launcher.toml` and passes it to the runtime
 as `VICTORY_KEY_GOD`, `VICTORY_KEY_NOCLIP`, `VICTORY_KEY_NOCLIP_UP`,

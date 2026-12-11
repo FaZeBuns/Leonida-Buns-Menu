@@ -200,6 +200,16 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.6.4
+
+- **A smaller, easier Keybind Remapper.** The big on-screen keyboard is gone.
+  Click a feature, then press the key you want. **Esc** cancels. Every feature
+  still has its own **ON/OFF** switch.
+- **The window fits.** The remapper is now a compact two-column window, so the
+  close button stays visible and nothing hangs below the launcher window. The
+  launcher also opens a little larger by default.
+- **Version 0.5.6.4** in the panel and launcher footer.
+
 ## What's new in 0.5.6.3
 
 - **Remap every feature, not just three.** The Keybind Remapper now lists all

@@ -14,7 +14,7 @@ use app::LauncherApp;
 use paths::Paths;
 
 /// The build number a person reads; the runtime's menu shows the same one.
-pub const VERSION: &str = "0.5.6.3";
+pub const VERSION: &str = "0.5.6.4";
 
 fn main() -> eframe::Result<()> {
     if std::env::args().any(|arg| arg == "--version" || arg == "-V") {
@@ -48,8 +48,8 @@ fn main() -> eframe::Result<()> {
     }
 
     let mut viewport = eframe::egui::ViewportBuilder::default()
-        .with_inner_size([1020.0, 640.0])
-        .with_min_inner_size([960.0, 610.0])
+        .with_inner_size([1080.0, 700.0])
+        .with_min_inner_size([1000.0, 650.0])
         .with_title("Leonida Buns Menu");
     if let Some(icon) = load_icon() {
         viewport = viewport.with_icon(std::sync::Arc::new(icon));
