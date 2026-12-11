@@ -193,6 +193,19 @@ For how the launcher works and how releases are published, see
 
 ---
 
+## What's new in 0.5.6.2
+
+- **The REMAP button is now easy to find.** It is bigger, green and gently
+  flashing, with a small red **NEW** tag.
+- **A full keyboard remapper.** The Keybind Remapper window shows **God mode**,
+  **No-clip** and **Waypoint teleport** with **ON/OFF** switches at the top.
+  Click an action, then click any key on the full keyboard below. Letters,
+  numbers, F-keys, punctuation and navigation keys all work. F1 and F8 stay
+  with the Buns Menu, and modifier keys, Esc, Enter, Backspace and the arrow
+  keys are shown but cannot be hotkeys. The key is saved at once and applies
+  the next time you press **Play**.
+- **Version 0.5.6.2** in the panel and launcher footer.
+
 ## What's new in 0.5.6.1
 
 - **Keybind remapper in the launcher.** Press **REMAP** on the CONTROLS &

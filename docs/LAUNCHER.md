@@ -49,12 +49,15 @@ and the settings screen shows the same bindings.
 
 ## Keybinds
 
-**REMAP** on the launcher's CONTROLS & KEYBINDS card opens the **Keybinds**
-window. It changes or switches off the three Buns world hotkeys: **God mode**
-(default F5), **No-clip** (default F6) and **Waypoint teleport** (default F12).
-Click a key, then press the new one. **OFF** switches that action off, and
-**RESET DEFAULTS** puts the documented keys back. Two actions cannot share a
-key.
+The green **REMAP** button on the launcher's CONTROLS & KEYBINDS card opens the
+**Keybind Remapper** window. It changes or switches off the three Buns world
+hotkeys: **God mode** (default F5), **No-clip** (default F6) and **Waypoint
+teleport** (default F12). The three actions sit at the top with **ON/OFF**
+switches. Click an action, then click any key on the full keyboard below:
+letters, numbers, F-keys, punctuation and navigation keys all work. F1 and F8
+stay with the Buns Menu. Modifier keys, Esc, Enter, Backspace and the arrow
+keys are shown but cannot be hotkeys. The key is saved at once. **RESET
+DEFAULTS** puts the documented keys back, and two actions cannot share a key.
 
 The launcher saves the choice in `launcher.toml` and passes it to the runtime
 as `VICTORY_KEY_GOD`, `VICTORY_KEY_NOCLIP` and `VICTORY_KEY_WAYPOINT`. Each

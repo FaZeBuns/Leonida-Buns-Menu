@@ -81,6 +81,17 @@ pub const REMAP_KEYS: &[(&str, u32)] = &[
     ("7", 0x37),
     ("8", 0x38),
     ("9", 0x39),
+    ("Backtick", 0xC0),
+    ("Minus", 0xBD),
+    ("Equals", 0xBB),
+    ("OpenBracket", 0xDB),
+    ("CloseBracket", 0xDD),
+    ("Backslash", 0xDC),
+    ("Semicolon", 0xBA),
+    ("Quote", 0xDE),
+    ("Comma", 0xBC),
+    ("Period", 0xBE),
+    ("Slash", 0xBF),
 ];
 
 /// The Windows virtual-key code for a saved key name. `0` means the action is

@@ -83,14 +83,6 @@ impl Hotkey {
         }
     }
 
-    fn description(self) -> &'static str {
-        match self {
-            Self::God => "Invincibility on and off (menu closed)",
-            Self::Noclip => "Fly with WASD, Space and Shift",
-            Self::Waypoint => "Warp to the map marker",
-        }
-    }
-
     fn key<'a>(self, keys: &'a Hotkeys) -> &'a str {
         match self {
             Self::God => &keys.god,
@@ -114,6 +106,15 @@ impl Hotkey {
             "OFF".to_owned()
         } else {
             key.to_owned()
+        }
+    }
+
+    /// The key this action gets when it is switched back on.
+    fn default_key(self) -> &'static str {
+        match self {
+            Self::God => "F5",
+            Self::Noclip => "F6",
+            Self::Waypoint => "F12",
         }
     }
 
@@ -160,7 +161,7 @@ pub struct LauncherApp {
     larp_message: Option<(String, bool)>,
     keybinds_open: bool,
     keybinds: Hotkeys,
-    keybind_listen: Option<Hotkey>,
+    keybind_target: Hotkey,
     keybind_note: Option<(String, bool)>,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
@@ -211,7 +212,7 @@ impl LauncherApp {
             larp_message: None,
             keybinds_open: false,
             keybinds,
-            keybind_listen: None,
+            keybind_target: Hotkey::God,
             keybind_note: None,
             tx,
             rx,
@@ -1019,7 +1020,7 @@ impl LauncherApp {
         }
     }
 
-    fn draw_keybinds_card(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    fn draw_keybinds_card(&mut self, ui: &mut egui::Ui, rect: Rect, time: f32) {
         let painter = ui.painter().clone();
         paint_glass_card(&painter, rect);
 
@@ -1027,7 +1028,7 @@ impl LauncherApp {
         let larp = self.build == Build::Larp;
 
         // Card Header
-        let header_h = 22.0;
+        let header_h = 30.0;
         paint_section_title(
             &painter,
             inner.min,
@@ -1038,35 +1039,59 @@ impl LauncherApp {
             },
             CYAN,
         );
-        let mut open_keybinds = false;
-        ui.scope_builder(
-            UiBuilder::new().max_rect(Rect::from_min_size(
-                egui::pos2(inner.right() - 64.0, inner.top()),
-                Vec2::new(64.0, header_h),
-            )),
-            |ui| {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add(
-                            egui::Button::new(
-                                egui::RichText::new("REMAP")
-                                    .font(semibold_font(10.0))
-                                    .color(CYAN),
-                            )
-                            .frame(false),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .on_hover_text("Change or switch off the Buns world hotkeys")
-                        .clicked()
-                    {
-                        open_keybinds = true;
-                    }
-                });
-            },
+
+        // The remapper entry point: a big green button that pulses, with a
+        // small red NEW tag, so it is easy to find after an update.
+        let pulse = (time * 4.0).sin() * 0.5 + 0.5;
+        let button_rect = Rect::from_min_size(
+            egui::pos2(inner.right() - 108.0, inner.top() - 2.0),
+            Vec2::new(108.0, 28.0),
         );
-        if open_keybinds {
+        let response = ui
+            .allocate_rect(button_rect, Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Change or switch off the Buns world hotkeys");
+        painter.rect_filled(
+            button_rect.expand(3.0),
+            CornerRadius::same(9),
+            Color32::from_rgba_unmultiplied(66, 235, 168, (24.0 + 52.0 * pulse) as u8),
+        );
+        painter.rect_filled(
+            button_rect,
+            CornerRadius::same(7),
+            Color32::from_rgb(
+                (36.0 + 26.0 * pulse) as u8,
+                (188.0 + 38.0 * pulse) as u8,
+                (118.0 + 28.0 * pulse) as u8,
+            ),
+        );
+        painter.rect_stroke(
+            button_rect,
+            CornerRadius::same(7),
+            Stroke::new(1.0_f32, GREEN),
+            StrokeKind::Inside,
+        );
+        painter.text(
+            button_rect.center(),
+            Align2::CENTER_CENTER,
+            "REMAP",
+            semibold_font(13.0),
+            TEXT_DARK,
+        );
+        let badge = Rect::from_min_size(
+            egui::pos2(button_rect.right() - 34.0, button_rect.top() - 7.0),
+            Vec2::new(34.0, 13.0),
+        );
+        painter.rect_filled(badge, CornerRadius::same(4), RED);
+        painter.text(
+            badge.center(),
+            Align2::CENTER_CENTER,
+            "NEW",
+            semibold_font(8.5),
+            Color32::WHITE,
+        );
+        if response.clicked() {
             self.keybinds_open = true;
-            self.keybind_listen = None;
             self.keybind_note = None;
         }
 
@@ -1665,146 +1690,149 @@ impl LauncherApp {
         }
     }
 
-    /// The keybind remapper: change or switch off the Buns world hotkeys.
+    /// The keybind remapper: three on/off rows and a full keyboard.
     fn draw_keybinds_window(&mut self, ctx: &egui::Context) {
         if !self.keybinds_open {
             return;
         }
-
-        // Capture before drawing, so the row shows the new key in this frame.
-        if let Some(action) = self.keybind_listen {
-            if ctx.input(|input| input.key_pressed(egui::Key::Escape)) {
-                self.keybind_listen = None;
-            } else if let Some(key) = pressed_remap_key(ctx) {
-                if menu_key(key) {
-                    self.keybind_note = Some((
-                        format!("{key} opens the Buns Menu. Pick another key."),
-                        true,
-                    ));
-                } else if let Some(other) = action.other_uses(&self.keybinds, key) {
-                    self.keybind_note = Some((
-                        format!("{key} is already used by {}.", other.label()),
-                        true,
-                    ));
-                } else {
-                    *action.key_mut(&mut self.keybinds) = key.to_owned();
-                    self.keybind_listen = None;
-                    self.persist_keybinds(format!(
-                        "{} is now {key}. It applies the next time you press Play.",
-                        action.label()
-                    ));
-                }
-            }
-        }
-
         let mut open = true;
-        egui::Window::new("Keybinds")
+        egui::Window::new("Keybind Remapper")
             .open(&mut open)
             .collapsible(false)
             .resizable(false)
-            .default_width(540.0)
+            .default_width(720.0)
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new("BUNS WORLD HOTKEYS")
+                    egui::RichText::new("WORLD HOTKEYS")
                         .font(semibold_font(11.0))
                         .color(CYAN),
                 );
                 ui.label(
                     egui::RichText::new(
-                        "Click a key, then press the new one. Use OFF to free a key for \
-                         another mod menu. Changes apply the next time you press Play.",
+                        "Switch an action on or off at the top. Click an action, then click a key below.",
                     )
                     .color(TEXT_SECONDARY),
                 );
-                ui.add_space(8.0);
+                ui.add_space(6.0);
 
-                egui::Grid::new("keybind-grid")
+                egui::Grid::new("keybind-toggles")
                     .num_columns(3)
-                    .spacing([12.0, 10.0])
+                    .spacing([10.0, 6.0])
                     .show(ui, |ui| {
                         for action in Hotkey::ALL {
-                            ui.vertical(|ui| {
-                                ui.label(
-                                    egui::RichText::new(action.label())
-                                        .font(semibold_font(13.0))
-                                        .color(TEXT_PRIMARY),
-                                );
-                                ui.label(
-                                    egui::RichText::new(action.description())
-                                        .small()
-                                        .color(TEXT_MUTED),
-                                );
-                            });
+                            let selected = self.keybind_target == action;
+                            let label = if selected {
+                                egui::RichText::new(action.label())
+                                    .font(semibold_font(13.0))
+                                    .color(CYAN)
+                            } else {
+                                egui::RichText::new(action.label())
+                                    .font(semibold_font(13.0))
+                                    .color(TEXT_PRIMARY)
+                            };
+                            if ui.selectable_label(selected, label).clicked() {
+                                self.keybind_target = action;
+                            }
 
-                            let listening = self.keybind_listen == Some(action);
-                            let key_text = if listening {
-                                "PRESS A KEY...".to_owned()
-                            } else {
-                                action.display(&self.keybinds)
-                            };
-                            let color = if listening {
-                                AMBER
-                            } else if action.key(&self.keybinds).is_empty() {
-                                TEXT_MUTED
-                            } else {
-                                CYAN
-                            };
+                            let key = action.key(&self.keybinds);
+                            let on = !key.is_empty();
+                            let key_text = if on { key.to_owned() } else { "OFF".to_owned() };
                             let key_button = egui::Button::new(
                                 egui::RichText::new(key_text)
                                     .font(FontId::monospace(12.0))
-                                    .color(color),
+                                    .color(if on { CYAN } else { TEXT_MUTED }),
                             )
-                            .min_size(Vec2::new(116.0, 30.0));
+                            .min_size(Vec2::new(96.0, 26.0));
                             if ui
                                 .add(key_button)
-                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("Click the action name, then a key below")
                                 .clicked()
                             {
-                                self.keybind_listen = Some(action);
-                                self.keybind_note = None;
+                                self.keybind_target = action;
                             }
 
-                            let off = egui::Button::new(
-                                egui::RichText::new("OFF").font(semibold_font(10.0)),
+                            let toggle = egui::Button::new(
+                                egui::RichText::new(if on { "ON" } else { "OFF" })
+                                    .font(semibold_font(10.0))
+                                    .color(if on { TEXT_DARK } else { TEXT_MUTED }),
                             )
-                            .min_size(Vec2::new(46.0, 30.0));
+                            .min_size(Vec2::new(48.0, 26.0))
+                            .fill(if on { GREEN } else { TILE_BG });
                             if ui
-                                .add_enabled(!action.key(&self.keybinds).is_empty(), off)
-                                .on_hover_text("Switch this hotkey off")
+                                .add(toggle)
+                                .on_hover_text(if on {
+                                    "Switch this hotkey off"
+                                } else {
+                                    "Switch this hotkey on with its default key"
+                                })
                                 .clicked()
                             {
-                                action.key_mut(&mut self.keybinds).clear();
-                                self.keybind_listen = None;
-                                self.persist_keybinds(format!("{} is off.", action.label()));
+                                self.keybind_target = action;
+                                if on {
+                                    action.key_mut(&mut self.keybinds).clear();
+                                    self.persist_keybinds(format!("{} is off.", action.label()));
+                                } else {
+                                    let default = action.default_key();
+                                    if let Some(other) = action.other_uses(&self.keybinds, default) {
+                                        self.keybind_note = Some((
+                                            format!(
+                                                "{default} is used by {}. Pick another key below.",
+                                                other.label()
+                                            ),
+                                            true,
+                                        ));
+                                    } else {
+                                        *action.key_mut(&mut self.keybinds) = default.to_owned();
+                                        self.persist_keybinds(format!(
+                                            "{} is on with {default}.",
+                                            action.label()
+                                        ));
+                                    }
+                                }
                             }
                             ui.end_row();
                         }
                     });
 
+                ui.add_space(6.0);
+                ui.separator();
+                ui.add_space(6.0);
+
+                let target = self.keybind_target;
+                ui.label(
+                    egui::RichText::new(format!(
+                        "CLICK A KEY FOR {}",
+                        target.label().to_uppercase()
+                    ))
+                    .font(semibold_font(11.0))
+                    .color(PINK),
+                );
+                ui.label(
+                    egui::RichText::new(
+                        "The key is saved at once. F1 and F8 stay with the Buns Menu. \
+                         Modifier keys, Esc, Enter, Backspace and the arrow keys cannot be hotkeys.",
+                    )
+                    .small()
+                    .color(TEXT_MUTED),
+                );
+                ui.add_space(6.0);
+
+                self.draw_keyboard(ui);
+
                 ui.add_space(8.0);
-                if let Some(action) = self.keybind_listen {
-                    ui.label(
-                        egui::RichText::new(format!(
-                            "Press a key for {}. Esc cancels.",
-                            action.label()
-                        ))
-                        .color(AMBER),
-                    );
-                }
                 if let Some((note, error)) = &self.keybind_note {
                     ui.label(egui::RichText::new(note).color(if *error { RED } else { GREEN }));
                 }
-
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     if ui.button("RESET DEFAULTS").clicked() {
                         self.keybinds = Hotkeys::default();
-                        self.keybind_listen = None;
+                        self.keybind_target = Hotkey::God;
                         self.persist_keybinds("Default keys restored.".to_owned());
                     }
                     ui.label(
-                        egui::RichText::new("The Buns Menu key stays F8 (F1 outside Larp).")
+                        egui::RichText::new("Changes apply the next time you press Play.")
                             .small()
                             .color(TEXT_MUTED),
                     );
@@ -1812,6 +1840,138 @@ impl LauncherApp {
             });
         if !open {
             self.keybinds_open = false;
+        }
+    }
+
+    /// A full keyboard. Click a key to give it to the selected action.
+    fn draw_keyboard(&mut self, ui: &mut egui::Ui) {
+        let old_spacing = ui.spacing().item_spacing;
+        ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
+
+        // Function row.
+        ui.horizontal(|ui| {
+            self.key_cap(ui, "Esc", 40.0, false, "Menu key");
+            for n in 1..=12 {
+                let label = format!("F{n}");
+                self.key_cap(ui, &label, 36.0, true, "");
+            }
+        });
+        // Number row.
+        ui.horizontal(|ui| {
+            self.key_cap(ui, "Backtick", 36.0, true, "");
+            for n in 1..=9 {
+                self.key_cap(ui, &n.to_string(), 36.0, true, "");
+            }
+            self.key_cap(ui, "0", 36.0, true, "");
+            self.key_cap(ui, "Minus", 36.0, true, "");
+            self.key_cap(ui, "Equals", 36.0, true, "");
+            self.key_cap(ui, "Backspace", 64.0, false, "Menu key");
+        });
+        // Top letter row.
+        ui.horizontal(|ui| {
+            self.key_cap(ui, "Tab", 56.0, true, "");
+            for label in ["Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P"] {
+                self.key_cap(ui, label, 36.0, true, "");
+            }
+            self.key_cap(ui, "OpenBracket", 36.0, true, "");
+            self.key_cap(ui, "CloseBracket", 36.0, true, "");
+            self.key_cap(ui, "Backslash", 48.0, true, "");
+        });
+        // Home row.
+        ui.horizontal(|ui| {
+            self.key_cap(ui, "Caps", 64.0, false, "Modifier key");
+            for label in ["A", "S", "D", "F", "G", "H", "J", "K", "L"] {
+                self.key_cap(ui, label, 36.0, true, "");
+            }
+            self.key_cap(ui, "Semicolon", 36.0, true, "");
+            self.key_cap(ui, "Quote", 36.0, true, "");
+            self.key_cap(ui, "Enter", 64.0, false, "Menu key");
+        });
+        // Bottom letter row.
+        ui.horizontal(|ui| {
+            self.key_cap(ui, "Shift", 84.0, false, "Modifier key");
+            for label in ["Z", "X", "C", "V", "B", "N", "M"] {
+                self.key_cap(ui, label, 36.0, true, "");
+            }
+            self.key_cap(ui, "Comma", 36.0, true, "");
+            self.key_cap(ui, "Period", 36.0, true, "");
+            self.key_cap(ui, "Slash", 36.0, true, "");
+            self.key_cap(ui, "Shift", 84.0, false, "Modifier key");
+        });
+        // Space bar row.
+        ui.horizontal(|ui| {
+            self.key_cap(ui, "Ctrl", 56.0, false, "Modifier key");
+            self.key_cap(ui, "Win", 40.0, false, "Modifier key");
+            self.key_cap(ui, "Alt", 40.0, false, "Modifier key");
+            self.key_cap(ui, "Space", 240.0, true, "");
+            self.key_cap(ui, "Alt", 40.0, false, "Modifier key");
+            self.key_cap(ui, "Win", 40.0, false, "Modifier key");
+            self.key_cap(ui, "Menu", 40.0, false, "Modifier key");
+            self.key_cap(ui, "Ctrl", 56.0, false, "Modifier key");
+        });
+        // Navigation cluster.
+        ui.horizontal(|ui| {
+            self.key_cap(ui, "Insert", 52.0, true, "");
+            self.key_cap(ui, "Home", 52.0, true, "");
+            self.key_cap(ui, "PageUp", 52.0, true, "");
+            self.key_cap(ui, "Delete", 52.0, true, "");
+            self.key_cap(ui, "End", 52.0, true, "");
+            self.key_cap(ui, "PageDown", 52.0, true, "");
+            self.key_cap(ui, "ArrowUp", 40.0, false, "Menu key");
+            self.key_cap(ui, "ArrowLeft", 40.0, false, "Menu key");
+            self.key_cap(ui, "ArrowDown", 40.0, false, "Menu key");
+            self.key_cap(ui, "ArrowRight", 40.0, false, "Menu key");
+        });
+
+        ui.spacing_mut().item_spacing = old_spacing;
+    }
+
+    /// One key cap. `bindable` is false for keys that cannot be hotkeys.
+    fn key_cap(&mut self, ui: &mut egui::Ui, label: &str, width: f32, bindable: bool, why: &str) {
+        let target = self.keybind_target;
+        let display = key_cap_label(label);
+        let current = target.key(&self.keybinds).eq_ignore_ascii_case(label);
+        let text = egui::RichText::new(display)
+            .font(FontId::monospace(if display.chars().count() > 2 {
+                9.5
+            } else {
+                11.0
+            }))
+            .color(if current { TEXT_DARK } else { TEXT_PRIMARY });
+        let mut button = egui::Button::new(text).min_size(Vec2::new(width, 30.0));
+        if current {
+            button = button.fill(GREEN);
+        }
+        let response = ui.add_enabled(bindable, button);
+        let response = if bindable {
+            if menu_key(label) {
+                response.on_hover_text("Buns Menu key")
+            } else if why.is_empty() {
+                response.on_hover_text(format!("Use {display} for {}", target.label()))
+            } else {
+                response.on_hover_text(why)
+            }
+        } else {
+            response.on_hover_text(why)
+        };
+        if response.clicked() {
+            if menu_key(label) {
+                self.keybind_note = Some((
+                    format!("{display} opens the Buns Menu. Pick another key."),
+                    true,
+                ));
+            } else if let Some(other) = target.other_uses(&self.keybinds, label) {
+                self.keybind_note = Some((
+                    format!("{display} is used by {}.", other.label()),
+                    true,
+                ));
+            } else {
+                *target.key_mut(&mut self.keybinds) = label.to_owned();
+                self.persist_keybinds(format!(
+                    "{} is now {display}. It applies the next time you press Play.",
+                    target.label()
+                ));
+            }
         }
     }
 
@@ -2035,7 +2195,7 @@ impl eframe::App for LauncherApp {
             self.draw_header(ui, header_rect, time);
             self.draw_banner(ui, banner_rect, time);
             self.draw_installation_card(ui, install_rect, time);
-            self.draw_keybinds_card(ui, right_rect);
+            self.draw_keybinds_card(ui, right_rect, time);
             self.draw_launch_dock(ui, ctx, dock_rect, time);
         });
 
@@ -2124,14 +2284,30 @@ fn menu_key(key: &str) -> bool {
     key.eq_ignore_ascii_case("F8") || key.eq_ignore_ascii_case("F1")
 }
 
-/// The first remappable key pressed this frame, by its saved name.
-fn pressed_remap_key(ctx: &egui::Context) -> Option<&'static str> {
-    ctx.input(|input| {
-        paths::REMAP_KEYS.iter().find_map(|(label, _)| {
-            let key = egui::Key::from_name(label)?;
-            input.key_pressed(key).then_some(*label)
-        })
-    })
+/// The short label printed on a key cap.
+fn key_cap_label(label: &str) -> &str {
+    match label {
+        "Backtick" => "`",
+        "Minus" => "-",
+        "Equals" => "=",
+        "OpenBracket" => "[",
+        "CloseBracket" => "]",
+        "Backslash" => "\\",
+        "Semicolon" => ";",
+        "Quote" => "'",
+        "Comma" => ",",
+        "Period" => ".",
+        "Slash" => "/",
+        "PageUp" => "PgUp",
+        "PageDown" => "PgDn",
+        "Insert" => "Ins",
+        "Delete" => "Del",
+        "ArrowUp" => "↑",
+        "ArrowDown" => "↓",
+        "ArrowLeft" => "←",
+        "ArrowRight" => "→",
+        other => other,
+    }
 }
 
 /// The build menu's right-hand column: GitHub's asset age in whole days.
