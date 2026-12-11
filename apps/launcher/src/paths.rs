@@ -95,24 +95,59 @@ pub const REMAP_KEYS: &[(&str, u32)] = &[
 ];
 
 /// The Windows virtual-key code for a saved key name. `0` means the action is
-/// switched off or the name is not one the remapper offers.
+/// switched off or the name is not one the remapper offers. The three modifier
+/// names are not offered as hotkeys, but they are the built-in no-clip
+/// movement keys, so a saved config can still name them.
 pub fn windows_key_code(name: &str) -> u32 {
-    REMAP_KEYS
+    if let Some((_, code)) = REMAP_KEYS
         .iter()
         .find(|(label, _)| label.eq_ignore_ascii_case(name))
-        .map_or(0, |(_, code)| *code)
+    {
+        return *code;
+    }
+    match name.to_ascii_lowercase().as_str() {
+        "shift" => 0x10,
+        "ctrl" => 0x11,
+        "alt" => 0x12,
+        _ => 0,
+    }
 }
 
-/// The Buns world hotkeys the launcher lets a player change. An empty name
-/// switches that action off. The defaults match the documented keys.
+/// Every Buns hotkey the launcher lets a player change, or switch off with an
+/// empty name. Off-by-default actions get a free letter key the first time
+/// they are switched on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hotkeys {
     #[serde(default = "default_god_key")]
     pub god: String,
     #[serde(default = "default_noclip_key")]
     pub noclip: String,
+    /// Fly up while no-clip is on.
+    #[serde(default = "default_noclip_up_key")]
+    pub noclip_up: String,
+    /// Fly down while no-clip is on.
+    #[serde(default = "default_noclip_down_key")]
+    pub noclip_down: String,
     #[serde(default = "default_waypoint_key")]
     pub waypoint: String,
+    /// Bring the nearest vehicle.
+    #[serde(default = "default_vehicle_key")]
+    pub vehicle: String,
+    /// Shoot the current vehicle forward.
+    #[serde(default)]
+    pub boost: String,
+    /// Put the current vehicle back on its wheels.
+    #[serde(default)]
+    pub flip: String,
+    /// Refill the player's health.
+    #[serde(default)]
+    pub heal: String,
+    /// Clear the wanted level.
+    #[serde(default)]
+    pub wanted: String,
+    /// Show or hide the FPS overlay.
+    #[serde(default = "default_fps_key")]
+    pub fps: String,
 }
 
 fn default_god_key() -> String {
@@ -123,8 +158,24 @@ fn default_noclip_key() -> String {
     "F6".to_owned()
 }
 
+fn default_noclip_up_key() -> String {
+    "Space".to_owned()
+}
+
+fn default_noclip_down_key() -> String {
+    "Shift".to_owned()
+}
+
 fn default_waypoint_key() -> String {
     "F12".to_owned()
+}
+
+fn default_vehicle_key() -> String {
+    "F4".to_owned()
+}
+
+fn default_fps_key() -> String {
+    "F7".to_owned()
 }
 
 impl Default for Hotkeys {
@@ -132,7 +183,15 @@ impl Default for Hotkeys {
         Self {
             god: default_god_key(),
             noclip: default_noclip_key(),
+            noclip_up: default_noclip_up_key(),
+            noclip_down: default_noclip_down_key(),
             waypoint: default_waypoint_key(),
+            vehicle: default_vehicle_key(),
+            boost: String::new(),
+            flip: String::new(),
+            heal: String::new(),
+            wanted: String::new(),
+            fps: default_fps_key(),
         }
     }
 }
@@ -140,14 +199,34 @@ impl Default for Hotkeys {
 impl Hotkeys {
     /// The `VICTORY_KEY_*` values the mod reads: a virtual-key code, `0` when
     /// the player switched the action off.
-    pub fn env_pairs(&self) -> [(&'static str, String); 3] {
+    pub fn env_pairs(&self) -> [(&'static str, String); 11] {
         [
             ("VICTORY_KEY_GOD", windows_key_code(&self.god).to_string()),
             ("VICTORY_KEY_NOCLIP", windows_key_code(&self.noclip).to_string()),
             (
+                "VICTORY_KEY_NOCLIP_UP",
+                windows_key_code(&self.noclip_up).to_string(),
+            ),
+            (
+                "VICTORY_KEY_NOCLIP_DOWN",
+                windows_key_code(&self.noclip_down).to_string(),
+            ),
+            (
                 "VICTORY_KEY_WAYPOINT",
                 windows_key_code(&self.waypoint).to_string(),
             ),
+            (
+                "VICTORY_KEY_VEHICLE",
+                windows_key_code(&self.vehicle).to_string(),
+            ),
+            ("VICTORY_KEY_BOOST", windows_key_code(&self.boost).to_string()),
+            ("VICTORY_KEY_FLIP", windows_key_code(&self.flip).to_string()),
+            ("VICTORY_KEY_HEAL", windows_key_code(&self.heal).to_string()),
+            (
+                "VICTORY_KEY_WANTED",
+                windows_key_code(&self.wanted).to_string(),
+            ),
+            ("VICTORY_KEY_FPS", windows_key_code(&self.fps).to_string()),
         ]
     }
 }
@@ -1030,6 +1109,7 @@ mod tests {
             god: "G".to_owned(),
             noclip: String::new(),
             waypoint: "PageUp".to_owned(),
+            ..Hotkeys::default()
         };
         paths.save_hotkeys(&keys).unwrap();
         assert_eq!(paths.hotkeys(), keys);
@@ -1038,9 +1118,33 @@ mod tests {
             [
                 ("VICTORY_KEY_GOD", "71".to_owned()),
                 ("VICTORY_KEY_NOCLIP", "0".to_owned()),
+                ("VICTORY_KEY_NOCLIP_UP", "32".to_owned()),
+                ("VICTORY_KEY_NOCLIP_DOWN", "16".to_owned()),
                 ("VICTORY_KEY_WAYPOINT", "33".to_owned()),
+                ("VICTORY_KEY_VEHICLE", "115".to_owned()),
+                ("VICTORY_KEY_BOOST", "0".to_owned()),
+                ("VICTORY_KEY_FLIP", "0".to_owned()),
+                ("VICTORY_KEY_HEAL", "0".to_owned()),
+                ("VICTORY_KEY_WANTED", "0".to_owned()),
+                ("VICTORY_KEY_FPS", "118".to_owned()),
             ]
         );
+    }
+
+    #[test]
+    fn an_old_config_gets_the_new_keys_as_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::at(dir.path());
+        std::fs::write(
+            paths.config_path(),
+            "[hotkeys]\ngod = \"G\"\nnoclip = \"F6\"\nwaypoint = \"F12\"\n",
+        )
+        .unwrap();
+        let keys = paths.hotkeys();
+        assert_eq!(keys.god, "G");
+        assert_eq!(keys.vehicle, "F4");
+        assert_eq!(keys.fps, "F7");
+        assert_eq!(keys.boost, "");
     }
 
     #[test]
@@ -1048,6 +1152,7 @@ mod tests {
         assert_eq!(windows_key_code("F6"), 0x75);
         assert_eq!(windows_key_code("f6"), 0x75);
         assert_eq!(windows_key_code("PageUp"), 0x21);
+        assert_eq!(windows_key_code("Shift"), 0x10);
         assert_eq!(windows_key_code(""), 0);
         assert_eq!(windows_key_code("F13"), 0);
     }

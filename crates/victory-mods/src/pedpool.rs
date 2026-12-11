@@ -3856,7 +3856,8 @@ fn world_key(name: &str, default: u32) -> Option<i32> {
 
 fn parse_world_key(value: Option<&str>, default: u32) -> Option<i32> {
     let Some(value) = value else {
-        return Some(default as i32);
+        // A default of 0 means the action starts off.
+        return (default != 0).then_some(default as i32);
     };
     let value = value.trim();
     if value.is_empty() || value.eq_ignore_ascii_case("off") {
@@ -3896,7 +3897,15 @@ pub fn hotkeys() {
         // world keys this thread owns. A missing value keeps the built-in key.
         let god_key = world_key("VICTORY_KEY_GOD", 0x74);
         let noclip_key = world_key("VICTORY_KEY_NOCLIP", 0x75);
+        let noclip_up_key = world_key("VICTORY_KEY_NOCLIP_UP", 0x20);
+        let noclip_down_key = world_key("VICTORY_KEY_NOCLIP_DOWN", 0x10);
         let waypoint_key = world_key("VICTORY_KEY_WAYPOINT", 0x7B);
+        let vehicle_key = world_key("VICTORY_KEY_VEHICLE", 0x73);
+        let boost_key = world_key("VICTORY_KEY_BOOST", 0);
+        let flip_key = world_key("VICTORY_KEY_FLIP", 0);
+        let heal_key = world_key("VICTORY_KEY_HEAL", 0);
+        let wanted_key = world_key("VICTORY_KEY_WANTED", 0);
+        let fps_key = world_key("VICTORY_KEY_FPS", 0x76);
         let mut session: Option<(Vec<Track>, Vec<usize>)> = None;
         // Unattended money runs: `VICTORY_MONEY_SCAN=90` scans ninety seconds
         // after start, reading the amounts from money.txt, and
@@ -3921,11 +3930,15 @@ pub fn hotkeys() {
         let mut f11_was = false;
         let mut f12_was = false;
         let mut f5_was = false;
-                    let mut f6_was = false;
-            let mut f7_was = false;
+        let mut f6_was = false;
+        let mut f7_was = false;
         let mut f3_was = false;
         let mut f4_was = false;
         let mut f2_was = false;
+        let mut boost_was = false;
+        let mut flip_was = false;
+        let mut heal_was = false;
+        let mut wanted_was = false;
         loop {
             // SAFETY: GetAsyncKeyState only reads keyboard state.
             let f9 = unsafe { GetAsyncKeyState(0x78) } < 0;
@@ -3934,16 +3947,20 @@ pub fn hotkeys() {
             let f12 = world_key_down(waypoint_key);
             let f5 = world_key_down(god_key);
             let f6 = world_key_down(noclip_key);
-            let f7 = unsafe { GetAsyncKeyState(0x76) } < 0;
+            let key_space = world_key_down(noclip_up_key);
+            let key_shift = world_key_down(noclip_down_key);
+            let f7 = world_key_down(fps_key);
             let f3 = unsafe { GetAsyncKeyState(0x72) } < 0;
-            let f4 = unsafe { GetAsyncKeyState(0x73) } < 0;
+            let f4 = world_key_down(vehicle_key);
             let f2 = unsafe { GetAsyncKeyState(0x71) } < 0;
+            let boost = world_key_down(boost_key);
+            let flip = world_key_down(flip_key);
+            let heal = world_key_down(heal_key);
+            let wanted = world_key_down(wanted_key);
             let key_w = unsafe { GetAsyncKeyState(0x57) } < 0;
             let key_s = unsafe { GetAsyncKeyState(0x53) } < 0;
             let key_a = unsafe { GetAsyncKeyState(0x41) } < 0;
             let key_d = unsafe { GetAsyncKeyState(0x44) } < 0;
-            let key_space = unsafe { GetAsyncKeyState(0x20) } < 0;
-            let key_shift = unsafe { GetAsyncKeyState(0x10) } < 0;
             if apply_at.elapsed() >= Duration::from_secs(1) {
                 apply_at = std::time::Instant::now();
                 if let Some((cash, bank)) = money_take_apply() {
@@ -4140,6 +4157,23 @@ pub fn hotkeys() {
                 // the panel is open or not.
                 crate::test_all::request();
             }
+            // Feature hotkeys from the launcher's remapper. They queue the
+            // same work the panel does, so the script thread reports the
+            // result and the toast says what happened.
+            if keyboard && !crate::menu::visible() {
+                if boost && !boost_was {
+                    crate::extras::queue_boost();
+                }
+                if flip && !flip_was {
+                    crate::extras::queue_flip();
+                }
+                if heal && !heal_was {
+                    crate::extras::queue_heal();
+                }
+                if wanted && !wanted_was {
+                    crate::extras::queue_wanted();
+                }
+            }
             f9_was = f9;
             f10_was = f10;
             f11_was = f11;
@@ -4150,6 +4184,10 @@ pub fn hotkeys() {
             f3_was = f3;
             f4_was = f4;
             f2_was = f2;
+            boost_was = boost;
+            flip_was = flip;
+            heal_was = heal;
+            wanted_was = wanted;
             std::thread::sleep(Duration::from_millis(40));
         }
     });
@@ -4503,6 +4541,7 @@ mod launcher_keybind_tests {
     #[test]
     fn launcher_overrides_keep_their_meaning() {
         assert_eq!(parse_world_key(None, 0x75), Some(0x75));
+        assert_eq!(parse_world_key(None, 0), None, "an off default stays off");
         assert_eq!(parse_world_key(Some("117"), 0x74), Some(117));
         assert_eq!(parse_world_key(Some(" 0 "), 0x74), None);
         assert_eq!(parse_world_key(Some("off"), 0x74), None);

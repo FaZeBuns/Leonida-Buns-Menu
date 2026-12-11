@@ -64,22 +64,99 @@ enum Phase {
     Error,
 }
 
-/// One Buns world hotkey that the launcher can remap or switch off.
+/// One Buns hotkey that the launcher can remap or switch off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Hotkey {
     God,
     Noclip,
+    NoclipUp,
+    NoclipDown,
     Waypoint,
+    Vehicle,
+    Boost,
+    Flip,
+    Heal,
+    Wanted,
+    Fps,
 }
 
 impl Hotkey {
-    const ALL: [Self; 3] = [Self::God, Self::Noclip, Self::Waypoint];
+    const ALL: [Self; 11] = [
+        Self::God,
+        Self::Noclip,
+        Self::NoclipUp,
+        Self::NoclipDown,
+        Self::Waypoint,
+        Self::Vehicle,
+        Self::Boost,
+        Self::Flip,
+        Self::Heal,
+        Self::Wanted,
+        Self::Fps,
+    ];
+
+    /// Free letter keys an action gets when it is switched on and has no
+    /// documented default. Letters the game uses are picked last, not first.
+    const SPARE_KEYS: [&'static str; 16] = [
+        "J", "K", "L", "U", "Y", "P", "O", "I", "G", "T", "R", "N", "M", "H", "V", "B",
+    ];
 
     fn label(self) -> &'static str {
         match self {
             Self::God => "God mode",
             Self::Noclip => "No-clip",
+            Self::NoclipUp => "No-clip fly up",
+            Self::NoclipDown => "No-clip fly down",
             Self::Waypoint => "Waypoint teleport",
+            Self::Vehicle => "Bring nearest vehicle",
+            Self::Boost => "Vehicle boost",
+            Self::Flip => "Flip vehicle",
+            Self::Heal => "Heal player",
+            Self::Wanted => "Clear wanted level",
+            Self::Fps => "FPS overlay",
+        }
+    }
+
+    /// The short name printed in the launcher card.
+    fn short(self) -> &'static str {
+        match self {
+            Self::God => "God mode",
+            Self::Noclip => "No-clip",
+            Self::NoclipUp => "Fly up",
+            Self::NoclipDown => "Fly down",
+            Self::Waypoint => "Waypoint",
+            Self::Vehicle => "Car",
+            Self::Boost => "Boost",
+            Self::Flip => "Flip",
+            Self::Heal => "Heal",
+            Self::Wanted => "Wanted",
+            Self::Fps => "FPS",
+        }
+    }
+
+    fn group(self) -> &'static str {
+        match self {
+            Self::God | Self::Noclip | Self::NoclipUp | Self::NoclipDown | Self::Heal | Self::Wanted => {
+                "PLAYER"
+            }
+            Self::Vehicle | Self::Boost | Self::Flip => "VEHICLE",
+            Self::Waypoint | Self::Fps => "WORLD",
+        }
+    }
+
+    fn hint(self) -> &'static str {
+        match self {
+            Self::God => "Turn god mode on or off",
+            Self::Noclip => "Turn no-clip fly on or off",
+            Self::NoclipUp => "Hold to fly up while no-clip is on",
+            Self::NoclipDown => "Hold to fly down while no-clip is on",
+            Self::Waypoint => "Teleport to the map waypoint",
+            Self::Vehicle => "Bring the nearest vehicle to you",
+            Self::Boost => "Shoot the vehicle you are in forward",
+            Self::Flip => "Put the vehicle you are in back on its wheels",
+            Self::Heal => "Refill your health",
+            Self::Wanted => "Clear your wanted level",
+            Self::Fps => "Show or hide the FPS overlay",
         }
     }
 
@@ -87,7 +164,15 @@ impl Hotkey {
         match self {
             Self::God => &keys.god,
             Self::Noclip => &keys.noclip,
+            Self::NoclipUp => &keys.noclip_up,
+            Self::NoclipDown => &keys.noclip_down,
             Self::Waypoint => &keys.waypoint,
+            Self::Vehicle => &keys.vehicle,
+            Self::Boost => &keys.boost,
+            Self::Flip => &keys.flip,
+            Self::Heal => &keys.heal,
+            Self::Wanted => &keys.wanted,
+            Self::Fps => &keys.fps,
         }
     }
 
@@ -95,7 +180,15 @@ impl Hotkey {
         match self {
             Self::God => &mut keys.god,
             Self::Noclip => &mut keys.noclip,
+            Self::NoclipUp => &mut keys.noclip_up,
+            Self::NoclipDown => &mut keys.noclip_down,
             Self::Waypoint => &mut keys.waypoint,
+            Self::Vehicle => &mut keys.vehicle,
+            Self::Boost => &mut keys.boost,
+            Self::Flip => &mut keys.flip,
+            Self::Heal => &mut keys.heal,
+            Self::Wanted => &mut keys.wanted,
+            Self::Fps => &mut keys.fps,
         }
     }
 
@@ -109,20 +202,35 @@ impl Hotkey {
         }
     }
 
-    /// The key this action gets when it is switched back on.
+    /// The key this action gets when it is switched back on. Empty for the
+    /// actions that start off, so switching one on picks a free letter.
     fn default_key(self) -> &'static str {
         match self {
             Self::God => "F5",
             Self::Noclip => "F6",
+            Self::NoclipUp => "Space",
+            Self::NoclipDown => "Shift",
             Self::Waypoint => "F12",
+            Self::Vehicle => "F4",
+            Self::Boost | Self::Flip | Self::Heal | Self::Wanted => "",
+            Self::Fps => "F7",
         }
+    }
+
+    /// The first spare key no other action uses.
+    fn suggested_key(self, keys: &Hotkeys) -> Option<&'static str> {
+        Self::SPARE_KEYS
+            .into_iter()
+            .find(|key| self.other_uses(keys, key).is_none())
     }
 
     /// Another action that already uses `key`, so two actions never share one.
     fn other_uses(self, keys: &Hotkeys, key: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|other| *other != self && other.key(keys).eq_ignore_ascii_case(key))
+        Self::ALL.into_iter().find(|other| {
+            *other != self
+                && !other.key(keys).is_empty()
+                && other.key(keys).eq_ignore_ascii_case(key)
+        })
     }
 }
 
@@ -1102,10 +1210,26 @@ impl LauncherApp {
         );
         y += 10.0;
 
-        // Calculate row height dynamically so nothing ever clips or scrolls
+        // Every hotkey fits in two columns, so the whole feature list stays
+        // on the card. Row height is shared with the menu rows above.
+        let hotkey_cells: Vec<(String, &'static str)> = if larp {
+            vec![
+                (Hotkey::God.display(&self.keybinds), "God mode"),
+                (Hotkey::Noclip.display(&self.keybinds), "No-clip"),
+                (Hotkey::Waypoint.display(&self.keybinds), "Waypoint"),
+                ("F10 / F".to_owned(), "Settings"),
+                ("Space".to_owned(), "Narration"),
+            ]
+        } else {
+            Hotkey::ALL
+                .into_iter()
+                .map(|action| (action.display(&self.keybinds), action.short()))
+                .collect()
+        };
+        let hotkey_rows = hotkey_cells.len().div_ceil(2);
         let fixed_overhead = 18.0 + 18.0 + 18.0 + 14.0 + 14.0 + 30.0;
         let remaining_for_rows = (inner.bottom() - y - fixed_overhead).max(200.0);
-        let row_h = (remaining_for_rows / 10.0).clamp(22.0, 27.5);
+        let row_h = (remaining_for_rows / (5 + hotkey_rows) as f32).clamp(20.0, 27.5);
 
         // Section 1: Menu & Input
         paint_group_label(
@@ -1143,44 +1267,30 @@ impl LauncherApp {
         );
         y += 8.0;
 
-        // Section 2: World Hotkeys
+        // Section 2: Feature Hotkeys, two compact columns so every one fits.
         paint_group_label(
             &painter,
             egui::pos2(inner.left(), y),
             if larp {
                 "BUNS + LARP KEYS"
             } else {
-                "WORLD HOTKEYS"
+                "FEATURE HOTKEYS"
             },
         );
         y += 18.0;
 
-        let god = Hotkey::God.display(&self.keybinds);
-        let noclip = Hotkey::Noclip.display(&self.keybinds);
-        let waypoint = Hotkey::Waypoint.display(&self.keybinds);
-        let world_keys: Vec<(String, &str)> = if larp {
-            vec![
-                (god, "Toggle god mode"),
-                (noclip, "Toggle no-clip fly (WASD)"),
-                (waypoint, "Teleport to map waypoint"),
-                ("F10 / F".to_owned(), "Settings / account (native)"),
-                ("Space".to_owned(), "Screen narration (native)"),
-            ]
-        } else {
-            vec![
-                ("F4".to_owned(), "Bring nearest vehicle"),
-                (god, "Toggle god mode"),
-                (noclip, "Toggle no-clip fly (WASD)"),
-                ("F7".to_owned(), "Toggle FPS overlay"),
-                (waypoint, "Teleport to map waypoint"),
-            ]
-        };
-        for (key, desc) in &world_keys {
-            let row_rect =
-                Rect::from_min_size(egui::pos2(inner.left(), y), Vec2::new(inner.width(), row_h));
-            paint_keybind_row(&painter, row_rect, key, desc);
-            y += row_h;
+        let col_gap = 8.0;
+        let col_w = (inner.width() - col_gap) * 0.5;
+        for (index, (key, desc)) in hotkey_cells.iter().enumerate() {
+            let col = (index % 2) as f32;
+            let row = (index / 2) as f32;
+            let cell = Rect::from_min_size(
+                egui::pos2(inner.left() + col * (col_w + col_gap), y + row * row_h),
+                Vec2::new(col_w, row_h),
+            );
+            paint_keybind_row(&painter, cell, key, desc);
         }
+        y += hotkey_rows as f32 * row_h;
 
         y += 6.0;
         painter.line_segment(
@@ -1690,7 +1800,7 @@ impl LauncherApp {
         }
     }
 
-    /// The keybind remapper: three on/off rows and a full keyboard.
+    /// The keybind remapper: every feature with an ON/OFF switch and a key.
     fn draw_keybinds_window(&mut self, ctx: &egui::Context) {
         if !self.keybinds_open {
             return;
@@ -1704,98 +1814,45 @@ impl LauncherApp {
             .anchor(Align2::CENTER_CENTER, Vec2::ZERO)
             .show(ctx, |ui| {
                 ui.label(
-                    egui::RichText::new("WORLD HOTKEYS")
+                    egui::RichText::new("FEATURE HOTKEYS")
                         .font(semibold_font(11.0))
                         .color(CYAN),
                 );
                 ui.label(
                     egui::RichText::new(
-                        "Switch an action on or off at the top. Click an action, then click a key below.",
+                        "Switch any feature ON or OFF. Click its name, then click a key below. \
+                         OFF features do not listen to any key.",
                     )
                     .color(TEXT_SECONDARY),
                 );
                 ui.add_space(6.0);
 
-                egui::Grid::new("keybind-toggles")
-                    .num_columns(3)
-                    .spacing([10.0, 6.0])
+                egui::ScrollArea::vertical()
+                    .max_height(260.0)
+                    .auto_shrink([false, true])
                     .show(ui, |ui| {
-                        for action in Hotkey::ALL {
-                            let selected = self.keybind_target == action;
-                            let label = if selected {
-                                egui::RichText::new(action.label())
-                                    .font(semibold_font(13.0))
-                                    .color(CYAN)
-                            } else {
-                                egui::RichText::new(action.label())
-                                    .font(semibold_font(13.0))
-                                    .color(TEXT_PRIMARY)
-                            };
-                            if ui.selectable_label(selected, label).clicked() {
-                                self.keybind_target = action;
-                            }
-
-                            let key = action.key(&self.keybinds);
-                            let on = !key.is_empty();
-                            let key_text = if on { key.to_owned() } else { "OFF".to_owned() };
-                            let key_button = egui::Button::new(
-                                egui::RichText::new(key_text)
-                                    .font(FontId::monospace(12.0))
-                                    .color(if on { CYAN } else { TEXT_MUTED }),
-                            )
-                            .min_size(Vec2::new(96.0, 26.0));
-                            if ui
-                                .add(key_button)
-                                .on_hover_text("Click the action name, then a key below")
-                                .clicked()
-                            {
-                                self.keybind_target = action;
-                            }
-
-                            let toggle = egui::Button::new(
-                                egui::RichText::new(if on { "ON" } else { "OFF" })
+                        for group in ["PLAYER", "VEHICLE", "WORLD"] {
+                            ui.label(
+                                egui::RichText::new(group)
                                     .font(semibold_font(10.0))
-                                    .color(if on { TEXT_DARK } else { TEXT_MUTED }),
-                            )
-                            .min_size(Vec2::new(48.0, 26.0))
-                            .fill(if on { GREEN } else { TILE_BG });
-                            if ui
-                                .add(toggle)
-                                .on_hover_text(if on {
-                                    "Switch this hotkey off"
-                                } else {
-                                    "Switch this hotkey on with its default key"
-                                })
-                                .clicked()
-                            {
-                                self.keybind_target = action;
-                                if on {
-                                    action.key_mut(&mut self.keybinds).clear();
-                                    self.persist_keybinds(format!("{} is off.", action.label()));
-                                } else {
-                                    let default = action.default_key();
-                                    if let Some(other) = action.other_uses(&self.keybinds, default) {
-                                        self.keybind_note = Some((
-                                            format!(
-                                                "{default} is used by {}. Pick another key below.",
-                                                other.label()
-                                            ),
-                                            true,
-                                        ));
-                                    } else {
-                                        *action.key_mut(&mut self.keybinds) = default.to_owned();
-                                        self.persist_keybinds(format!(
-                                            "{} is on with {default}.",
-                                            action.label()
-                                        ));
+                                    .color(TEXT_MUTED),
+                            );
+                            egui::Grid::new(group)
+                                .num_columns(3)
+                                .spacing([10.0, 5.0])
+                                .show(ui, |ui| {
+                                    for action in Hotkey::ALL
+                                        .into_iter()
+                                        .filter(|action| action.group() == group)
+                                    {
+                                        self.keybind_row(ui, action);
                                     }
-                                }
-                            }
-                            ui.end_row();
+                                });
+                            ui.add_space(5.0);
                         }
                     });
 
-                ui.add_space(6.0);
+                ui.add_space(4.0);
                 ui.separator();
                 ui.add_space(6.0);
 
@@ -1841,6 +1898,91 @@ impl LauncherApp {
         if !open {
             self.keybinds_open = false;
         }
+    }
+
+    /// One action row: name, its key, and an ON/OFF switch.
+    fn keybind_row(&mut self, ui: &mut egui::Ui, action: Hotkey) {
+        let selected = self.keybind_target == action;
+        let label = egui::RichText::new(action.label())
+            .font(semibold_font(13.0))
+            .color(if selected { CYAN } else { TEXT_PRIMARY });
+        if ui
+            .selectable_label(selected, label)
+            .on_hover_text(action.hint())
+            .clicked()
+        {
+            self.keybind_target = action;
+        }
+
+        let key = action.key(&self.keybinds);
+        let on = !key.is_empty();
+        let key_text = if on { key.to_owned() } else { "OFF".to_owned() };
+        let key_button = egui::Button::new(
+            egui::RichText::new(key_text)
+                .font(FontId::monospace(12.0))
+                .color(if on { CYAN } else { TEXT_MUTED }),
+        )
+        .min_size(Vec2::new(104.0, 26.0));
+        if ui.add(key_button).on_hover_text(action.hint()).clicked() {
+            self.keybind_target = action;
+        }
+
+        let toggle = egui::Button::new(
+            egui::RichText::new(if on { "ON" } else { "OFF" })
+                .font(semibold_font(10.0))
+                .color(if on { TEXT_DARK } else { TEXT_MUTED }),
+        )
+        .min_size(Vec2::new(48.0, 26.0))
+        .fill(if on { GREEN } else { TILE_BG });
+        if ui
+            .add(toggle)
+            .on_hover_text(if on {
+                "Switch this hotkey off"
+            } else {
+                "Switch this hotkey on"
+            })
+            .clicked()
+        {
+            self.keybind_target = action;
+            if on {
+                action.key_mut(&mut self.keybinds).clear();
+                self.persist_keybinds(format!("{} is off.", action.label()));
+            } else {
+                let default = action.default_key();
+                let key = if default.is_empty() {
+                    action.suggested_key(&self.keybinds)
+                } else {
+                    Some(default)
+                };
+                match key {
+                    None => {
+                        self.keybind_note = Some((
+                            format!("No free key for {}. Pick one below.", action.label()),
+                            true,
+                        ));
+                    }
+                    Some(key) => {
+                        if let Some(other) = action.other_uses(&self.keybinds, key) {
+                            self.keybind_note = Some((
+                                format!(
+                                    "{key} is used by {}. Pick another key below.",
+                                    other.label()
+                                ),
+                                true,
+                            ));
+                        } else {
+                            *action.key_mut(&mut self.keybinds) = key.to_owned();
+                            self.persist_keybinds(format!(
+                                "{} is on with {}.",
+                                action.label(),
+                                key_cap_label(key)
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        ui.end_row();
     }
 
     /// A full keyboard. Click a key to give it to the selected action.
@@ -3319,6 +3461,7 @@ mod tests {
             god: "F5".to_owned(),
             noclip: String::new(),
             waypoint: "PageUp".to_owned(),
+            ..Hotkeys::default()
         };
         assert_eq!(Hotkey::God.display(&keys), "F5");
         assert_eq!(Hotkey::Noclip.display(&keys), "OFF");
@@ -3331,9 +3474,41 @@ mod tests {
             god: "F5".to_owned(),
             noclip: String::new(),
             waypoint: "f5".to_owned(),
+            ..Hotkeys::default()
         };
         assert_eq!(Hotkey::God.other_uses(&keys, "F5"), Some(Hotkey::Waypoint));
         assert_eq!(Hotkey::Noclip.other_uses(&keys, "F6"), None);
+    }
+
+    #[test]
+    fn every_feature_has_a_unique_starting_key() {
+        let keys = Hotkeys::default();
+        for action in Hotkey::ALL {
+            let default = action.default_key();
+            if default.is_empty() {
+                assert!(action.key(&keys).is_empty());
+                continue;
+            }
+            assert_eq!(action.key(&keys), default);
+            assert_eq!(
+                action.other_uses(&keys, default),
+                None,
+                "{default} is shared by two features"
+            );
+            assert!(
+                default == "Shift" || paths::windows_key_code(default) != 0,
+                "{default} must reach the mod"
+            );
+        }
+    }
+
+    #[test]
+    fn an_off_feature_gets_a_free_key_when_switched_on() {
+        let keys = Hotkeys::default();
+        let key = Hotkey::Boost.suggested_key(&keys).unwrap();
+        assert_ne!(key, "F5");
+        assert_ne!(key, "Space");
+        assert_ne!(key, "Shift");
     }
 
     #[test]

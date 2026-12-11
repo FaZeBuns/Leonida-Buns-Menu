@@ -63,20 +63,24 @@ open or closed:
 | F5 (menu open) | Switch input between menu and game; the existing mouse lock state is preserved when the menu opens |
 | F5 (menu closed) | God mode on/off |
 | F6 | No-clip on/off (WASD to fly, Space/Shift up/down) |
+| Space / Shift | Fly up / down while no-clip is on |
 | F12 | Teleport to the map waypoint |
 | F4 | Bring a nearby vehicle to you |
 | F7 | FPS overlay on/off |
+| OFF (set in REMAP) | Vehicle boost, flip vehicle, heal player, clear wanted level |
 | F9 | One memory scan pass |
 | F10 | Health probe |
 | F8 (F1 outside Darner/Larp) | Open the panel |
 
-God mode, no-clip and waypoint teleport can be changed or switched off in the
-launcher's **REMAP** window. The keys in the table are the defaults. A changed
-key applies the next time the launcher starts the game; the panel key itself
-stays F8 (F1 outside Darner/Larp).
+Every feature key in the table can be changed or switched off in the launcher's
+**REMAP** window. The vehicle boost, flip, heal and clear-wanted keys start
+**OFF**. The keys in the table are the defaults. A changed key applies the next
+time the launcher starts the game; the panel key itself stays F8 (F1 outside
+Darner/Larp).
 
-On **Larp**, **F5** (god, panel closed), **F6** (no-clip) and **F12**
-(waypoint teleport) work like the other builds. The rest of the F-row
+On **Larp**, **F5** (god, panel closed), **F6** (no-clip), the no-clip fly keys
+and **F12** (waypoint teleport) work like the other builds. The vehicle, heal
+and wanted hotkeys stay off on Larp. The rest of the F-row
 (F1-F4, F7, F9-F11) stays with Larp's built-in keyboard input and its own F10
 settings tree. F8 and LB + RB open the Buns panel (F1 stays Larp's), and F5
 hands input back while the panel is open. No-clip is also on

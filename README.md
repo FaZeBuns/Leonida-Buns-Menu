@@ -80,9 +80,13 @@ Windows SmartScreen may ask you to choose **More info → Run anyway**.
 
 ## Keybinds
 
-The launcher's **REMAP** window changes or switches off the three Buns world
-hotkeys: **God mode**, **No-clip** and **Waypoint teleport**. The table shows
-the default keys. A remapped key applies the next time you press **Play**.
+The launcher's **REMAP** window changes or switches off every Buns feature
+hotkey: **God mode**, **No-clip**, **No-clip fly up/down**, **Waypoint
+teleport**, **Bring nearest vehicle**, **Vehicle boost**, **Flip vehicle**,
+**Heal player**, **Clear wanted level** and the **FPS overlay**. The table
+shows the default keys; the vehicle boost, flip, heal and clear-wanted keys
+start **OFF** and can be switched on in REMAP. A remapped key applies the next
+time you press **Play**.
 
 | Key | Action |
 | :--- | :--- |
@@ -92,7 +96,9 @@ the default keys. A remapped key applies the next time you press **Play**.
 | **Esc**, **Backspace** | Back one page; close at the root |
 | **F5** | God mode (menu closed); switch input (Buns Menu open) |
 | **F6** | No-clip |
+| **Space** / **Shift** | Fly up / down while no-clip is on |
 | **F7** | FPS overlay |
+| **OFF** (set in REMAP) | Vehicle boost, flip vehicle, heal player, clear wanted level |
 | **F9** | One memory scan pass |
 | **F10** | Health probe |
 | **F12** | Teleport to the map waypoint |
@@ -103,10 +109,11 @@ the default keys. A remapped key applies the next time you press **Play**.
 | **A / B** (controller) | Accept / back or close |
 | **Backtick / Tilde**, **Windows** | Lock / unlock mouse look (keyboard-to-pad) |
 
-On **Larp**, **F5** god mode (with the panel closed), **F6** no-clip and
-**F12** waypoint teleport work like every other build. The rest of the F-row
-(F1-F4, F7, F9-F11) stays with Larp's native keyboard controls, including its
-**F10** settings tree. The Buns panel opens with **F8** or **LB + RB** (not
+On **Larp**, **F5** god mode (with the panel closed), **F6** no-clip,
+**F12** waypoint teleport and the no-clip fly keys work like every other
+build. The vehicle, heal and wanted hotkeys stay off on Larp. The rest of the
+F-row (F1-F4, F7, F9-F11) stays with Larp's native keyboard controls,
+including its **F10** settings tree. The Buns panel opens with **F8** or **LB + RB** (not
 F1, which stays Larp's); **F5** hands input back while the panel is open.
 No-clip is also on **Self → No-clip**, and god mode is on
 **Self → God mode**, the same switch as **F5**. Larp's `controls.ini` still
@@ -192,6 +199,21 @@ For how the launcher works and how releases are published, see
 **[docs/LAUNCHER.md](docs/LAUNCHER.md)**.
 
 ---
+
+## What's new in 0.5.6.3
+
+- **Remap every feature, not just three.** The Keybind Remapper now lists all
+  eleven feature hotkeys: **God mode**, **No-clip**, **No-clip fly up**,
+  **No-clip fly down**, **Waypoint teleport**, **Bring nearest vehicle**,
+  **Vehicle boost**, **Flip vehicle**, **Heal player**, **Clear wanted
+  level** and the **FPS overlay**. Each row has its own **ON/OFF** switch.
+- **Off by default, easy to switch on.** Vehicle boost, flip, heal and clear
+  wanted start **OFF** so they never take a game key. Click **ON** and the
+  remapper gives the feature a free letter key; click a key on the keyboard
+  below to choose your own.
+- **The launcher card shows every feature key** in two compact columns, with
+  **OFF** for anything switched off.
+- **Version 0.5.6.3** in the panel and launcher footer.
 
 ## What's new in 0.5.6.2
 

@@ -250,6 +250,24 @@ pub(crate) fn queue_test_vehicle_invincible() {
     queue(Request::VehicleInvincible);
 }
 
+/// A launcher feature hotkey: the same action the panel queues, so the
+/// script thread performs it and reports the result.
+pub(crate) fn queue_boost() {
+    queue(Request::Boost);
+}
+
+pub(crate) fn queue_flip() {
+    queue(Request::Flip);
+}
+
+pub(crate) fn queue_heal() {
+    queue(Request::Heal);
+}
+
+pub(crate) fn queue_wanted() {
+    queue(Request::ClearWanted);
+}
+
 impl Request {
     /// The readout that owns this action: the vehicle tools report on the
     /// Vehicles page, everything else on Self.

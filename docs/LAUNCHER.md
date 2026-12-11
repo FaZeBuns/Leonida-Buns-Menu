@@ -12,7 +12,7 @@ Everything is under `%LOCALAPPDATA%\LeonidaBuns` (override with
 
 ```text
 %LOCALAPPDATA%\LeonidaBuns\
-  launcher.toml                 saved game folder + installed release
+  launcher.toml                 saved game folder + installed release + hotkeys
   runtime\
     victory.exe                 installed from Victory-Hydra.exe
     victory.toml                generated, contains only the game folder
@@ -50,20 +50,40 @@ and the settings screen shows the same bindings.
 ## Keybinds
 
 The green **REMAP** button on the launcher's CONTROLS & KEYBINDS card opens the
-**Keybind Remapper** window. It changes or switches off the three Buns world
-hotkeys: **God mode** (default F5), **No-clip** (default F6) and **Waypoint
-teleport** (default F12). The three actions sit at the top with **ON/OFF**
-switches. Click an action, then click any key on the full keyboard below:
-letters, numbers, F-keys, punctuation and navigation keys all work. F1 and F8
+**Keybind Remapper** window. It changes or switches off every Buns feature
+hotkey:
+
+| Feature | Default | What it does |
+| :--- | :--- | :--- |
+| God mode | F5 | Turn god mode on or off |
+| No-clip | F6 | Turn no-clip fly on or off |
+| No-clip fly up | Space | Hold to fly up while no-clip is on |
+| No-clip fly down | Shift | Hold to fly down while no-clip is on |
+| Waypoint teleport | F12 | Teleport to the map waypoint |
+| Bring nearest vehicle | F4 | Bring the nearest vehicle to you |
+| Vehicle boost | OFF | Shoot the vehicle you are in forward |
+| Flip vehicle | OFF | Put the vehicle back on its wheels |
+| Heal player | OFF | Refill your health |
+| Clear wanted level | OFF | Clear the wanted level |
+| FPS overlay | F7 | Show or hide the FPS overlay |
+
+The rows sit under **PLAYER**, **VEHICLE** and **WORLD** headings, each with
+an **ON/OFF** switch. Click an action, then click any key on the full keyboard
+below: letters, numbers, F-keys, punctuation and navigation keys all work. An
+action that starts off gets a free letter key when you click **ON**. F1 and F8
 stay with the Buns Menu. Modifier keys, Esc, Enter, Backspace and the arrow
 keys are shown but cannot be hotkeys. The key is saved at once. **RESET
 DEFAULTS** puts the documented keys back, and two actions cannot share a key.
 
 The launcher saves the choice in `launcher.toml` and passes it to the runtime
-as `VICTORY_KEY_GOD`, `VICTORY_KEY_NOCLIP` and `VICTORY_KEY_WAYPOINT`. Each
-value is a Windows virtual-key code; `0` means off. A change applies the next
-time **PLAY** starts the game. The Buns Menu key stays F8 on Larp and F8/F1 on
-the other builds, and Larp's own F-row is not touched.
+as `VICTORY_KEY_GOD`, `VICTORY_KEY_NOCLIP`, `VICTORY_KEY_NOCLIP_UP`,
+`VICTORY_KEY_NOCLIP_DOWN`, `VICTORY_KEY_WAYPOINT`, `VICTORY_KEY_VEHICLE`,
+`VICTORY_KEY_BOOST`, `VICTORY_KEY_FLIP`, `VICTORY_KEY_HEAL`,
+`VICTORY_KEY_WANTED` and `VICTORY_KEY_FPS`. Each value is a Windows
+virtual-key code; `0` means off. A change applies the next time **PLAY** starts
+the game. The Buns Menu key stays F8 on Larp and F8/F1 on the other builds,
+and Larp's own F-row is not touched. On Larp only god mode, no-clip, the fly
+keys and waypoint teleport work; the vehicle, heal and wanted hotkeys stay off.
 
 ## One save for every build
 

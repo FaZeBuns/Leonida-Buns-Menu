@@ -1408,6 +1408,7 @@ mod tests {
                 god: "F5".to_owned(),
                 noclip: String::new(),
                 waypoint: "F12".to_owned(),
+                ..crate::paths::Hotkeys::default()
             })
             .unwrap();
         let command = runtime_command(&paths, dir.path(), Build::Hydra).unwrap();
@@ -1427,6 +1428,18 @@ mod tests {
             env.get(std::ffi::OsStr::new("VICTORY_KEY_WAYPOINT"))
                 .and_then(|value| *value),
             Some(std::ffi::OsStr::new("123"))
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_KEY_NOCLIP_UP"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("32")),
+            "the no-clip fly-up key reaches the mod"
+        );
+        assert_eq!(
+            env.get(std::ffi::OsStr::new("VICTORY_KEY_BOOST"))
+                .and_then(|value| *value),
+            Some(std::ffi::OsStr::new("0")),
+            "an action that starts off reaches the mod as 0"
         );
     }
 
